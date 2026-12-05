@@ -410,11 +410,17 @@ struct MonthlyListeningSummary: View {
         return modules.frame(maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func recordBackdrop(exporting: Bool) -> some View {
+    private func recordBackdrop(exporting: Bool, contentHeight: CGFloat? = nil) -> some View {
         GeometryReader { geometry in
             let diameter = min(geometry.size.width, 540)
+            let croppedHeight = diameter / 2 + 32
+            let contentBottom = contentHeight.map { (geometry.size.height + $0) / 2 } ?? geometry.size.height
+            // 导出沿用原唱片圆心并下移 12 点，仅开放延展区域内的绘制。
+            let centerY = exporting
+                ? contentBottom - croppedHeight / 2 + diameter / 4 - 14 + 12
+                : geometry.size.height - croppedHeight / 2
             liquidRecord(exporting: exporting, diameter: diameter)
-                .position(x: geometry.size.width / 2, y: geometry.size.height - (diameter / 2 + 32) / 2)
+                .position(x: geometry.size.width / 2, y: centerY)
         }
         .clipped()
         .allowsHitTesting(false)
@@ -448,12 +454,6 @@ struct MonthlyListeningSummary: View {
         }
         .frame(height: height, alignment: .topLeading)
         .clipped()
-        .background {
-            if exporting {
-                recordBackdrop(exporting: true)
-                    .background { MonthlySummaryAtmosphere(exporting: true) }
-            }
-        }
     }
 
     private func pageProgress(_ item: Page) -> some View {
@@ -830,8 +830,8 @@ struct MonthlyListeningSummary: View {
             }
             .compositingGroup()
             .rotationEffect(clockwiseAngle)
-            .offset(y: diameter / 4 - 14)
-            .frame(width: diameter, height: diameter / 2 + 32).clipped()
+            .offset(y: exporting ? 0 : diameter / 4 - 14)
+            .frame(width: diameter, height: exporting ? diameter : diameter / 2 + 32).clipped()
             .opacity(theme == .day ? 0.68 : 0.79)
         }
         .allowsHitTesting(false).accessibilityHidden(true)
@@ -1678,17 +1678,24 @@ struct MonthlyListeningSummary: View {
         savingPhoto = true
         Task {
             defer { savingPhoto = false }
-            let size = CGSize(width: posterWidth, height: posterHeight)
+            // 保留弹窗内原有排版，仅将导出画布上下延展到手机竖屏比例。
+            let screenPixels = UIScreen.main.nativeBounds.size
+            let pixelWidth = min(screenPixels.width, screenPixels.height)
+            let pixelHeight = max(screenPixels.width, screenPixels.height)
+            let size = CGSize(width: posterWidth, height: max(posterHeight, posterWidth * pixelHeight / pixelWidth))
             let exportStickerSeed = privacyVersion ? UUID() : nil
             var images: [UIImage] = []
             for item in pages {
-                let renderer = ImageRenderer(content: reportPage(item, date: month, exporting: true, height: size.height)
-                    .frame(width: size.width, height: size.height, alignment: .topLeading)
+                let renderer = ImageRenderer(content: reportPage(item, date: month, exporting: true, height: posterHeight)
+                    .frame(width: posterWidth, height: posterHeight, alignment: .topLeading)
+                    .frame(width: size.width, height: size.height, alignment: .center)
+                    .background { recordBackdrop(exporting: true, contentHeight: posterHeight) }
+                    .background { MonthlySummaryAtmosphere(exporting: true) }
                     .environment(\.appTheme, theme)
                     .environment(\.monthlyStickerSeed, exportStickerSeed)
                     .environment(\.dynamicTypeSize, typeSize))
                 renderer.proposedSize = ProposedViewSize(size)
-                renderer.scale = 3
+                renderer.scale = pixelWidth / posterWidth
                 guard let image = renderer.uiImage else { exportFailed = true; return }
                 images.append(image)
                 await Task.yield()
