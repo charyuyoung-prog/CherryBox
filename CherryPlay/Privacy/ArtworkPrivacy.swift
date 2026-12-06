@@ -22,6 +22,8 @@ struct ArtworkPrivacySticker: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: geometry.size.width, height: geometry.size.height)
+                // 猫造型更高，略缩小以接近狗贴纸的视觉体量。
+                .scaleEffect(isDog ? 1 : 0.85)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
