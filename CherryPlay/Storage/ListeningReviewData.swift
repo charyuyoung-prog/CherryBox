@@ -16,6 +16,7 @@ nonisolated struct ListeningReviewData: Sendable {
     fileprivate struct WorkTotal: Sendable {
         var cumulative = 0.0
         var days: [String: Double] = [:]
+        var trackRanking: [TrackLeader] = []
 
         init(_ source: Source, onlyDays: Set<String>? = nil) {
             let record = WorkListeningRecord.read(source.restoredListening)
@@ -25,8 +26,17 @@ nonisolated struct ListeningReviewData: Sendable {
             for track in source.tracks {
                 let baseline = track.id.flatMap { record?.counters[$0.uuidString] }
                 cumulative += max(0, (track.cumulative.isFinite ? max(0, track.cumulative) : 0) - (baseline?.seconds ?? 0))
+                var trackSeconds = 0.0
                 for day in ListeningHistory.decode(track.days) where day.seconds.isFinite && day.seconds > 0 && (onlyDays?.contains(day.day) ?? true) {
-                    days[day.day, default: 0] += max(0, day.seconds - (baseline?.days[day.day] ?? 0))
+                    let seconds = max(0, day.seconds - (baseline?.days[day.day] ?? 0))
+                    days[day.day, default: 0] += seconds
+                    // 音轨自己的真实按日记录不扣作品总计的恢复基线。
+                    trackSeconds += day.seconds
+                }
+                if let id = track.id, trackSeconds.isFinite, trackSeconds > 0 {
+                    trackRanking = ListeningReviewData.rankTracks(trackRanking + [
+                        TrackLeader(workID: source.id, trackID: id, seconds: trackSeconds)
+                    ])
                 }
             }
         }
@@ -46,18 +56,32 @@ nonisolated struct ListeningReviewData: Sendable {
         }
     }
 
-    /// 月报只保留所选日期的汇总和每天的第一名，不创建全历史回顾对象。
+    struct TrackLeader: Sendable {
+        let workID: UUID
+        let trackID: UUID
+        let seconds: Double
+    }
+
+    private static func rankTracks(_ tracks: [TrackLeader]) -> [TrackLeader] {
+        Array(tracks.sorted {
+            $0.seconds == $1.seconds ? $0.trackID.uuidString < $1.trackID.uuidString : $0.seconds > $1.seconds
+        }.prefix(3))
+    }
+
+    /// 月报只保留所选日期的汇总和第一名，不创建全历史回顾对象。
     @concurrent static func monthlyOverview(
         sources: [Source], days: Set<String>, excluding excluded: Set<UUID>
-    ) async throws -> (totals: [String: Double], winners: [String: UUID], works: [UUID: Double], workDays: [UUID: Set<String>]) {
+    ) async throws -> (totals: [String: Double], winners: [String: UUID], works: [UUID: Double], workDays: [UUID: Set<String>], tracks: [TrackLeader]) {
         var totals: [String: Double] = [:]
         var leaders: [String: (id: UUID, seconds: Double)] = [:]
         var workTotals: [UUID: Double] = [:]
         var workDays: [UUID: Set<String>] = [:]
+        var trackRanking: [TrackLeader] = []
         var visited = Set<UUID>()
         for source in sources where !excluded.contains(source.id) && visited.insert(source.id).inserted {
             try Task.checkCancellation()
             let work = WorkTotal(source, onlyDays: days)
+            trackRanking = rankTracks(trackRanking + work.trackRanking)
             for (day, seconds) in work.days where seconds.isFinite && seconds > 0 {
                 totals[day, default: 0] += seconds
                 workTotals[source.id, default: 0] += seconds
@@ -69,7 +93,7 @@ nonisolated struct ListeningReviewData: Sendable {
                 leaders[day] = (source.id, seconds)
             }
         }
-        return (totals, leaders.mapValues(\.id), workTotals, workDays)
+        return (totals, leaders.mapValues(\.id), workTotals, workDays, trackRanking)
     }
 
     let revision = UUID()

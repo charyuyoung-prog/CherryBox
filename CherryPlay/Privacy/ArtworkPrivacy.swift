@@ -5,18 +5,22 @@ enum ArtworkPrivacyMode: String, CaseIterable {
 
     case glass = "模糊玻璃"
     case mixed = "猫狗贴纸"
-    case cat = "全猫贴纸"
-    case dog = "全狗贴纸"
+
+    static func saved(_ value: String) -> Self {
+        if value == "全猫贴纸" || value == "全狗贴纸" || value == "动物贴纸" { return .mixed }
+        return Self(rawValue: value) ?? .glass
+    }
 }
 
 struct ArtworkPrivacySticker: View {
+    static let backgroundBlurRadius: CGFloat = 3
     let isDog: Bool
 
     var body: some View {
         GeometryReader { geometry in
             Image(isDog ? "PrivacyDog" : "PrivacyCat")
                 .resizable()
-                .aspectRatio(isDog ? 1.30 : nil, contentMode: .fit)
+                .scaledToFit()
                 .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .allowsHitTesting(false)
@@ -28,20 +32,20 @@ struct ArtworkPrivacySticker: View {
 struct ArtworkPrivacy: ViewModifier {
     static let key = "privacy.blurArtwork"
     @AppStorage(ArtworkPrivacy.key) private var enabled = false
-    @AppStorage(ArtworkPrivacyMode.key) private var mode: ArtworkPrivacyMode = .glass
+    @AppStorage(ArtworkPrivacyMode.key) private var savedMode = ArtworkPrivacyMode.glass.rawValue
     @State private var randomDog = Bool.random()
+    private var mode: ArtworkPrivacyMode { .saved(savedMode) }
     @Environment(\.appTheme) private var theme
 
     func body(content: Content) -> some View {
         content
-            .blur(radius: enabled && mode == .glass ? 32 : 0)
+            .blur(radius: enabled ? (mode == .glass ? 32 : ArtworkPrivacySticker.backgroundBlurRadius) : 0)
             .overlay {
                 if enabled {
                     if mode == .glass {
                         theme.palette.surface.opacity(0.28).allowsHitTesting(false)
                     } else {
-                        ArtworkPrivacySticker(isDog: mode == .dog || (mode == .mixed && randomDog))
-                            .background(theme.palette.surface)
+                        ArtworkPrivacySticker(isDog: randomDog)
                             .allowsHitTesting(false)
                     }
                 }

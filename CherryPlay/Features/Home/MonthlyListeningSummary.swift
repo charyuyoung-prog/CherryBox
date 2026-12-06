@@ -30,7 +30,6 @@ struct MonthlyListeningSummary: View {
     @State private var selectedMonth: Date?
     @State private var pickerYear = ListeningHistory.calendar.component(.year, from: Self.latestCompletedMonth)
     @State private var pickerMonth = ListeningHistory.calendar.component(.month, from: Self.latestCompletedMonth)
-    @State private var shareImage: ShareImage?
     @State private var exportFailed = false
     @State private var showingExport = false
     @State private var savingPhoto = false
@@ -103,6 +102,7 @@ struct MonthlyListeningSummary: View {
         let longest: String
         let average: String
         let workRanking: [RankedItem]
+        let trackRanking: [RankedItem]
         let voiceRanking: [RankedItem]
         let circleRanking: [RankedItem]
         let characterRanking: [RankedItem]
@@ -110,11 +110,6 @@ struct MonthlyListeningSummary: View {
         let unheardCount: Int
     }
 
-
-    private struct ShareImage: Identifiable {
-        let id = UUID()
-        let images: [UIImage]
-    }
 
     private struct Request: Equatable {
         let month: Date
@@ -125,6 +120,12 @@ struct MonthlyListeningSummary: View {
         var seconds = 0.0
         var daily: [String: Double] = [:]
         var longestSeconds = 0.0
+
+        static func compactDuration(_ seconds: Double) -> String {
+            let minutes = seconds.isFinite && seconds > 0
+                ? Int(min(seconds / 60, Double(Int32.max))) : 0
+            return String(format: "%02dh %02dm", minutes / 60, minutes % 60)
+        }
 
         static func duration(_ seconds: Double) -> String {
             if seconds == 0 { return "0 分钟" }
@@ -246,13 +247,10 @@ struct MonthlyListeningSummary: View {
                         }
                     }
                 }
-                .sheet(item: $shareImage) { item in MonthlySummaryShareSheet(images: item.images) }
                 .alert("图片生成失败", isPresented: $exportFailed) { Button("好", role: .cancel) {} }
                 .confirmationDialog("导出全部页面", isPresented: $showingExport, titleVisibility: .visible) {
-                    Button("全部保存到相册") { exportPosters(toPhotos: true) }
-                    Button("分享全部图片") { exportPosters(toPhotos: false) }
-                    Button("保存隐私版到相册") { exportPosters(toPhotos: true, privacyVersion: true) }
-                    Button("分享隐私版") { exportPosters(toPhotos: false, privacyVersion: true) }
+                    Button("保存到相册") { exportPosters() }
+                    Button("保存隐私版到相册") { exportPosters(privacyVersion: true) }
                 }
                 .alert("相册", isPresented: Binding(get: { photoMessage != nil }, set: { if !$0 { photoMessage = nil } })) {
                     Button("好", role: .cancel) {}
@@ -436,7 +434,8 @@ struct MonthlyListeningSummary: View {
                 } else {
                     poster(date, exporting: exporting, minimumHeight: height)
                 }
-            case .works, .voices, .circles, .characters: rankingPoster(item, date: date, exporting: exporting, height: height)
+            case .works, .voices, .circles, .characters:
+                rankingPoster(item, date: date, exporting: exporting, height: height)
             case .deals, .purchaseListening:
                 if let purchase { purchaseWorksPoster(item, report: purchase, exporting: exporting, height: height) }
             case .budget:
@@ -446,10 +445,13 @@ struct MonthlyListeningSummary: View {
                                        emptyText: "本月没有符合条件的作品", exporting: exporting)
                 }
             case .unheard:
-                let total = prepared?.unheardCount ?? 0
-                coverGalleryPoster("待听故事", subtitle: "\(total) 部未听",
-                                   entries: prepared?.unheard ?? [], total: total,
-                                   emptyText: "本月购入且本月未听的作品为 0 部", exporting: exporting)
+                if exporting {
+                    listeningPicksPoster(date: date, exporting: true)
+                } else {
+                    ScrollView {
+                        listeningPicksPoster(date: date, exporting: false)
+                    }
+                }
             }
         }
         .frame(height: height, alignment: .topLeading)
@@ -507,6 +509,15 @@ struct MonthlyListeningSummary: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 4)
 
+            rankingEntries(entries, item: item, missing: missing, rowSpacing: rowSpacing)
+        }
+        .foregroundStyle(theme.palette.primaryText)
+        .padding(.horizontal, 20).padding(.vertical, 24)
+        .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
+    }
+
+    @ViewBuilder private func rankingEntries(_ entries: [RankedItem], item: Page, missing: String, rowSpacing: CGFloat) -> some View {
+        let sectionSpacing: CGFloat = 16
             if let first = entries.first {
                 if item == .circles {
                     VStack(spacing: 14) {
@@ -540,7 +551,7 @@ struct MonthlyListeningSummary: View {
                                 }
                             }
                             .padding(.horizontal, 12)
-                            .padding(.top, rowSpacing - sectionSpacing)
+                            .padding(.top, max(0, rowSpacing - sectionSpacing))
                             .padding(.bottom, 14)
                         }
                     }
@@ -551,10 +562,6 @@ struct MonthlyListeningSummary: View {
                     .padding(18).frame(maxWidth: .infinity, alignment: .leading)
                     .background(panelTint, in: RoundedRectangle(cornerRadius: 18))
             }
-        }
-        .foregroundStyle(theme.palette.primaryText)
-        .padding(.horizontal, 20).padding(.vertical, 24)
-        .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
     }
 
     private var rankingCrown: some View {
@@ -995,16 +1002,20 @@ struct MonthlyListeningSummary: View {
                 dealGroup("听得最多", entries: report.mostListened, emptyText: "本月购入的作品暂无收听记录")
                 dealGroup("听得最少", entries: report.leastListened, emptyText: "本月暂无可统计的购入作品")
                 if report.unheardCount > 0 {
-                    Text("本月购入 · \(report.unheardCount) 部未听")
-                        .font(.footnote.weight(.medium))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(theme.palette.accent.opacity(0.12), in: Capsule())
+                    monthlyUnheardBadge(report.unheardCount)
                 }
             }
         }
         .foregroundStyle(theme.palette.primaryText)
         .padding(.horizontal, 20).padding(.vertical, 24)
         .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
+    }
+
+    private func monthlyUnheardBadge(_ count: Int) -> some View {
+        Text("本月购入 · \(count) 部未听")
+            .font(.footnote.weight(.medium))
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(theme.palette.accent.opacity(0.12), in: Capsule())
     }
 
     private func dealGroup(_ title: String, entries: [RankedItem], emptyText: String, horizontal: Bool = false) -> some View {
@@ -1034,19 +1045,7 @@ struct MonthlyListeningSummary: View {
                 }
             } else {
                 ForEach(entries) { entry in
-                    HStack(spacing: 12) {
-                        dealCover(entry, height: 49)
-                            .frame(width: 71)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(hideWorkNames ? "作品" : entry.name)
-                                .font(.caption)
-                                .lineLimit(2)
-                            dealDetail(entry, lines: 1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        Spacer(minLength: 4)
-                        dealValue(entry)
-                    }
+                    monthlyListeningRow(entry)
                 }
             }
         }
@@ -1055,10 +1054,35 @@ struct MonthlyListeningSummary: View {
         .background(rankingListTint, in: RoundedRectangle(cornerRadius: 18))
     }
 
+    private func monthlyListeningRow(_ entry: RankedItem, isTrack: Bool = false) -> some View {
+        HStack(spacing: 12) {
+            dealCover(entry, height: 49)
+                .frame(width: 60)
+                .frame(width: 71)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(hideWorkNames ? (isTrack ? "音轨" : "作品") : entry.name)
+                    .font(.caption).lineLimit(2)
+                if isTrack, let work = entry.listeningDetail {
+                    Text(hideWorkNames ? "作品" : work)
+                        .font(.caption2).foregroundStyle(theme.palette.secondaryText).lineLimit(1)
+                } else {
+                    dealDetail(entry, lines: 1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            dealValue(entry)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     private func dealCover(_ entry: RankedItem, height: CGFloat?, cornerRadius: CGFloat = 8, aspectRatio: CGFloat = 1.24) -> some View {
-        Color.clear
-            .aspectRatio(height == nil ? aspectRatio : nil, contentMode: .fit)
-            .frame(height: height)
+        Group {
+            if let height {
+                Color.clear.frame(height: height)
+            } else {
+                Color.clear.aspectRatio(aspectRatio, contentMode: .fit)
+            }
+        }
             .overlay {
                 GeometryReader { geometry in
                     rankingArtwork(entry, icon: "waveform", width: geometry.size.width, height: geometry.size.height)
@@ -1078,10 +1102,17 @@ struct MonthlyListeningSummary: View {
     }
 
     private func dealValue(_ entry: RankedItem) -> some View {
-        Text(entry.minutes)
+        Text("000h 00m")
+            .hidden()
+            .overlay(alignment: .trailing) {
+                Text(entry.minutes)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+            }
             .font(.subheadline.weight(.semibold)).monospacedDigit()
             .foregroundStyle(theme.palette.accent)
-            .lineLimit(1).minimumScaleFactor(0.75)
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(entry.minutes)
     }
 
     private var purchasePriceTint: Color {
@@ -1091,9 +1122,11 @@ struct MonthlyListeningSummary: View {
 
     private static let purchaseCalendarLimit = 35
     private static let coverGalleryLimit = 32
+    private static let unheardGalleryLimit = 16
 
     private func purchaseCoverGrid(
-        _ entries: [RankedItem], total: Int, columnCount: Int, aspectRatio: CGFloat, overflowCoversTile: Bool = false
+        _ entries: [RankedItem], total: Int, columnCount: Int, aspectRatio: CGFloat, overflowCoversTile: Bool = false,
+        showPanel: Bool = true
     ) -> some View {
         let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 6), count: columnCount)
         let overflow = total - entries.count
@@ -1115,7 +1148,66 @@ struct MonthlyListeningSummary: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             }
         }
-        .padding(10)
+        .padding(showPanel ? 10 : 0)
+        .background {
+            if showPanel { RoundedRectangle(cornerRadius: 18).fill(rankingListTint) }
+        }
+    }
+
+    private func listeningPicksPoster(date: Date, exporting: Bool) -> some View {
+        let total = prepared?.unheardCount ?? 0
+        let entries = prepared?.unheard ?? []
+        let dateTitle = "\(calendar.component(.year, from: date).formatted(.number.grouping(.never))) 年 \(calendar.component(.month, from: date)) 月"
+        return VStack(alignment: .leading, spacing: 16) {
+            if exporting {
+                HStack(spacing: 8) {
+                    Image("CherryBoxShareMark").resizable().scaledToFit().frame(width: 25, height: 25)
+                        .clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityHidden(true)
+                    Text("CherryBox").font(.system(.subheadline, design: .rounded).weight(.semibold))
+                }
+            } else {
+                Color.clear.frame(height: 14).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text("反复听，慢慢听").font(.system(.largeTitle, design: .rounded).weight(.bold))
+                Text(dateTitle).font(.subheadline.weight(.medium)).foregroundStyle(theme.palette.secondaryText)
+            }
+            monthlyTrackCard
+            VStack(alignment: .leading, spacing: 10) {
+                Text("待听故事").font(.headline)
+                if entries.isEmpty {
+                    Text("本月购入且本月未听的作品为 0 部")
+                        .font(.footnote).foregroundStyle(theme.palette.secondaryText)
+                } else {
+                    purchaseCoverGrid(entries, total: total, columnCount: 4, aspectRatio: 1.24, showPanel: false)
+                        .frame(maxWidth: 420)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(rankingListTint, in: RoundedRectangle(cornerRadius: 18))
+            if total > 0 {
+                monthlyUnheardBadge(total)
+            }
+        }
+        .foregroundStyle(theme.palette.primaryText)
+        .padding(.horizontal, 20).padding(.vertical, 24)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private var monthlyTrackCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("最常听的音轨").font(.headline)
+            if let tracks = prepared?.trackRanking, !tracks.isEmpty {
+                ForEach(tracks) { track in
+                    monthlyListeningRow(track, isTrack: true)
+                }
+            } else {
+                Text("暂无可统计的音轨").font(.footnote).foregroundStyle(theme.palette.secondaryText)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(rankingListTint, in: RoundedRectangle(cornerRadius: 18))
     }
 
@@ -1408,22 +1500,8 @@ struct MonthlyListeningSummary: View {
                 return rankedWork(item.purchase.record, value: unit.money(item.purchase.price), detail: description)
             }
             func listeningRow(_ record: PurchaseRecord) -> RankedItem {
-                let seconds = listening.works[record.id] ?? 0
-                let minutes = Int(min(seconds / 60, Double(Int32.max)))
-                let duration: String
-                if seconds == 0 {
-                    duration = "0m"
-                } else if minutes == 0 {
-                    duration = "<1m"
-                } else if minutes < 60 {
-                    duration = "\(minutes)m"
-                } else if minutes.isMultiple(of: 60) {
-                    duration = "\(minutes / 60)h"
-                } else {
-                    duration = "\(minutes / 60)h \(minutes % 60)m"
-                }
-                return rankedWork(record, value: duration,
-                                  detail: "购入价 \(unit.money(record.price))")
+                rankedWork(record, value: Month.compactDuration(listening.works[record.id] ?? 0),
+                           detail: "购入价 \(unit.money(record.price))")
             }
             let biggestSavings = discounted.map(discountRow)
             let highestPrices = highest.map { item in
@@ -1457,7 +1535,7 @@ struct MonthlyListeningSummary: View {
         let days = Set(ListeningHistory.calendarDays(in: request.month).compactMap { $0 }.map { ListeningHistory.key($0) })
         let excluded = ReviewExclusions.decode(request.exclusions)
         do {
-            let result: (totals: [String: Double], winners: [String: UUID], works: [UUID: Double], workDays: [UUID: Set<String>])
+            let result: (totals: [String: Double], winners: [String: UUID], works: [UUID: Double], workDays: [UUID: Set<String>], tracks: [ListeningReviewData.TrackLeader])
             if modelContext.hasChanges {
                 // 待保存的记录只在当前 context 中可见，不能用后台旧快照替代。
                 let input = try ListeningReviewData.monthlySources(in: modelContext, excluding: excluded)
@@ -1477,7 +1555,7 @@ struct MonthlyListeningSummary: View {
                               longestSeconds: result.totals.values.max() ?? 0)
             let media = try await prepareRankings(totals: result.works, winners: result.winners,
                                                   workDays: result.workDays, monthSeconds: month.seconds,
-                                                  month: request.month, excluded: excluded)
+                                                  month: request.month, excluded: excluded, tracks: result.tracks)
             try Task.checkCancellation()
             guard selectedMonth == request.month else { return }
             let date = request.month
@@ -1492,7 +1570,7 @@ struct MonthlyListeningSummary: View {
                                        bars: bars, duration: Month.duration(month.seconds),
                                        longest: month.daily.isEmpty ? "—" : Month.duration(month.longestSeconds),
                                        average: month.daily.isEmpty ? "—" : Month.duration(month.seconds / Double(max(1, elapsed))),
-                                       workRanking: media.works, voiceRanking: media.voices,
+                                       workRanking: media.works, trackRanking: media.tracks, voiceRanking: media.voices,
                                        circleRanking: media.circles, characterRanking: media.characters, unheard: media.unheard,
                                        unheardCount: media.unheardCount)
         } catch {
@@ -1502,9 +1580,9 @@ struct MonthlyListeningSummary: View {
 
     private func prepareRankings(totals: [UUID: Double], winners: [String: UUID],
                                  workDays: [UUID: Set<String>], monthSeconds: Double,
-                                 month: Date, excluded: Set<UUID>) async throws
+                                 month: Date, excluded: Set<UUID>, tracks: [ListeningReviewData.TrackLeader]) async throws
         -> (covers: [String: CGImage], works: [RankedItem], voices: [RankedItem],
-            circles: [RankedItem], characters: [RankedItem], unheard: [RankedItem], unheardCount: Int) {
+            circles: [RankedItem], characters: [RankedItem], unheard: [RankedItem], unheardCount: Int, tracks: [RankedItem]) {
         // 花名册的声优封面来自所有可见关联作品，包含本月没有收听的作品。
         let descriptor = FetchDescriptor<Work>(predicate: #Predicate { !$0.isHidden && $0.trashedAt == nil })
         let visible = try modelContext.fetch(descriptor)
@@ -1526,7 +1604,7 @@ struct MonthlyListeningSummary: View {
         }.sorted {
             $0.date == $1.date ? $0.work.id.uuidString < $1.work.id.uuidString : $0.date > $1.date
         }.map(\.work)
-        guard !totals.isEmpty || !unheard.isEmpty else { return ([:], [], [], [], [], [], 0) }
+        guard !totals.isEmpty || !unheard.isEmpty else { return ([:], [], [], [], [], [], 0, []) }
         let titles = Dictionary(uniqueKeysWithValues: recent.filter { totals[$0.id] != nil }.map { work in
             (work.id, work.displayTitle(fallback: sources[work.id]?.overview.importFallbackTitle ?? ""))
         })
@@ -1602,9 +1680,9 @@ struct MonthlyListeningSummary: View {
                 }
             }
         }
-        let displayedUnheard = unheard.prefix(Self.coverGalleryLimit)
+        let displayedUnheard = unheard.prefix(Self.unheardGalleryLimit)
         let unheardArtworkKeys = Set(displayedUnheard.map { $0.id.uuidString })
-        let artworkIDs = Set(winners.values).union(bestWorks.map(\.key)).union(voiceCoverIDs.values).union(circleCoverIDs.values).union(displayedUnheard.map(\.id))
+        let artworkIDs = Set(winners.values).union(bestWorks.map(\.key)).union(voiceCoverIDs.values).union(circleCoverIDs.values).union(displayedUnheard.map(\.id)).union(tracks.map(\.workID))
         var artworkURLs = Dictionary(uniqueKeysWithValues: loaded.sources.compactMap { source in
             guard artworkIDs.contains(source.id), let cover = source.overview.cover else { return nil as (String, URL)? }
             return (source.id.uuidString, cover)
@@ -1665,15 +1743,23 @@ struct MonthlyListeningSummary: View {
                        name: work.displayTitle(fallback: sources[work.id]?.overview.importFallbackTitle ?? ""),
                        minutes: "", cover: thumbnails[work.id.uuidString])
         }
+        let trackEntries = tracks.compactMap { entry -> RankedItem? in
+            guard let owner = recent.first(where: { $0.id == entry.workID }),
+                  let track = WorkVisibility.visibleTracks(in: owner).first(where: { $0.id == entry.trackID }) else { return nil }
+            return RankedItem(id: track.id.uuidString, name: track.displayTitle,
+                              minutes: Month.compactDuration(entry.seconds), cover: thumbnails[owner.id.uuidString],
+                              listeningDetail: titles[owner.id] ?? owner.displayTitle(fallback: sources[owner.id]?.overview.importFallbackTitle ?? ""),
+                              barFraction: entry.seconds / max(1, tracks.first?.seconds ?? 1))
+        }
         return (winners.compactMapValues { thumbnails[$0.uuidString] }, workRanking, voiceRanking, circleRanking,
-                characterRanking, unheardEntries, unheard.count)
+                characterRanking, unheardEntries, unheard.count, trackEntries)
     }
 
     private func rankingMinutes(_ seconds: Double) -> String {
         seconds < 60 ? "不到 1 分钟" : "\(Int(min(Double(Int32.max), seconds / 60))) 分钟"
     }
 
-    private func exportPosters(toPhotos: Bool, privacyVersion: Bool = false) {
+    private func exportPosters(privacyVersion: Bool = false) {
         guard let month = selectedMonth, (kind == .purchase ? purchase?.date : prepared?.date) == month, !savingPhoto else { return }
         savingPhoto = true
         Task {
@@ -1686,8 +1772,27 @@ struct MonthlyListeningSummary: View {
             let exportStickerSeed = privacyVersion ? UUID() : nil
             var images: [UIImage] = []
             for item in pages {
-                let renderer = ImageRenderer(content: reportPage(item, date: month, exporting: true, height: posterHeight)
-                    .frame(width: posterWidth, height: posterHeight, alignment: .topLeading)
+                // 合并页按完整内容渲染；小画布等比适配，保留所有音轨和四排待听封面。
+                var picksImage: UIImage?
+                if item == .unheard {
+                    let pageRenderer = ImageRenderer(content: listeningPicksPoster(date: month, exporting: true)
+                        .frame(width: posterWidth)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .environment(\.appTheme, theme)
+                        .environment(\.monthlyStickerSeed, exportStickerSeed)
+                        .environment(\.dynamicTypeSize, typeSize))
+                    pageRenderer.scale = pixelWidth / posterWidth
+                    guard let image = pageRenderer.uiImage else { exportFailed = true; return }
+                    picksImage = image
+                }
+                let renderer = ImageRenderer(content: Group {
+                    if let picksImage {
+                        Image(uiImage: picksImage).resizable().scaledToFit()
+                    } else {
+                        reportPage(item, date: month, exporting: true, height: posterHeight)
+                    }
+                }
+                    .frame(width: posterWidth, height: posterHeight, alignment: .top)
                     .frame(width: size.width, height: size.height, alignment: .center)
                     .background { recordBackdrop(exporting: true, contentHeight: posterHeight) }
                     .background { MonthlySummaryAtmosphere(exporting: true) }
@@ -1700,7 +1805,6 @@ struct MonthlyListeningSummary: View {
                 images.append(image)
                 await Task.yield()
             }
-            guard toPhotos else { shareImage = ShareImage(images: images); return }
             let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
             guard status == .authorized || status == .limited else {
                 photoMessage = "请在系统设置中允许 CherryBox 添加照片。"
@@ -1735,12 +1839,14 @@ private struct MonthlyCoverSticker: ViewModifier {
     @Environment(\.monthlyStickerSeed) private var seed
 
     func body(content: Content) -> some View {
-        content.overlay {
-            if let id, let seed {
-                let isDog = stickerIsDog(for: id, seed: seed)
-                ArtworkPrivacySticker(isDog: isDog)
+        content
+            .blur(radius: id != nil && seed != nil ? ArtworkPrivacySticker.backgroundBlurRadius : 0)
+            .overlay {
+                if let id, let seed {
+                    let isDog = stickerIsDog(for: id, seed: seed)
+                    ArtworkPrivacySticker(isDog: isDog)
+                }
             }
-        }
     }
 
     private func stickerIsDog(for id: String, seed: UUID) -> Bool {
@@ -1749,16 +1855,6 @@ private struct MonthlyCoverSticker: ViewModifier {
         hasher.combine(id)
         return hasher.finalize().isMultiple(of: 2)
     }
-}
-
-private struct MonthlySummaryShareSheet: UIViewControllerRepresentable {
-    let images: [UIImage]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: images, applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 private struct MonthlySummaryAtmosphere: View {

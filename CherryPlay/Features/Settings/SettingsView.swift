@@ -31,7 +31,8 @@ struct SettingsView: View {
     @State private var choosingSeek: String?
     @AppStorage(WorkNamePrivacy.key) private var hideWorkNames = false
     @AppStorage(ArtworkPrivacy.key) private var hideShelfArtwork = false
-    @AppStorage(ArtworkPrivacyMode.key) private var artworkPrivacyMode: ArtworkPrivacyMode = .glass
+    @AppStorage(ArtworkPrivacyMode.key) private var savedArtworkPrivacyMode = ArtworkPrivacyMode.glass.rawValue
+    private var artworkPrivacyMode: ArtworkPrivacyMode { .saved(savedArtworkPrivacyMode) }
     @State private var artworkPrivacyExpanded = false
     @ScaledMetric(relativeTo: .footnote) private var appearanceFontSize = 14.0
     @ScaledMetric(relativeTo: .footnote) private var headingToSectionSpacing = 32.0
@@ -127,7 +128,7 @@ struct SettingsView: View {
                         if artworkPrivacyExpanded {
                             ForEach(ArtworkPrivacyMode.allCases, id: \.self) { mode in
                                 playerDefaultChoice(mode.rawValue, selected: artworkPrivacyMode == mode) {
-                                    artworkPrivacyMode = mode
+                                    savedArtworkPrivacyMode = mode.rawValue
                                     artworkPrivacyExpanded = false
                                 }
                             }
