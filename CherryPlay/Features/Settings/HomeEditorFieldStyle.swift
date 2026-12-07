@@ -13,6 +13,7 @@ struct HomeSettingsCardSurface: View {
                 shape.fill(LinearGradient(colors: [theme.palette.accent.opacity(0.16),
                                                    theme.palette.accent.opacity(0.12)],
                                           startPoint: .topLeading, endPoint: .bottomTrailing))
+                shape.fill(NightReferenceGlass.violetTint)
             } else {
                 shape.fill(Color(red: 0.92, green: 0.76, blue: 0.82).opacity(0.68))
                 shape.fill(.ultraThinMaterial).opacity(0.28)

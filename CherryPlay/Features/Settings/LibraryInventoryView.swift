@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UIKit
 
 struct LibraryInventoryView: View {
     var targetWork: Work? = nil
@@ -22,16 +23,56 @@ struct LibraryInventoryView: View {
     @State private var refreshAfterAssociation: AssociationRequest?
     @State private var deletions: [UUID: Work] = [:]
     @State private var matchWorks: [Work] = []
+    @State private var recordCover: URL?
+    @State private var recordContributors = ""
+    @State private var recordModifiedDates: [UUID: [UUID: Date]] = [:]
     @State private var matchRecords: [UUID: [UUID: TrackRecordDisplay]] = [:]
     @State private var matchingID: UUID?
+    @State private var recordRequest: RecordRequest?
     @State private var matchOptions: MatchOptions?
     @State private var matchChoice: String?
+    @State private var syncRecordTitle = false
     @State private var matchInheritance: TrackRecordInheritance = .inherit
     @State private var expandedWorks: Set<UUID> = []
-    @State private var matchSearch = ""
+    @State private var recordSource: RecordSource = .local
+    @State private var showingRecordSort = false
+
+    private enum RecordSource: String, CaseIterable {
+        case local = "本地"
+        case online = "在线"
+    }
+
+    private enum RecordSort: String, CaseIterable {
+        case name = "名称"
+        case format = "文件格式"
+        case modified = "最近修改"
+        case added = "最近添加"
+
+        var prefersAscending: Bool { self == .name || self == .format }
+    }
+
+    @State private var recordSort: RecordSort = .name
+    @State private var recordAscending = true
     @State private var matchError: String?
     @State private var drafts: [MatchDraft] = []
     @State private var confirmsMatches = false
+    @State private var matchConfirmation = ""
+    @State private var renaming: RecordRequest?
+    @State private var renameText = ""
+    @State private var confirmsRename = false
+    @State private var renamedRecords: [UUID: RecordRename] = [:]
+    private enum RecordAction { case syncTitle, delete }
+    @State private var selectedRecordAction: RecordAction?
+    @State private var titleSyncAvailableFor: UUID?
+    @State private var pendingTitleSyncs: [UUID: RecordRequest] = [:]
+
+    private struct RecordRename {
+        let request: RecordRequest
+        let title: String
+    }
+
+    private var pendingRecordCount: Int { drafts.count + deletions.count + renamedRecords.count + pendingTitleSyncs.count }
+
 
     private struct MatchDraft {
         let work: Work
@@ -40,9 +81,13 @@ struct LibraryInventoryView: View {
         let path: String
         let absorbedID: UUID?
         let recordMode: TrackRecordInheritance
+        let recordTitle: String?
+
+        var filename: String { options.linkNames[path] ?? (path as NSString).lastPathComponent }
     }
 
     private enum MatchFolder: Equatable {
+        case link
         case local(URL)
         case online(OpenListSource)
     }
@@ -55,6 +100,23 @@ struct LibraryInventoryView: View {
         self.targetWork = targetWork
         self.presentedAsSheet = presentedAsSheet
         _section = State(initialValue: targetWork == nil ? .files : .records)
+    }
+
+    private struct RecordRequest: Identifiable {
+        let work: Work
+        let track: Track
+        var id: UUID { track.id }
+    }
+
+    private struct RecordFolder: Hashable {
+        let source: OpenListSource?
+        let path: String
+
+        var title: String {
+            let sourceName = source == nil ? "本地" : "在线"
+            let components = [source?.folder.last, path.isEmpty ? nil : path].compactMap { $0 }
+            return ([sourceName] + components).joined(separator: " · ")
+        }
     }
 
     private struct FileReviewRequest: Identifiable {
@@ -70,11 +132,24 @@ struct LibraryInventoryView: View {
     }
 
     private enum MatchOptions {
+        case link([String: String])
+
+        var linkNames: [String: String] {
+            if case .link(let names) = self { return names }
+            return [:]
+        }
+
+        var isLink: Bool {
+            if case .link = self { return true }
+            return false
+        }
+
         case local(WorkFolderAssociation.Preview)
         case online(OpenListSource, LibraryInventoryScan.MissingFile, [String], Set<String>, currentPath: String?)
 
         var folder: MatchFolder {
             switch self {
+            case .link: .link
             case .local(let preview): .local(preview.canonical)
             case .online(let source, _, _, _, _): .online(source)
             }
@@ -82,12 +157,14 @@ struct LibraryInventoryView: View {
 
         var paths: [String] {
             switch self {
+            case .link(let names): names.keys.sorted { (names[$0] ?? $0).localizedStandardCompare(names[$1] ?? $1) == .orderedAscending }
             case .local(let preview): preview.audio
             case .online(_, _, let paths, _, _): paths
             }
         }
         var currentPath: String? {
             switch self {
+            case .link: nil
             case .local(let preview): preview.rows.first?.currentPath
             case .online(_, _, _, _, let path): path
             }
@@ -95,6 +172,7 @@ struct LibraryInventoryView: View {
 
         var reservedPaths: Set<String> {
             switch self {
+            case .link: []
             case .local(let preview): preview.reservedPaths
             case .online(_, _, _, let reserved, _): reserved
             }
@@ -103,6 +181,104 @@ struct LibraryInventoryView: View {
     }
 
     var body: some View {
+        Group {
+            if section == .records { recordsList }
+            else { filesView }
+        }
+        .background { HomeAtmosphere() }
+        .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
+        .navigationTitle("").navigationBarTitleDisplayMode(.inline).navigationBarBackButtonHidden()
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(targetWork == nil ? "媒体库存更新" : "曲目记录")
+                    .font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.palette.primaryText)
+            }
+            ToolbarItem(placement: .topBarLeading) {
+                Button { operation?.cancel(); dismiss() } label: {
+                    PageActionSymbol(symbol: presentedAsSheet ? "xmark" : "chevron.left", nightColor: theme.palette.primaryText)
+                        .frame(width: 44, height: 44)
+                }.accessibilityLabel(presentedAsSheet ? "关闭" : "返回")
+                    .accessibilityIdentifier(targetWork == nil ? "inventory.back" : "work.rescan.close")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                if section == .files {
+                    Button { operation = Task { await scan(recordsOnly: false) } } label: {
+                        PageActionSymbol(symbol: "doc.text.magnifyingglass", nightColor: theme.palette.primaryText)
+                            .frame(width: 44, height: 44)
+                    }
+                    .disabled(busy)
+                    .accessibilityLabel("同步文件夹")
+                    .accessibilityIdentifier("inventory.scan")
+                } else {
+                    let count = pendingRecordCount
+                    Button {
+                        matchConfirmation = ""
+                        confirmsMatches = true
+                    } label: {
+                        PageActionSymbol(symbol: "checkmark", nightColor: theme.palette.primaryText)
+                            .frame(width: 44, height: 44)
+                    }.disabled(busy || count == 0)
+                        .accessibilityLabel("最终确认")
+                        .accessibilityValue("\(count) 条待保存")
+                }
+            }
+        }
+        .task { if section == .records { readRecordRows() } }
+        .onChange(of: section) { _, value in if value == .records { readRecordRows() } }
+        .onDisappear { operation?.cancel() }
+        .sheet(item: $recordRequest, onDismiss: {
+            titleSyncAvailableFor = nil
+            selectedRecordAction = nil
+            closeMatch()
+        }) { request in
+            recordEditor(request)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .interactiveDismissDisabled(matchingID != nil)
+        }
+        .sheet(item: $review) { request in
+            InventoryFileReviewSheet(work: request.work, stamp: request.stamp) {
+                guard let index = results.firstIndex(where: { $0.id == request.work.id }) else { return }
+                results[index].changedStamps.removeAll { $0.path == request.stamp.path }
+            }
+        }
+        .sheet(item: $association, onDismiss: refreshAssociation) { request in
+            LibraryNavigationStack {
+                WorkFolderAssociationSheet(work: request.work, onSaved: {
+                    refreshAfterAssociation = request
+                }, providedSource: request.source)
+            }
+        }
+        .alert("编辑条目名称", isPresented: $confirmsRename) {
+            TextField("条目名称", text: $renameText)
+            Button("取消", role: .cancel) { renaming = nil }
+            Button("确定") {
+                let title = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let renaming, !title.isEmpty, title.rangeOfCharacter(from: .newlines) == nil else { return }
+                renamedRecords[renaming.id] = RecordRename(request: renaming, title: title)
+                self.renaming = nil
+            }
+            .disabled(renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .alert("保存 \(pendingRecordCount) 条记录操作", isPresented: $confirmsMatches) {
+            TextField("确认", text: $matchConfirmation)
+                .autocorrectionDisabled()
+            Button("取消", role: .cancel) {}
+            Button("保存") {
+                guard matchConfirmation == "确认", !busy else { return }
+                operation = Task { await commitMatches() }
+            }
+            .disabled(matchConfirmation != "确认")
+        } message: {
+            let keepsOldFiles = drafts.contains { draft in
+                guard let currentPath = draft.options.currentPath else { return false }
+                return currentPath != draft.path && draft.options.paths.contains(currentPath)
+            }
+            Text(keepsOldFiles ? "请输入“确认”后保存。旧文件仍在原处，重新扫描时可能成为独立音轨。" : "请输入“确认”后保存。")
+        }
+    }
+
+    private var filesView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 if targetWork == nil {
@@ -129,215 +305,514 @@ struct LibraryInventoryView: View {
                 }
                 if let error { note(error).textSelection(.enabled) }
                 if let feedback { note(feedback) }
-                if section == .records {
-                    if !drafts.isEmpty || !deletions.isEmpty {
-                        Button("统一确认 · \(drafts.count + deletions.count) 条") { confirmsMatches = true }
-                            .buttonStyle(.borderedProminent).disabled(busy || matchChoice != nil)
-                    }
-                    recordMatching
-                }
                 resultSections
             }.playbackContentPadding().padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity)
         }
-        .background { HomeAtmosphere() }
-        .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline).navigationBarBackButtonHidden()
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text(targetWork == nil ? "媒体库存更新" : "曲目记录")
-                    .font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.palette.primaryText)
-            }
-            ToolbarItem(placement: .topBarLeading) {
-                Button { operation?.cancel(); dismiss() } label: {
-                    PageActionSymbol(symbol: presentedAsSheet ? "xmark" : "chevron.left", nightColor: theme.palette.primaryText)
-                        .frame(width: 44, height: 44)
-                }.accessibilityLabel(presentedAsSheet ? "关闭" : "返回")
-                    .accessibilityIdentifier(targetWork == nil ? "inventory.back" : "work.rescan.close")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    if section == .records { readRecordRows() }
-                    else { operation = Task { await scan(recordsOnly: false) } }
-                } label: {
-                    PageActionSymbol(symbol: "doc.text.magnifyingglass", nightColor: theme.palette.primaryText)
-                        .frame(width: 44, height: 44)
-                }
-                .disabled(busy)
-                .accessibilityLabel(section == .records ? "刷新记录" : "同步文件夹")
-                .accessibilityIdentifier(section == .records ? "inventory.records.check" : "inventory.scan")
-            }
-        }
-        .task { if section == .records { readRecordRows() } }
-        .onChange(of: section) { _, value in if value == .records { readRecordRows() } }
-        .onDisappear { operation?.cancel() }
-        .sheet(item: $review) { request in
-            InventoryFileReviewSheet(work: request.work, stamp: request.stamp) {
-                guard let index = results.firstIndex(where: { $0.id == request.work.id }) else { return }
-                results[index].changedStamps.removeAll { $0.path == request.stamp.path }
-            }
-        }
-        .sheet(item: $association, onDismiss: refreshAssociation) { request in
-            LibraryNavigationStack {
-                WorkFolderAssociationSheet(work: request.work, onSaved: {
-                    refreshAfterAssociation = request
-                }, providedSource: request.source)
-            }
-        }
-        .confirmationDialog("确认保存 \(drafts.count + deletions.count) 条记录操作？", isPresented: $confirmsMatches, titleVisibility: .visible) {
-            Button("确认保存") { operation = Task { await commitMatches() } }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("匹配按所选方式覆盖保存，标记删除的记录会移除并相应减少作品收听统计。未操作的记录保留。媒体数量和媒体时长不参与叠加。")
-        }
     }
 
-    private var recordMatching: some View {
-        let works = matchWorks.filter {
-            !$0.isDeleted && $0.trashedAt == nil
-        }
-        return LazyVStack(alignment: .leading, spacing: 20) {
-            ForEach(works) { work in
-                let result = results.first { $0.id == work.id && $0.canConfirmMissing }
-                let missing = Dictionary(uniqueKeysWithValues: (result?.missing ?? []).map { ($0.id, $0) })
-                VStack(alignment: .leading, spacing: 12) {
-                    let expanded = targetWork != nil || expandedWorks.contains(work.id)
-                    if targetWork != nil {
-                        Text(work.displayTitle).font(.subheadline.weight(.semibold))
-                            .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Button {
-                            if expanded { expandedWorks.remove(work.id) }
-                            else { expandedWorks.insert(work.id) }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Text(work.displayTitle).multilineTextAlignment(.leading)
-                                    .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                                    .font(.caption.weight(.semibold))
-                            }.frame(minHeight: 32)
-                        }.buttonStyle(.bordered).font(.subheadline.weight(.semibold))
+    private var recordsList: some View {
+        let works = matchWorks.filter { !$0.isDeleted && $0.trashedAt == nil }
+        return List {
+            if targetWork == nil {
+                DetailCategoryBar(options: InventorySection.allCases, selection: $section) { $0.rawValue }
+                    .disabled(busy).listRowBackground(Color.clear).listRowSeparator(.hidden)
+            }
+            if let targetWork {
+                HStack(alignment: .center, spacing: 12) {
+                    LocalArtwork(url: recordCover)
+                        .frame(width: 76, height: 57)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(targetWork.displayTitle)
+                            .font(.system(size: 17, weight: .semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !recordContributors.isEmpty {
+                            Text(recordContributors)
+                                .font(.caption).foregroundStyle(theme.palette.secondaryText)
+                        }
                     }
+                    Spacer(minLength: 0)
+                }.padding(12).appGlass()
+                    .padding(.top, 4)
+                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
+            }
+            recordControls(count: works.reduce(0) { $0 + recordEntries(in: $1).count })
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
+            if busy { ProgressView(status).listRowBackground(Color.clear) }
+            if let error { note(error).textSelection(.enabled).listRowBackground(Color.clear) }
+            if let feedback { note(feedback).listRowBackground(Color.clear) }
+            if works.isEmpty && !busy { note("暂无曲目记录").listRowBackground(Color.clear) }
+            ForEach(works) { work in
+                let missing = missingRecords(for: work)
+                let tracks = displayedTracks(in: work)
+                let expanded = targetWork != nil || expandedWorks.contains(work.id)
+                Section {
                     if expanded {
-                        let tracks = (work.usesOpenList ? work.tracks.filter { $0.openListFile != nil } : work.localTracks)
-                            .filter { !$0.isDeleted }.sorted { $0.defaultOrder < $1.defaultOrder }
-                        LazyVStack(spacing: 10) {
-                            if tracks.isEmpty { note("暂无曲目") }
-                            ForEach(tracks) { track in
-                                recordCard(track, work: work, missing: missing[track.id], result: result)
-                            }
+                        if tracks.isEmpty {
+                            note("此范围内没有记录").listRowBackground(Color.clear)
+                        }
+                        ForEach(tracks) { track in
+                            recordRow(track, work: work, missing: missing[track.id])
+                        }
+                    }
+                } header: {
+                    if targetWork == nil {
+                        Button {
+                            if expanded { expandedWorks.remove(work.id) } else { expandedWorks.insert(work.id) }
+                        } label: {
+                            HStack {
+                                Text(work.displayTitle).lineLimit(2)
+                                Spacer()
+                                Text("\(tracks.count) 条").font(.caption)
+                                Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption)
+                            }.frame(minHeight: 44)
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .listRowSpacing(6)
+        .contentMargins(.horizontal, 20, for: .scrollContent)
+        .scrollContentBackground(.hidden)
+    }
+
+    private func recordControls(count: Int) -> some View {
+        RosterControlsRow(keepsSingleLine: true) {
+            Text("\(count) 条记录")
+                .font(.caption).foregroundStyle(theme.palette.secondaryText).lineLimit(1)
+                .modifier(RosterSummaryFrame())
+        } tools: {
+            Button { showingRecordSort.toggle() } label: {
+                RosterToolIcon(symbol: "arrow.up.arrow.down", subdued: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("排序")
+            .accessibilityValue(recordSort.rawValue)
+            .popover(isPresented: $showingRecordSort, attachmentAnchor: .point(.bottom), arrowEdge: .top) {
+                CompactOptionPopover(rowCount: RecordSort.allCases.count, width: 180) {
+                    ForEach(RecordSort.allCases, id: \.self) { option in
+                        CompactOptionRow(title: option.rawValue, selected: recordSort == option) {
+                            if recordSort != option { recordAscending = option.prefersAscending }
+                            recordSort = option
+                            showingRecordSort = false
                         }
                     }
                 }
             }
+            Button { recordAscending.toggle() } label: {
+                RosterToolIcon(symbol: recordAscending ? "arrow.up" : "arrow.down", subdued: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("切换排序方向")
+            .accessibilityValue(recordAscending ? "正序" : "倒序")
         }
     }
 
-    private func recordCard(_ track: Track, work: Work, missing: LibraryInventoryScan.MissingFile?,
-                            result: InventoryWorkResult?) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    recordLabel("曲目档案")
-                    Text(matchRecords[work.id]?[track.id]?.filename ?? (track.relativePath as NSString).lastPathComponent)
-                        .font(.subheadline.weight(.medium)).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-                    if let record = matchRecords[work.id]?[track.id], record.title != record.defaultTitle {
-                        recordLabel("名称 · " + record.title)
-                    }
-                    if let path = matchRecords[work.id]?[track.id]?.currentPath {
-                        recordLabel("当前文件 · " + path)
-                    } else { recordLabel("尚未关联文件") }
-                    recordLabel("累计收听 · " + ListeningStatistics.time(track.playbackSeconds))
-                    if missing != nil {
-                        Text(missing?.isUnbound == true ? "待处理的历史记录" : "文件缺失").font(.footnote).foregroundStyle(theme.palette.secondaryText)
+    private func missingRecords(for work: Work) -> [UUID: LibraryInventoryScan.MissingFile] {
+        let result = results.first { $0.id == work.id && $0.canConfirmMissing }
+        return Dictionary(uniqueKeysWithValues: (result?.missing ?? []).map { ($0.id, $0) })
+    }
+
+    private func recordEntries(in work: Work) -> [Track] {
+        let groups = Dictionary(grouping: work.tracks.filter { !$0.isDeleted }) { $0.sharedListeningID ?? $0.id }
+        return groups.values.compactMap { tracks in
+            tracks.first { ($0.openListFile != nil) == work.usesOpenList } ?? tracks.first
+        }
+    }
+
+    private func displayedTracks(in work: Work) -> [Track] {
+        let modified = recordModifiedDates[work.id] ?? [:]
+        return recordEntries(in: work).sorted { left, right in
+            let leftName = filename(left, in: work)
+            let rightName = filename(right, in: work)
+            let order: ComparisonResult
+            switch recordSort {
+            case .name:
+                order = leftName.localizedStandardCompare(rightName)
+            case .format:
+                order = (leftName as NSString).pathExtension.localizedStandardCompare((rightName as NSString).pathExtension)
+            case .modified, .added:
+                let a = recordSort == .modified ? modified[left.id] : left.recordAddedAt
+                let b = recordSort == .modified ? modified[right.id] : right.recordAddedAt
+                switch (a, b) {
+                case let (a?, b?): order = a.compare(b)
+                case (_?, nil): return true
+                case (nil, _?): return false
+                case (nil, nil): order = .orderedSame
+                }
+            }
+            if order != .orderedSame { return order == (recordAscending ? .orderedAscending : .orderedDescending) }
+            let byName = leftName.localizedStandardCompare(rightName)
+            if byName != .orderedSame { return byName == .orderedAscending }
+            if left.defaultOrder != right.defaultOrder { return left.defaultOrder < right.defaultOrder }
+            return left.id.uuidString < right.id.uuidString
+        }
+    }
+
+    private func recordFolder(_ track: Track, in work: Work) -> RecordFolder {
+        let file = OpenListFile.read(track.openListFile)
+        let path = matchRecords[work.id]?[track.id]?.currentPath ?? file?.relativePath ?? track.relativePath
+        return RecordFolder(source: file?.source, path: (path as NSString).deletingLastPathComponent)
+    }
+
+    private func filename(_ track: Track, in work: Work) -> String {
+        matchRecords[work.id]?[track.id]?.filename ?? (track.relativePath as NSString).lastPathComponent
+    }
+
+    private func needsMatching(_ track: Track, missing: LibraryInventoryScan.MissingFile?) -> Bool {
+        missing != nil || track.relativePath.isEmpty || (track.openListFile != nil && !track.openListAvailable)
+    }
+
+    private func recordRow(_ track: Track, work: Work, missing: LibraryInventoryScan.MissingFile?) -> some View {
+        let stagedDeletion = deletions[track.id] != nil
+        let occupied = drafts.contains { $0.absorbedID == track.id }
+        return Button {
+            recordSource = track.openListFile == nil ? .local : .online
+            recordRequest = RecordRequest(work: work, track: track)
+        } label: {
+            HStack(spacing: 10) {
+                let isOnline = track.openListFile != nil
+                Image(systemName: isOnline ? "cloud" : "waveform")
+                    .font(.footnote.weight(.medium)).foregroundStyle(theme.palette.accent)
+                    .frame(width: 20)
+                VStack(alignment: .leading, spacing: 4) {
+                    let file = filename(track, in: work)
+                    let record = matchRecords[work.id]?[track.id]
+                    let title = renamedRecords[track.id]?.title ?? record?.recordTitle ?? record?.title
+                    let showsTitle = title != nil && title != record?.defaultTitle && title != file
+                    Text(showsTitle ? title ?? file : file).font(.subheadline).lineLimit(2)
+                    if showsTitle { recordLabel(file) }
+                    if let draft = drafts.first(where: { $0.trackID == track.id }) {
+                        recordLabel("待保存 · " + draft.filename)
+                    } else if stagedDeletion {
+                        recordLabel("待删除")
+                    } else if needsMatching(track, missing: missing) {
+                        recordLabel("待匹配")
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.caption)
+                    .foregroundStyle(theme.palette.secondaryText)
+            }.padding(.horizontal, 12).frame(minHeight: 48)
+                .background { HomeSettingsCardSurface(radius: 14) }
+                .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if !busy, !occupied {
+                Button {
+                    toggleDeletion(track, work: work)
+                } label: {
+                    Image(systemName: stagedDeletion ? "arrow.uturn.backward" : "trash")
+                        .accessibilityLabel(stagedDeletion ? "撤销删除" : "删除记录")
+                }.tint(stagedDeletion ? theme.palette.accent : .red.opacity(0.72))
+                if !stagedDeletion {
+                    Button {
+                        renaming = RecordRequest(work: work, track: track)
+                        renameText = renamedRecords[track.id]?.title ?? track.customRecordTitle ?? track.displayTitle
+                        confirmsRename = true
+                    } label: {
+                        let ink: Color = theme == .day ? .white : theme.palette.backgroundBottom
+                        let pencil = UIImage(systemName: "pencil")?.withTintColor(UIColor(ink), renderingMode: .alwaysOriginal)
+                        (pencil.map { Image(uiImage: $0) } ?? Image(systemName: "pencil"))
+                            .accessibilityLabel("编辑名称")
+                    }.tint(theme.palette.accent)
+                }
             }
-            if matchingID == track.id {
-                if let options = matchOptions {
-                    matchFields(options, trackID: track.id).disabled(busy)
-                    VStack(alignment: .leading, spacing: 8) {
-                        recordLabel("记录处理")
-                        Picker("记录处理", selection: $matchInheritance) {
-                            ForEach(TrackRecordInheritance.allCases) { Text($0.rawValue).tag($0) }
-                        }.pickerStyle(.segmented).disabled(busy)
-                        note(matchInheritance.explanation)
+        }
+    }
+
+    private func toggleDeletion(_ track: Track, work: Work) {
+        if deletions.removeValue(forKey: track.id) == nil {
+            drafts.removeAll { $0.trackID == track.id }
+            renamedRecords.removeValue(forKey: track.id)
+            pendingTitleSyncs.removeValue(forKey: track.id)
+            deletions[track.id] = work
+        }
+    }
+
+    private func recordEditor(_ request: RecordRequest) -> some View {
+        let work = request.work
+        let original = request.track
+        let members = original.sharedListeningID.map { group in
+            work.tracks.filter { !$0.isDeleted && $0.sharedListeningID == group }
+        } ?? [original]
+        let track = members.first { ($0.openListFile != nil) == (recordSource == .online) } ?? original
+        let isMatching = matchingID == track.id
+        let draft = drafts.first { $0.trackID == track.id }
+        let stagedDeletion = deletions[track.id] != nil
+        let occupied = drafts.contains { $0.absorbedID == track.id }
+        let online = OpenListFile.read(track.openListFile)
+        let recordedSource: RecordSource = online == nil ? .local : .online
+        let canReplace = work.usesOpenList
+            ? online?.source == OpenListSource.read(work.openListSource) && online != nil
+            : track.openListFile == nil
+        return LibraryNavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    DetailCategoryBar(options: RecordSource.allCases, selection: $recordSource) { $0.rawValue }
+                        .disabled(isMatching)
+                    let folder = recordFolder(track, in: work)
+                    VStack(alignment: .leading, spacing: 6) {
+                        let name = filename(track, in: work)
+                        Text(name).font(.system(size: 17, weight: .semibold)).lineLimit(2)
+                        Label(folder.title, systemImage: online == nil ? "folder" : "cloud")
+                            .font(.caption).foregroundStyle(theme.palette.secondaryText).lineLimit(2)
                     }
-                }
-                if let matchError {
-                    Text(matchError).font(.footnote).lineSpacing(3).foregroundStyle(theme.palette.secondaryText)
-                }
-                HStack(spacing: 8) {
-                    Button("关闭") { closeMatch() }
-                        .buttonStyle(.bordered)
-                    Button("暂存匹配") {
-                        guard let matchChoice, let options = matchOptions else { return }
-                        stageMatch(options, path: matchChoice, track: track, work: work)
-                    }.buttonStyle(.borderedProminent).disabled(matchChoice == nil)
-                }.font(.subheadline.weight(.semibold)).controlSize(.regular).disabled(busy)
-            } else {
-                let draft = drafts.first { $0.trackID == track.id }
-                if let draft { recordLabel("待确认匹配 · " + draft.path + " · " + draft.recordMode.rawValue) }
-                if deletions[track.id] != nil { recordLabel("待确认删除") }
-                HStack(spacing: 8) {
-                    Button(draft == nil ? "匹配文件" : "更改匹配") {
-                        closeMatch()
-                        matchInheritance = draft?.recordMode ?? .inherit
-                        matchingID = track.id
-                        operation = Task { await loadMatch(track, work: work) }
-                    }.disabled(deletions[track.id] != nil || drafts.contains { $0.absorbedID == track.id })
-                    if draft != nil {
-                        Button("撤销暂存") { drafts.removeAll { $0.trackID == track.id } }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background {
+                        HomeSettingsCardSurface(radius: 12)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 12)
+                                    .fill(theme.palette.accent.opacity(0.12))
+                            }
                     }
-                    Button(deletions[track.id] == nil ? "删除记录" : "撤销删除", role: deletions[track.id] == nil ? .destructive : nil) {
-                        if deletions.removeValue(forKey: track.id) == nil {
-                            drafts.removeAll { $0.trackID == track.id }
-                            deletions[track.id] = work
+                    if isMatching {
+                        if busy { ProgressView("正在读取文件") }
+                        if let options = matchOptions {
+                            if !options.isLink && !options.paths.isEmpty {
+                                Picker("记录处理", selection: $matchInheritance) {
+                                    ForEach(TrackRecordInheritance.allCases) { mode in
+                                        Text(mode.rawValue).tag(mode)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+                                .controlSize(.small)
+                                .frame(maxWidth: .infinity)
+                                .accessibilityHint(matchInheritance.explanation)
+                            }
+                            if !options.isLink && !options.paths.isEmpty {
+                                Toggle("用所选文件名更新条目名称", isOn: $syncRecordTitle)
+                                    .font(.footnote)
+                            }
+                            matchFields(options, trackID: track.id)
                         }
-                    }.disabled(drafts.contains { $0.absorbedID == track.id })
-                }.buttonStyle(.bordered).font(.subheadline.weight(.semibold)).disabled(busy)
+                        if let matchError { note(matchError) }
+                    } else {
+                        if recordSource != recordedSource {
+                            let path = recordSource == .local ? work.mediaDirectory : OpenListSource.read(work.openListSource)?.folder.joined(separator: "/") ?? ""
+                            VStack(alignment: .leading, spacing: 6) {
+                                Label(recordSource == .local ? "本地音源" : "OpenList 音源",
+                                      systemImage: recordSource == .local ? "folder" : "cloud").font(.subheadline.weight(.semibold))
+                                if !path.isEmpty {
+                                    recordLabel(recordSource == .local ? (path as NSString).lastPathComponent : path)
+                                }
+                                if let draft, draft.options.isLink {
+                                    recordLabel("待关联 · " + draft.filename)
+                                    Button("撤销暂存") { drafts.removeAll { $0.trackID == track.id } }
+                                        .buttonStyle(.plain).foregroundStyle(theme.palette.accent)
+                                } else {
+                                    note("这条曲目还没有关联此来源的文件。")
+                                    Button {
+                                        matchingID = track.id
+                                        let candidates = work.tracks.filter {
+                                            isLinkCandidate($0, in: work, online: recordSource == .online)
+                                        }
+                                        matchOptions = .link(Dictionary(uniqueKeysWithValues: candidates.map {
+                                            ($0.id.uuidString, filename($0, in: work))
+                                        }))
+                                    } label: {
+                                        recordActionRow("关联文件", symbol: "link")
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(stagedDeletion || occupied || draft != nil)
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                                .background { HomeSettingsCardSurface(radius: 12) }
+                        } else {
+                        HStack(spacing: 24) {
+                            recordMetric("累计收听", value: ListeningStatistics.time(members.reduce(0) { $0 + $1.playbackSeconds }))
+                            if track.listeningPosition > 0 {
+                                recordMetric("续播位置", value: ListeningStatistics.time(track.listeningPosition))
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(14).background { HomeSettingsCardSurface(radius: 12) }
+                        if missingRecords(for: work)[track.id] != nil { recordLabel("文件缺失") }
+                        if let draft { recordLabel("待保存 · " + draft.filename + (draft.options.isLink ? "" : " · " + draft.recordMode.rawValue)) }
+                        if canReplace {
+                            Button {
+                                matchInheritance = draft?.recordMode ?? .inherit
+                                matchingID = track.id
+                                operation = Task { await loadMatch(track, work: work) }
+                            } label: {
+                                Text(draft == nil ? "替换文件" : "更改替换")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(theme == .day ? Color.white : theme.palette.backgroundBottom)
+                                    .frame(maxWidth: .infinity, minHeight: 48)
+                                    .background(theme.palette.accent, in: Capsule())
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(stagedDeletion || occupied || draft?.options.isLink == true
+                                      || pendingTitleSyncs[track.id] != nil || selectedRecordAction != nil)
+                        }
+                        VStack(spacing: 0) {
+                            if titleSyncAvailableFor == track.id || pendingTitleSyncs[track.id] != nil {
+                                let pending = pendingTitleSyncs[track.id] != nil
+                                Button {
+                                    selectedRecordAction = selectedRecordAction == .syncTitle ? nil : .syncTitle
+                                } label: {
+                                    recordActionRow(pending ? "撤销名称同步" : "将条目名称用于当前曲目",
+                                                    symbol: pending ? "arrow.uturn.backward" : "arrow.triangle.2.circlepath",
+                                                    selected: selectedRecordAction == .syncTitle)
+                                }.disabled(stagedDeletion || occupied || draft != nil)
+                                Divider()
+                            }
+                            if !canReplace {
+                                note(online == nil ? "切换到本地来源后可替换文件。" : "切换到这条记录的 OpenList 来源后可替换文件。")
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+                                Divider()
+                            }
+                            if draft != nil {
+                                Button { drafts.removeAll { $0.trackID == track.id } } label: {
+                                    recordActionRow("撤销暂存", symbol: "arrow.uturn.backward")
+                                }
+                                Divider()
+                            }
+                            Button {
+                                selectedRecordAction = selectedRecordAction == .delete ? nil : .delete
+                            } label: {
+                                recordActionRow(stagedDeletion ? "撤销删除" : "删除记录",
+                                                symbol: stagedDeletion ? "arrow.uturn.backward" : "trash",
+                                                destructive: !stagedDeletion, selected: selectedRecordAction == .delete)
+                            }.disabled(occupied)
+                        }.buttonStyle(.plain).padding(.horizontal, 14)
+                            .background { HomeSettingsCardSurface(radius: 12) }
+                        }
+                    }
+                }.padding(20).frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity)
             }
-        }.frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16).background { HomeSettingsCardSurface(radius: 12) }
+            .onChange(of: recordSource) { _, _ in selectedRecordAction = nil }
+            .task(id: track.id) {
+                titleSyncAvailableFor = canApplyRecordTitle(to: track, in: work) ? track.id : nil
+            }
+            .background { HomeAtmosphere() }
+            .foregroundStyle(theme.palette.primaryText)
+            .tint(theme.palette.accent)
+            .navigationTitle("音轨选项")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button {
+                        if isMatching { closeMatch() }
+                        else { recordRequest = nil }
+                    } label: {
+                        PageActionSymbol(symbol: isMatching ? "chevron.left" : "xmark", nightColor: theme.palette.primaryText)
+                            .frame(width: 44, height: 44)
+                    }.disabled(busy).accessibilityLabel(isMatching ? "返回" : "关闭")
+                }
+                if isMatching || selectedRecordAction != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            if isMatching {
+                                guard let matchChoice, let options = matchOptions else { return }
+                                stageMatch(options, path: matchChoice, track: track, work: work)
+                            } else {
+                                switch selectedRecordAction {
+                                case .delete:
+                                    toggleDeletion(track, work: work)
+                                case .syncTitle:
+                                    if pendingTitleSyncs.removeValue(forKey: track.id) == nil {
+                                        pendingTitleSyncs[track.id] = RecordRequest(work: work, track: track)
+                                    }
+                                case nil: return
+                                }
+                                selectedRecordAction = nil
+                                recordRequest = nil
+                            }
+                        } label: {
+                            PageActionSymbol(symbol: "checkmark", nightColor: theme.palette.primaryText)
+                                .frame(width: 44, height: 44)
+                        }
+                        .disabled(busy || (isMatching && matchChoice == nil))
+                        .accessibilityLabel(isMatching ? "确认替换" : "确认音轨操作")
+                    }
+                }
+            }
+        }
+    }
+
+    private func canApplyRecordTitle(to track: Track, in work: Work) -> Bool {
+        guard !track.isDeleted, !work.isDeleted, work.trashedAt == nil,
+              !track.relativePath.isEmpty, WorkVisibility.allowsAudio(path: track.relativePath, in: work),
+              !WorkAudioManagementStore.excludedPaths(for: work).contains(track.relativePath) else { return false }
+        if work.usesOpenList {
+            guard let file = OpenListFile.read(track.openListFile), track.openListAvailable else { return false }
+            return file.source == OpenListSource.read(work.openListSource)
+        }
+        guard track.openListFile == nil, !work.mediaDirectory.isEmpty,
+              let root = try? WorkFiles.url(for: work.mediaDirectory) else { return false }
+        let mappings = WorkMetadataArchive.read(work.overviewArchive)?.audioFilePaths ?? [:]
+        guard mappings[track.relativePath] != "",
+              let url = try? WorkFiles.audioFileURL(path: track.relativePath, id: track.id, mappings: mappings, in: root)
+        else { return false }
+        return (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+    }
+
+    private func recordMetric(_ label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            recordLabel(label)
+            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit()
+        }
+    }
+
+    private func recordActionRow(_ title: String, symbol: String, destructive: Bool = false, selected: Bool? = nil) -> some View {
+        HStack(spacing: 10) {
+            SettingsIconLabel(title, symbol: symbol, spacing: 12, columnWidth: 18, iconSize: 18, iconWeight: .medium)
+            Spacer()
+            if let selected {
+                WorkMediaFileSelectionMark(selected: selected).accessibilityHidden(true)
+            } else if !destructive {
+                Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true)
+            }
+        }
+        .font(.subheadline)
+        .foregroundStyle(destructive ? Color.red : theme.palette.primaryText)
+        .frame(minHeight: 44).contentShape(Rectangle())
     }
 
     @ViewBuilder private func matchFields(_ options: MatchOptions, trackID: UUID) -> some View {
-        let paths = options.paths
-        let visible = matchSearch.isEmpty ? paths : paths.filter { $0.localizedCaseInsensitiveContains(matchSearch) }
-        Divider()
-        recordLabel("选择要匹配的音频或视频")
-        if paths.isEmpty {
-            note("这个文件夹里没有可匹配的音频或视频")
+        let candidates = options.paths
+        if candidates.isEmpty {
+            note(options.isLink ? "此来源没有可关联的已扫描音轨" : "没有可替换的文件")
         } else {
-            if paths.count > 8 {
-                TextField("查找文件", text: $matchSearch).textFieldStyle(.roundedBorder)
-            }
-            if visible.isEmpty { note("没有找到文件") }
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(visible, id: \.self) { path in
+            LazyVStack(spacing: AppLayout.browserRowSpacing) {
+                ForEach(candidates, id: \.self) { path in
                     let reserved = isReserved(path, in: options, except: trackID)
+                    let folder = (path as NSString).deletingLastPathComponent
+                    let detail = options.isLink ? "" : (folder.isEmpty ? "根目录" : folder)
                     Button { matchChoice = path } label: {
-                        HStack(alignment: .top, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text((path as NSString).lastPathComponent)
-                                    .font(.footnote).lineSpacing(2).multilineTextAlignment(.leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                let folder = (path as NSString).deletingLastPathComponent
-                                if !folder.isEmpty { recordLabel(folder) }
-                            }.frame(maxWidth: .infinity, alignment: .leading)
-                            if reserved {
-                                recordLabel("已匹配")
-                            } else {
-                                Image(systemName: matchChoice == path ? "checkmark.circle.fill" : "circle")
-                                    .font(.subheadline).foregroundStyle(theme.palette.accent)
-                            }
-                        }.padding(.vertical, 7).frame(minHeight: 44).contentShape(Rectangle())
+                        WorkMediaFileRowContent(
+                            name: options.linkNames[path] ?? (path as NSString).lastPathComponent,
+                            symbol: "waveform",
+                            detail: reserved ? detail + " · 已匹配" : detail,
+                            selected: reserved ? nil : matchChoice == path,
+                            nameFont: .system(size: 15)
+                        )
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background { HomeSettingsCardSurface(radius: 14) }
                     }.buttonStyle(.plain).disabled(reserved)
                         .accessibilityAddTraits(matchChoice == path ? .isSelected : [])
-                    if path != visible.last { Divider() }
                 }
             }
         }
+    }
+
+    private func isLinkCandidate(_ track: Track, in work: Work, online: Bool) -> Bool {
+        guard !track.isDeleted, track.sharedListeningID == nil, !track.relativePath.isEmpty else { return false }
+        if online {
+            guard let file = OpenListFile.read(track.openListFile), track.openListAvailable else { return false }
+            return file.source == OpenListSource.read(work.openListSource)
+        }
+        return track.openListFile == nil && !work.mediaDirectory.isEmpty
+            && matchRecords[work.id]?[track.id]?.currentPath != nil
+            && missingRecords(for: work)[track.id] == nil
     }
 
     private func isReserved(_ path: String, in options: MatchOptions, except trackID: UUID) -> Bool {
@@ -348,6 +823,7 @@ struct LibraryInventoryView: View {
 
     private func absorbedTrack(_ path: String, options: MatchOptions, work: Work, originalID: UUID) -> UUID? {
         switch options {
+        case .link: return UUID(uuidString: path)
         case .local(let preview): return preview.scannedCandidates[path]
         case .online(let source, _, _, _, _):
             return work.tracks.first {
@@ -364,13 +840,18 @@ struct LibraryInventoryView: View {
         guard deletions[track.id] == nil, absorbed.map({ deletions[$0] == nil }) ?? true else {
             matchError = "请先撤销这条记录的删除标记。"; return
         }
-        guard !drafts.contains(where: { $0.trackID == absorbed || $0.absorbedID == track.id }) else {
+        guard !drafts.contains(where: { $0.trackID == absorbed || $0.absorbedID == track.id }),
+              options.isLink || absorbed.map({ renamedRecords[$0] == nil && pendingTitleSyncs[$0] == nil }) ?? true else {
             matchError = "所选文件与其他待确认的曲目冲突，请先撤销对应的暂存。"
             return
         }
         drafts.removeAll { $0.trackID == track.id }
-        drafts.append(MatchDraft(work: work, trackID: track.id, options: options, path: path, absorbedID: absorbed, recordMode: matchInheritance))
+        let title = syncRecordTitle ? ((path as NSString).lastPathComponent as NSString).deletingPathExtension : nil
+        if title != nil { renamedRecords.removeValue(forKey: track.id) }
+        drafts.append(MatchDraft(work: work, trackID: track.id, options: options, path: path, absorbedID: absorbed,
+                                 recordMode: matchInheritance, recordTitle: title))
         closeMatch()
+        recordRequest = nil
     }
 
     private func recordLabel(_ title: String) -> some View {
@@ -383,7 +864,7 @@ struct LibraryInventoryView: View {
         matchOptions = nil
         matchChoice = nil
         matchInheritance = .inherit
-        matchSearch = ""
+        syncRecordTitle = false
         matchError = nil
     }
 
@@ -429,13 +910,44 @@ struct LibraryInventoryView: View {
         error = nil; feedback = nil
         let pending = drafts
         let removing = deletions
-        let total = pending.count + removing.count
+        let total = pendingRecordCount
         defer { busy = false; operation = nil }
         do {
             for draft in pending {
                 try Task.checkCancellation()
                 try await saveMatch(draft)
                 drafts.removeAll { $0.trackID == draft.trackID }
+            }
+            for rename in Array(renamedRecords.values) {
+                try Task.checkCancellation()
+                let track = rename.request.track
+                let work = rename.request.work
+                guard !track.isDeleted, !work.isDeleted, work.trashedAt == nil else { throw WorkRelinkError.changed }
+                let previous = work.overviewArchive
+                var archive = WorkMetadataArchive.read(previous) ?? WorkMetadataArchive(WorkOverview())
+                archive.setTrackTitle(rename.title, for: track, in: work, entryOnly: true)
+                work.overviewArchive = try archive.encoded()
+                do { try context.save() }
+                catch { work.overviewArchive = previous; throw error }
+                renamedRecords.removeValue(forKey: track.id)
+                MediaContentChanges.shared.publish(work, kinds: .audio)
+                prepareRecordMatching(work)
+            }
+            for request in Array(pendingTitleSyncs.values) {
+                try Task.checkCancellation()
+                let track = request.track
+                let work = request.work
+                guard canApplyRecordTitle(to: track, in: work) else { throw WorkRelinkError.changed }
+                let previous = work.overviewArchive
+                var archive = WorkMetadataArchive.read(previous) ?? WorkMetadataArchive(WorkOverview())
+                archive.setTrackTitle(track.customRecordTitle ?? track.displayTitle, for: track, in: work, includingLinked: false)
+                work.overviewArchive = try archive.encoded()
+                do { try context.save() }
+                catch { work.overviewArchive = previous; throw error }
+                pendingTitleSyncs.removeValue(forKey: track.id)
+                player.refreshTrackTitle(for: track)
+                MediaContentChanges.shared.publish(work, kinds: .audio)
+                prepareRecordMatching(work)
             }
             for (id, work) in removing {
                 try Task.checkCancellation()
@@ -450,7 +962,7 @@ struct LibraryInventoryView: View {
             feedback = "已保存 \(total) 条记录操作"
         } catch {
             feedback = nil
-            let remaining = drafts.count + deletions.count
+            let remaining = pendingRecordCount
             let saved = total - remaining
             let reason = error is CancellationError ? "已取消" : error.localizedDescription
             self.error = saved > 0 ? "已保存 \(saved) 条，剩余 \(remaining) 条仍待确认。\(reason)" : reason
@@ -464,11 +976,28 @@ struct LibraryInventoryView: View {
         guard !work.isDeleted, work.trashedAt == nil,
               let track = work.tracks.first(where: { !$0.isDeleted && $0.id == trackID }) else { throw WorkRelinkError.changed }
         switch draft.options {
+        case .link:
+            guard track.sharedListeningID == nil,
+                  let peer = work.tracks.first(where: { $0.id == draft.absorbedID }),
+                  isLinkCandidate(peer, in: work, online: track.openListFile == nil) else {
+                throw WorkRelinkError.changed
+            }
+            let group = UUID()
+            track.sharedListeningID = group
+            peer.sharedListeningID = group
+            do {
+                try context.save()
+            } catch {
+                track.sharedListeningID = nil
+                peer.sharedListeningID = nil
+                throw error
+            }
+            MediaContentChanges.shared.publish(work, kinds: .audio)
         case .online(let source, let file, _, _, _):
             guard absorbedTrack(path, options: draft.options, work: work, originalID: trackID) == draft.absorbedID else {
                 throw WorkRelinkError.changed
             }
-            try await repairOnline(work, source: source, repair: .match(file, path: path, manual: true, recordMode: draft.recordMode))
+            try await repairOnline(work, source: source, repair: .match(file, path: path, manual: true, recordMode: draft.recordMode, recordTitle: draft.recordTitle))
         case .local(let originalPreview):
             guard !work.usesOpenList else { throw WorkRelinkError.changed }
             busy = true; status = "正在保存匹配"
@@ -482,7 +1011,7 @@ struct LibraryInventoryView: View {
             }
             let checked = try await withTaskCancellationHandler { try await check.value } onCancel: { check.cancel() }
             let candidate = preview.scannedCandidates[path]
-            _ = try await WorkFolderAssociation.apply(checked, work: work, context: context, recordMode: draft.recordMode) {
+            _ = try await WorkFolderAssociation.apply(checked, work: work, context: context, recordMode: draft.recordMode, recordTitle: draft.recordTitle) {
                 if player.currentTrack?.id == trackID || (candidate != nil && player.currentTrack?.id == candidate) {
                     try player.releaseMedia(for: work.id, message: "文件关联已更新，请重新播放")
                 }
@@ -645,7 +1174,7 @@ struct LibraryInventoryView: View {
         busy = true; error = nil; feedback = nil; status = "正在核对 " + work.displayTitle
         defer { busy = false }
         let candidateID: UUID?
-        if case .match(_, let path, _, _) = repair {
+        if case .match(_, let path, _, _, _) = repair {
             candidateID = work.tracks.first(where: {
                 !$0.isDeleted && $0.id != repair.file.id && OpenListFile.read($0.openListFile).map {
                     $0.source == source && $0.relativePath == path
@@ -724,11 +1253,33 @@ struct LibraryInventoryView: View {
     private func prepareRecordMatching(_ work: Work) {
         if !matchWorks.contains(where: { $0.id == work.id }) { matchWorks.append(work) }
         let archive = WorkMetadataArchive.read(work.overviewArchive)
-        let tracks = work.usesOpenList ? work.tracks.filter { !$0.isDeleted && $0.openListFile != nil } : work.localTracks
+        if targetWork?.id == work.id {
+            let overview = archive?.applying(to: WorkOverview()) ?? WorkOverview()
+            let cast = WorkCV.names(overview: overview, customCV: work.customCV, customCVAliases: work.customCVAliases)
+            let circles = LibraryWorkInfo.circleNames(in: overview)
+            recordContributors = [cast, circles].filter { !$0.isEmpty }.map { $0.joined(separator: "、") }.joined(separator: " · ")
+            recordCover = (try? archive?.coverImage?.url())
+                ?? (try? WorkPresentation.overview(relativePath: work.mediaDirectory, archivedData: work.overviewArchive).cover)
+        }
+        let tracks = work.tracks.filter { !$0.isDeleted }
         matchRecords[work.id] = Dictionary(tracks.map { track in
             (track.id, TrackRecordDisplay(id: track.id, recordedPath: track.relativePath,
                 sourcePath: OpenListFile.read(track.openListFile)?.relativePath, archive: archive))
         }, uniquingKeysWith: { first, _ in first })
+        let root: URL? = work.mediaDirectory.isEmpty ? nil :
+            (try? WorkFiles.scanURL(for: work.mediaDirectory)) ?? (try? WorkFiles.url(for: work.mediaDirectory))
+        let formatter = ISO8601DateFormatter()
+        let fractionalFormatter = ISO8601DateFormatter()
+        fractionalFormatter.formatOptions.insert(.withFractionalSeconds)
+        var modified: [UUID: Date] = [:]
+        for track in tracks {
+            if let file = OpenListFile.read(track.openListFile) {
+                modified[track.id] = fractionalFormatter.date(from: file.entry.modified) ?? formatter.date(from: file.entry.modified)
+            } else if let root, let path = matchRecords[work.id]?[track.id]?.currentPath, BackupManifest.safePath(path) {
+                modified[track.id] = try? root.appendingPathComponent(path).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            }
+        }
+        recordModifiedDates[work.id] = modified
     }
 
     @MainActor private func scan(recordsOnly: Bool = false) async {

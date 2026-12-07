@@ -354,6 +354,11 @@ final class PlaybackStore: NSObject {
         updateNowPlaying()
     }
 
+    func presentedWorkTitle(for track: PlayingTrack, showCode: Bool) -> String {
+        guard showCode, let work = storedTrack?.work, work.id == track.workID else { return track.workTitle }
+        return WorkSalesIdentityStore.identity(for: work)?.code ?? track.workTitle
+    }
+
     /// 改名只更新文字快照，不重新准备音频或改变队列顺序。
     func refreshWorkTitle(for work: Work) {
         if let track = currentTrack, track.workID == work.id {

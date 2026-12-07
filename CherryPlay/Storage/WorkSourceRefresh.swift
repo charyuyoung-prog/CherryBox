@@ -17,6 +17,8 @@ nonisolated enum WorkSourceRefresh {
         let current = WorkSalesIdentity.resolve(fields: source.fields, platform: nil)
         if let previous, let current, previous != current { throw WorkFolderAssociation.Failure.conflict }
         var archive = original
+        archive.directMediaOnly = source.directMediaOnly ? true : nil
+        archive.singleMediaFile = source.singleMediaFile
         archive.fields.merge(source.fields.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { _, fresh in fresh }
         // 缺少源资料不清空原档案；存在的新正文则更新源快照，用户覆盖仍独立保存。
         if !source.synopsis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { archive.synopsis = source.synopsis }

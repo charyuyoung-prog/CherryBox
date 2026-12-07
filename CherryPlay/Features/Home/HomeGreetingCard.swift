@@ -97,6 +97,7 @@ struct HomeGreetingWordsGlass: ViewModifier {
                     shape.fill(LinearGradient(colors: [.white.opacity(0.12), .clear],
                                               startPoint: .topLeading, endPoint: .bottomTrailing))
                 }
+                if theme == .night { shape.fill(NightReferenceGlass.violetTint) }
             }
             .overlay {
                 RoundedRectangle(cornerRadius: radius).strokeBorder(

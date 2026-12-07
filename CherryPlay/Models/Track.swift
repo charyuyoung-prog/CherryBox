@@ -10,6 +10,8 @@ final class Track {
     /// nil 为本地音轨；远端按来源＋相对路径区分，不能仅按文件名合并。
     var openListFile: Data? = nil
     var openListAvailable: Bool = true
+    var sharedListeningID: UUID?
+    var recordAddedAt: Date?
     var duration: Double?
     var defaultOrder: Int = 0
     /// 用户收听数据；旧记录自动以零位置、未收听迁移，不修改媒体。
@@ -27,6 +29,7 @@ final class Track {
     init(work: Work, relativePath: String, duration: Double?, defaultOrder: Int) {
         self.work = work
         self.relativePath = relativePath
+        self.recordAddedAt = Date()
         self.duration = duration
         self.defaultOrder = defaultOrder
     }

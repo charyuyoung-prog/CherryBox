@@ -18,13 +18,13 @@ struct PendingWorkScanView: View {
     @State private var operation: Task<Void, Never>?
     @State private var imported: Set<String> = []
     @State private var savedArchives: Set<String> = []
+    @State private var groupingPending: Set<String> = []
     @State private var archivePending: Set<String> = []
     @State private var status = ""
     @State private var error: String?
     @State private var conflicts: Set<String> = []
     @State private var confirmationPending: Set<String> = []
     @State private var linkedFolderCount = 0
-    @State private var reviewing: PendingWorkScan.Entry?
 
     var body: some View {
         ScrollView {
@@ -101,13 +101,9 @@ struct PendingWorkScanView: View {
                     PageActionSymbol(symbol: "doc.text.magnifyingglass", nightColor: theme.palette.primaryText)
                         .frame(width: 44, height: 44)
                 }.disabled(scanning || preparingFolder || !folderReady).accessibilityLabel(archiveOnly ? "扫描建档" : "扫描入库")
-                    .accessibilityHint("扫描资料库中的新作品文件夹").accessibilityIdentifier("pending.scan")
+                    .accessibilityHint("扫描资料库中的新作品文件夹和 ZIP").accessibilityIdentifier("pending.scan")
             }
         }
-        .sheet(item: $reviewing) { entry in
-            PendingWorkConflictView(entry: entry, archiveOnly: archiveOnly, onAttached: { imported.insert(entry.id); conflicts.remove(entry.id); confirmationPending.remove(entry.id); result?.issues.removeAll { $0.id == entry.id } }) { operation = Task { await createSeparate(entry) } }
-        }
-
         .task { await prepareFolder() }
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
             switch result {
@@ -141,7 +137,7 @@ struct PendingWorkScanView: View {
                     .disabled(scanning || preparingFolder).accessibilityIdentifier("pending.defaultFolder")
                 note("当前使用自选文件夹。切换扫描位置不会改变已有故事的关联。")
             }
-            note("将作品文件夹或作品信息 TXT／MD 放入此处，再点右上角扫描。压缩包请先在「文件」App 中解压。")
+            note("将作品文件夹、ZIP 或作品信息 TXT／MD 放入此处，再点右上角扫描。")
             if !archiveOnly {
                 note("文件留在原文件夹，App 保存档案与收听记录。移动或改名后需重新关联；不会因文件缺失清除档案。")
             }
@@ -162,7 +158,7 @@ struct PendingWorkScanView: View {
                     .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 if entry.overview?.importFallbackTitle != nil { note("临时名称，资料可稍后补充") }
-                if entry.overview?.codeFromFilename == true { note("车牌来自文件夹名称") }
+                if entry.overview?.codeFromFilename == true { note(entry.isZIP ? "车牌来自 ZIP 文件名或包内目录" : "车牌来自文件夹名称") }
                 if let warning = entry.codeWarning { note(warning) }
                 if conflicts.contains(entry.id), !imported.contains(entry.id) {
                     note("编号重复。继续建档会另建独立作品，音轨、进度与收听统计分别保存。")
@@ -175,6 +171,14 @@ struct PendingWorkScanView: View {
                     } label: { Text("已有档案 · \(existing.count) 份").font(.system(size: 13)) }
                 }
             }
+            if groupingPending.contains(entry.id), !imported.contains(entry.id) {
+                if !entry.hasSplitSiblings {
+                    secondaryButton("作为一部作品建档") { operation = Task { await createSeparate(entry) } }
+                        .disabled(scanning || preparingFolder)
+                }
+                secondaryButton("按音频分别建档") { operation = Task { await createSingles(entry) } }
+                    .disabled(scanning || preparingFolder)
+            }
             if archivePending.contains(entry.id), !confirmationPending.contains(entry.id), !imported.contains(entry.id) {
                 secondaryButton("只建立此作品档案") { operation = Task { await createSeparate(entry, asArchiveOnly: true) } }
                     .disabled(scanning || preparingFolder)
@@ -184,9 +188,7 @@ struct PendingWorkScanView: View {
                     operation = Task { await createSeparate(entry, asArchiveOnly: archivePending.contains(entry.id)) }
                 }.disabled(scanning || preparingFolder)
             }
-            if conflicts.contains(entry.id), !imported.contains(entry.id) {
-                secondaryButton("沿用已有档案…") { reviewing = entry }.disabled(scanning || preparingFolder)
-            }
+
         }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
             .background { HomeSettingsCardSurface(radius: 12) }
     }
@@ -231,7 +233,7 @@ struct PendingWorkScanView: View {
             guard !Task.isCancelled else { return }
             selectedFolder = selected; folderReady = true
             result = nil; matches = [:]; imported = []; savedArchives = []
-            archivePending = []; conflicts = []; confirmationPending = []; reviewing = nil; linkedFolderCount = 0
+            archivePending = []; groupingPending = []; conflicts = []; confirmationPending = []; linkedFolderCount = 0
         } catch is CancellationError { }
         catch {
             if let saved = try? ScanFolderStore.shared.current() { selectedFolder = saved; folderReady = true }
@@ -244,10 +246,14 @@ struct PendingWorkScanView: View {
         scanning = true; error = nil; status = "正在建档：" + entry.title
         defer { scanning = false }
         do {
-            if archiveOnly || asArchiveOnly || entry.metadataURL != nil {
+            if entry.isZIP {
+                try await importZIP(entry, asArchiveOnly: archiveOnly || asArchiveOnly, allowDuplicate: true)
+                if archiveOnly || asArchiveOnly { savedArchives.insert(entry.id) }
+            } else if archiveOnly || asArchiveOnly || entry.metadataURL != nil {
                 try await PendingWorkImport.archive(entry, context: context, allowDuplicate: true, inPlace: true)
                 savedArchives.insert(entry.id)
             } else { try await PendingWorkImport.run(entry, context: context, allowDuplicate: true, inPlace: true) }
+            groupingPending.remove(entry.id)
             imported.insert(entry.id); conflicts.remove(entry.id); confirmationPending.remove(entry.id); archivePending.remove(entry.id)
             result?.issues.removeAll { $0.id == entry.id }
         } catch is CancellationError { }
@@ -257,9 +263,43 @@ struct PendingWorkScanView: View {
         }
     }
 
+    @MainActor private func createSingles(_ entry: PendingWorkScan.Entry) async {
+        guard !scanning else { return }
+        scanning = true; error = nil; status = "正在分别建档：" + entry.title
+        defer { scanning = false }
+        var failures: [String] = []
+        for name in entry.looseAudioNames {
+            if Task.isCancelled { return }
+            let title = (name as NSString).deletingPathExtension
+            var overview = WorkOverview()
+            overview.importFallbackTitle = title
+            let item = PendingWorkScan.Entry(id: entry.id, title: title, code: "", identity: nil,
+                overview: overview, directMediaOnly: true, singleMediaFile: name, audioFileCount: 1,
+                sourceBinding: entry.sourceBinding)
+            do {
+                if archiveOnly {
+                    try await PendingWorkImport.archive(item, context: context, inPlace: true)
+                } else {
+                    try await PendingWorkImport.run(item, context: context, inPlace: true)
+                }
+            } catch is CancellationError { return }
+            catch { failures.append(name + " · " + error.localizedDescription) }
+        }
+        groupingPending.remove(entry.id)
+        if failures.count < entry.looseAudioNames.count { imported.insert(entry.id) }
+        if !failures.isEmpty { error = failures.joined(separator: "\n") }
+    }
+
+    @MainActor private func importZIP(_ entry: PendingWorkScan.Entry, asArchiveOnly: Bool, allowDuplicate: Bool = false) async throws {
+        let url = try LibraryFolderScan.sourceURL(entry)
+        let importer = ImportCoordinator()
+        _ = try await importer.importScannedZIP(url, context: context, archiveOnly: asArchiveOnly,
+                                                allowDuplicate: allowDuplicate, scanPath: entry.boundPath)
+    }
+
     @MainActor private func scan() async {
         guard !scanning, !preparingFolder, folderReady else { return }
-        scanning = true; error = nil; result = nil; matches = [:]; reviewing = nil; imported = []; savedArchives = []; archivePending = []; conflicts = []; confirmationPending = []; status = "正在扫描资料库…"
+        scanning = true; error = nil; result = nil; matches = [:]; imported = []; savedArchives = []; archivePending = []; groupingPending = []; conflicts = []; confirmationPending = []; status = "正在扫描资料库…"
         defer { scanning = false; worker = nil }
         do {
             let selected = selectedFolder
@@ -268,7 +308,17 @@ struct PendingWorkScanView: View {
             let worksBeforeScan = try context.fetch(FetchDescriptor<Work>()).filter { !$0.isDeleted }
             let savedPaths = Set(worksBeforeScan.flatMap { [$0.mediaDirectory, $0.libraryScanPath ?? ""] }.filter { !$0.isEmpty })
             // 保留对历史 App 自建媒体副本的排除；回收站不占用用户原文件夹。
-            let linkedPaths = Set(worksBeforeScan.flatMap { work in
+            let directWorks = worksBeforeScan.filter { $0.trashedAt == nil && WorkMetadataArchive.read($0.overviewArchive)?.directMediaOnly == true }
+            let scopedSources = directWorks.compactMap { work -> (String, String?)? in
+                guard let path = work.libraryScanPath else { return nil }
+                return (path, WorkMetadataArchive.read(work.overviewArchive)?.singleMediaFile)
+            }
+            let directPaths = Set(scopedSources.filter { $0.1 == nil }.map { $0.0 })
+            let splitPaths = Dictionary(grouping: scopedSources.compactMap { path, filename in
+                filename.map { (path, $0) }
+            }, by: { $0.0 }).mapValues { Set($0.map { $0.1 }) }
+            let directIDs = Set(directWorks.map(\.id))
+            let linkedPaths = Set(worksBeforeScan.filter { !directIDs.contains($0.id) }.flatMap { work in
                 [work.mediaDirectory, work.libraryScanPath ?? ""].filter { path in
                     !path.isEmpty && (work.trashedAt == nil || BackupManifest.mediaPath(path))
                 }
@@ -281,7 +331,7 @@ struct PendingWorkScanView: View {
                     try PendingWorkMove.recover(inbox: oldInbox.resolvingSymlinksInPath(), library: inbox.resolvingSymlinksInPath(), savedPaths: savedPaths)
                 }
                 try Task.checkCancellation()
-                return try LibraryFolderScan.scan(linkedPaths: linkedPaths, selection: selected)
+                return try LibraryFolderScan.scan(linkedPaths: linkedPaths, directPaths: directPaths, splitPaths: splitPaths, selection: selected)
             }
             worker = task
             var scanned = try await task.value
@@ -299,8 +349,11 @@ struct PendingWorkScanView: View {
                 try Task.checkCancellation()
                 var reason: String?
                 var duplicate = false
-                if entry.id.isEmpty && entry.audioFileCount > 0 { reason = "请将这部作品放在独立作品文件夹中" }
-                else if scanned.entries.contains(where: { $0.id != entry.id && ($0.id.hasPrefix(entry.id + "/") || entry.id.hasPrefix($0.id + "/")) }) {
+                if entry.id.isEmpty && entry.identity == nil && entry.audioFileCount > 0 { reason = "请将这部作品放在独立作品文件夹中" }
+                else if !entry.isZIP && scanned.entries.contains(where: {
+                    !$0.isZIP && $0.id != entry.id && ((!entry.directMediaOnly && $0.id.hasPrefix(entry.id + "/"))
+                        || (!$0.directMediaOnly && entry.id.hasPrefix($0.id + "/")))
+                }) {
                     reason = "作品目录重叠，请将每部作品分开放置"
                 } else if scanned.issues.contains(where: { $0.id == entry.id || $0.id.hasPrefix(entry.id + "/") }) {
                     continue
@@ -326,9 +379,16 @@ struct PendingWorkScanView: View {
                     confirmationPending.insert(entry.id)
                     continue
                 }
+                if entry.looseAudioNames.count > 1 || entry.hasSplitSiblings {
+                    groupingPending.insert(entry.id)
+                    continue
+                }
                 status = "正在入库 \(offset + 1)/\(scanned.entries.count)：" + entry.title
                 do {
-                    if archiveOnly || entry.metadataURL != nil {
+                    if entry.isZIP {
+                        try await importZIP(entry, asArchiveOnly: archiveOnly)
+                        if archiveOnly { savedArchives.insert(entry.id) }
+                    } else if archiveOnly || entry.metadataURL != nil {
                         try await PendingWorkImport.archive(entry, context: context, inPlace: true)
                         savedArchives.insert(entry.id)
                     }

@@ -58,6 +58,7 @@ var playerPopupTransaction: Transaction {
 }
 
 struct PlayerView: View {
+    @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     @AppStorage(AppTheme.storageKey) private var appearance: AppAppearance = .day
     @AppStorage(PlaybackStore.speakerProtectionKey) private var protectsDeviceSpeaker = true
     @AppStorage(WorkNamePrivacy.key) private var hideWorkNames = false
@@ -389,8 +390,13 @@ struct PlayerView: View {
             ? [palette.bloomLeading.opacity(0.40),
                Color(.sRGB, red: 244.0 / 255, green: 210.0 / 255, blue: 226.0 / 255, opacity: 0.34),
                Color(.sRGB, red: 242.0 / 255, green: 212.0 / 255, blue: 225.0 / 255, opacity: 0.55)]
-            : [palette.backgroundTop.opacity(0.70), palette.surface.opacity(0.66), palette.backgroundBottom.opacity(0.86)]
+            : [Color(red: 0.16, green: 0.17, blue: 0.32).opacity(0.70),
+               Color(red: 0.16, green: 0.17, blue: 0.28).opacity(0.66),
+               Color(red: 0.09, green: 0.09, blue: 0.17).opacity(0.86)]
         return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay {
+                if theme == .night { VioletNightBackground.subtleOverlay }
+            }
             .ignoresSafeArea()
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -784,7 +790,8 @@ struct PlayerView: View {
 
     private func defaultPlayerWorkTitle(_ track: PlayingTrack) -> String? {
         if hideWorkNames { return player.isBuffering ? "缓冲中" : nil }
-        return track.workTitle + (player.isBuffering ? " · 缓冲中" : "")
+        let title = player.presentedWorkTitle(for: track, showCode: showWorkCodes)
+        return title + (player.isBuffering ? " · 缓冲中" : "")
     }
 
     private func normalPortraitLayout(_ track: PlayingTrack, geometry: GeometryProxy) -> some View {
@@ -1172,7 +1179,7 @@ struct PlayerView: View {
            let character = selectedArtworkCharacter { return character.name }
         guard let id = player.currentTrack?.id,
               let work = player.queue.first(where: { $0.id == id })?.track.work else { return nil }
-        return artworkCharacters.first?.name ?? (hideWorkNames ? nil : work.displayTitle)
+        return artworkCharacters.first?.name ?? (hideWorkNames ? nil : work.presentedTitle(showCode: showWorkCodes))
     }
 
     private func faceTimePortraitLayout(_ track: PlayingTrack, geometry: GeometryProxy) -> some View {
@@ -1924,21 +1931,26 @@ struct MiniPlayerGlass: ViewModifier {
     }
 
     @ViewBuilder func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius)
         if reduceTransparency {
-            content.background(theme == .day ? theme.palette.surface : Color(red: 0.22, green: 0.20, blue: 0.31),
-                               in: RoundedRectangle(cornerRadius: cornerRadius))
+            content.background {
+                shape.fill(theme == .day ? theme.palette.surface : Color(red: 0.22, green: 0.20, blue: 0.31))
+                if theme == .night { shape.fill(NightReferenceGlass.violetTint) }
+            }
         } else if #available(iOS 26, *) {
             content.glassEffect(.clear.tint(tint.opacity(theme == .day ? 0.03 : 0.05)),
                                 in: RoundedRectangle(cornerRadius: cornerRadius))
-                .background((theme == .day ? Color.white : Color(red: 0.10, green: 0.08, blue: 0.16))
-                                .opacity(backingOpacity ?? (theme == .day ? 0.22 : 0.25)),
-                            in: RoundedRectangle(cornerRadius: cornerRadius))
+                .background {
+                    shape.fill((theme == .day ? Color.white : Color(red: 0.10, green: 0.08, blue: 0.16))
+                        .opacity(backingOpacity ?? 0.22))
+                    if theme == .night { shape.fill(NightReferenceGlass.violetTint.opacity(0.65)) }
+                }
         } else {
             content
                 .background {
-                    RoundedRectangle(cornerRadius: cornerRadius)
-                        .fill(.ultraThinMaterial)
+                    shape.fill(.ultraThinMaterial)
                         .opacity(backingOpacity.map { $0 / 0.22 } ?? 1)
+                    if theme == .night { shape.fill(NightReferenceGlass.violetTint.opacity(0.65)) }
                 }
                 .background(tint.opacity(theme == .day ? 0.03 : 0.05), in: RoundedRectangle(cornerRadius: cornerRadius))
                 .overlay {

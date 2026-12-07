@@ -349,6 +349,7 @@ struct PurchaseRankingView: View {
 
 /// 仅在选中日期的购入作品中按已填金额排行，其他作品仍可从下方打开。
 struct PurchaseWorkRows: View {
+    @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     let records: [PurchaseRecord]
     let workByID: [UUID: Work]
     let date: Date
@@ -378,7 +379,7 @@ struct PurchaseWorkRows: View {
             }) {
                 ReviewCalendarPodium(entries: ranked.compactMap { item in
                     guard let work = workByID[item.record.id] else { return nil }
-                    return .init(name: work.displayTitle, value: purchaseUnit.money(item.price),
+                    return .init(name: work.presentedTitle(showCode: showWorkCodes), value: purchaseUnit.money(item.price),
                                  cover: item.record.info.cover, workID: work.id,
                                  compactValue: purchaseUnit.compactMoney(item.price))
                 })
@@ -399,7 +400,7 @@ struct PurchaseWorkRows: View {
                     NavigationLink(value: LibraryRoute.work(work.id)) {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(work.displayTitle).font(.subheadline.weight(.semibold))
+                                Text(work.presentedTitle(showCode: showWorkCodes)).font(.subheadline.weight(.semibold))
                                     .foregroundStyle(theme.palette.primaryText)
                                     .lineLimit(2).truncationMode(.tail).multilineTextAlignment(.leading)
                                 Text(record.info.circle.isEmpty ? "社团未填写" : record.info.circle)

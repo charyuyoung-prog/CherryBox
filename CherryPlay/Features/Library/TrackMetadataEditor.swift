@@ -28,6 +28,7 @@ struct TrackMetadataEditor: View {
             Form {
                 Section {
                     TextField("名称", text: $title, axis: .vertical).lineLimit(1...3)
+
                 } header: { Text("曲目名称").font(.headline.weight(.semibold)) }
                 Section {
                     TextEditor(text: $content).frame(minHeight: 120)

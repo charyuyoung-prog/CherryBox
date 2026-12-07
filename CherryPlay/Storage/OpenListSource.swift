@@ -146,7 +146,9 @@ nonisolated enum OpenListAssociation {
                                         recordsOnly: Bool = false) async throws -> InventoryWorkResult {
         guard work.usesOpenList, let source = OpenListSource.read(work.openListSource),
               expectedSource == nil || expectedSource == source else { throw WorkRelinkError.changed }
-        let files = try await contents(client: OpenListClient(connection: source.connection()), folder: source.folder, refresh: true)
+        let listed = try await contents(client: OpenListClient(connection: source.connection()), folder: source.folder, refresh: true)
+        let files = WorkMetadataArchive.read(work.overviewArchive)?.directMediaOnly == true
+            ? listed.filter { $0.path.count == source.folder.count + 1 } : listed
         try Task.checkCancellation()
         guard let result = try await apply(source: source, files: files, to: work, context: context,
                                            inventory: mode, repair: repair, separatesRecords: true, recordsOnly: recordsOnly) else { throw WorkRelinkError.changed }
@@ -154,7 +156,7 @@ nonisolated enum OpenListAssociation {
     }
 
     @MainActor static func create(source: OpenListSource, files: [OpenListEntry], context: ModelContext,
-                                  metadata: OpenListImportMetadata? = nil, beforeCommit: (@Sendable () throws -> Void)? = nil) async throws -> Work {
+                                  metadata: OpenListImportMetadata? = nil, allowDuplicate: Bool = false, beforeCommit: (@Sendable () throws -> Void)? = nil) async throws -> Work {
         guard creatingSources.insert(source).inserted else { throw OpenListSyncError.alreadyRunning }
         defer { creatingSources.remove(source) }
         if let identity = metadata?.identity {
@@ -166,7 +168,7 @@ nonisolated enum OpenListAssociation {
         let container = context.container
         let job = Task.detached(priority: .userInitiated) {
             let writer = OpenListAssociationWriter(modelContainer: container)
-            return try await writer.create(source: source, files: files, metadata: metadata, beforeCommit: beforeCommit)
+            return try await writer.create(source: source, files: files, metadata: metadata, allowDuplicate: allowDuplicate, beforeCommit: beforeCommit)
         }
         let id = try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
         guard let work = try context.fetch(FetchDescriptor<Work>(predicate: #Predicate { $0.id == id })).first else { throw WorkRelinkError.changed }
@@ -209,13 +211,13 @@ nonisolated enum OpenListAssociation {
         var archiveEdited = false
         if let repair {
             let manual: Bool
-            if case .match(_, _, let selectedManually, _) = repair { manual = selectedManually }
+            if case .match(_, _, let selectedManually, _, _) = repair { manual = selectedManually }
             else { manual = false }
             guard let (track, old) = recorded.first(where: { $0.0.id == repair.file.id }),
                   old.relativePath == repair.file.path,
                   manual || ((old.source != source || incoming[old.relativePath] == nil) && !skipped.contains(track.id.uuidString)) else { throw WorkRelinkError.changed }
             switch repair {
-            case .match(_, let path, _, let recordMode):
+            case .match(_, let path, _, let recordMode, let recordTitle):
                 guard let replacement = incoming[path] else { throw WorkRelinkError.changed }
                 let sameFile = old.source == source && old.relativePath == path
                 guard manual || !sameFile else { throw WorkRelinkError.changed }
@@ -247,6 +249,14 @@ nonisolated enum OpenListAssociation {
                     archive?.manuallyMatchedTrackIDs = manuallyMatched.union([track.id.uuidString]).sorted()
                     archiveEdited = true
                 }
+                if recordTitle != nil || (manual && !sameFile) {
+                    if archive == nil { archive = WorkMetadataArchive(WorkOverview()) }
+                    archive?.setTrackTitle(recordTitle ?? track.customRecordTitle ?? track.displayTitle, for: track, in: work,
+                                            includingLinked: recordTitle != nil, entryOnly: true)
+                    if !sameFile { archive?.setTrackTitle(nil, for: track, in: work, includingLinked: false) }
+                    archiveEdited = true
+                }
+                if manual && !sameFile { track.listeningPosition = 0 }
                 skipped.remove(track.id.uuidString)
                 if old.source == source, exclusions.remove(track.relativePath) != nil { exclusions.insert(path) }
                 track.relativePath = path
@@ -348,7 +358,10 @@ nonisolated enum OpenListAssociation {
             work.openListSource = try JSONEncoder().encode(source)
             work.openListFolderOverrides = nil
         }
-        if replacingSource && !work.usesOpenList { work.usesOpenList = true }
+        if replacingSource {
+            work.usesOpenList = true
+            matchListeningSources(for: work)
+        }
         try beforeCommit?()
         try Task.checkCancellation()
         let didWrite = context.hasChanges
@@ -449,6 +462,7 @@ nonisolated enum OpenListAssociation {
                 work.openListExcludedPaths = nil; work.openListFolderOverrides = nil
             }
             work.openListSource = encodedSource; work.usesOpenList = true
+            matchListeningSources(for: work)
             try beforeCommit?()
             try Task.checkCancellation()
             try context.save()
@@ -513,7 +527,45 @@ nonisolated enum OpenListAssociation {
     @MainActor static func select(openList: Bool, for work: Work, context: ModelContext) throws {
         guard !runningWorks.contains(work.id) else { throw OpenListSyncError.alreadyRunning }
         guard !openList || OpenListSource.read(work.openListSource) != nil else { throw OpenListError.missing }
-        let previous = work.usesOpenList; work.usesOpenList = openList
-        do { try context.save() } catch { work.usesOpenList = previous; throw error }
+        let previous = work.usesOpenList
+        let changed = matchListeningSources(for: work)
+        work.usesOpenList = openList
+        do { try context.save() } catch {
+            work.usesOpenList = previous
+            for track in changed { track.sharedListeningID = nil }
+            throw error
+        }
+    }
+
+    @discardableResult private static func matchListeningSources(for work: Work) -> [Track] {
+        guard let source = OpenListSource.read(work.openListSource) else { return [] }
+        let archive = WorkMetadataArchive.read(work.overviewArchive)
+        var local: [String: [Track]] = [:]
+        var online: [String: [Track]] = [:]
+        for track in work.tracks where !track.isDeleted {
+            if track.openListFile == nil {
+                let path = archive?.audioFilePaths?[track.relativePath] ?? track.relativePath
+                let name = (path as NSString).lastPathComponent
+                if !name.isEmpty { local[name, default: []].append(track) }
+            } else if track.openListAvailable, let file = OpenListFile.read(track.openListFile), file.source == source {
+                online[file.entry.name, default: []].append(track)
+            }
+        }
+
+        let linked = Dictionary(grouping: work.tracks.filter { !$0.isDeleted && $0.sharedListeningID != nil }, by: \.sharedListeningID)
+        var changed: [Track] = []
+        for (name, files) in local where files.count == 1 {
+            guard let candidates = online[name], candidates.count == 1,
+                  let localTrack = files.first, let onlineTrack = candidates.first else { continue }
+            let group = localTrack.sharedListeningID ?? onlineTrack.sharedListeningID ?? UUID()
+            let members = linked[group] ?? []
+            guard members.allSatisfy({ $0.id == localTrack.id || $0.id == onlineTrack.id }),
+                  localTrack.sharedListeningID == nil || onlineTrack.sharedListeningID == nil else { continue }
+            for track in [localTrack, onlineTrack] where track.sharedListeningID == nil {
+                track.sharedListeningID = group
+                changed.append(track)
+            }
+        }
+        return changed
     }
 }

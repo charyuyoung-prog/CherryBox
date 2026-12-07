@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwiftData
 
@@ -24,6 +25,7 @@ nonisolated struct OpenListImportIndex: Sendable {
     }
     enum Match: Equatable, Sendable { case existing(UUID), new, ambiguous }
     let records: [UUID: Record]
+    private(set) var importedZIPKeys: Set<String> = []
     private let sources: [OpenListSource: [UUID]]
     private let identities: [WorkSalesIdentity: [UUID]]
     init(_ records: [Record]) {
@@ -51,10 +53,20 @@ nonisolated struct OpenListImportIndex: Sendable {
                 let title = item.title.isEmpty ? WorkMetadataArchive.read(item.archive)?.importFallbackTitle ?? "" : item.title
                 records.append(Record(id: item.id, title: title, source: OpenListSource.read(item.source), identity: identity))
             }
-            return Self(records)
+            var index = Self(records)
+            index.importedZIPKeys = Set(stored.compactMap {
+                WorkSalesIdentity.archivedFields($0.archive)?["OpenList 压缩包来源"]
+            })
+            return index
         }
         return try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
     }
+    func hasCode(_ identity: WorkSalesIdentity?) -> Bool {
+        identity.map { identities[$0]?.isEmpty == false } ?? false
+    }
+
+    func hasSource(_ source: OpenListSource) -> Bool { sources[source]?.isEmpty == false }
+
     func match(source: OpenListSource, identity: WorkSalesIdentity?) -> Match {
         if let exact = sources[source], !exact.isEmpty {
             guard exact.count == 1, let id = exact.first else { return .ambiguous }
@@ -67,20 +79,42 @@ nonisolated struct OpenListImportIndex: Sendable {
 }
 
 nonisolated struct OpenListImportPlan: Identifiable, Sendable {
-    var id: String { source.folder.joined(separator: "/") }
+    var id: String { zip?.id ?? source.folder.joined(separator: "/") }
     let source: OpenListSource
     let files: [OpenListEntry]
     var metadata: OpenListImportMetadata
     let match: OpenListImportIndex.Match
     var duplicateFolder = false
-    var title: String { metadata.overview.fields["标题"] ?? source.folder.last ?? "在线作品" }
+    var matchingCode = false
+    var zip: OpenListEntry? = nil
+    var title: String { metadata.overview.fields["标题"] ?? zip?.name ?? source.folder.last ?? "在线作品" }
 }
 
 nonisolated enum OpenListImportCatalog {
+    static func zipKey(_ entry: OpenListEntry, connection: OpenListConnection) throws -> String {
+        let source = try OpenListSource(connection: connection, folder: entry.path)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return SHA256.hash(data: try encoder.encode(source)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func isZIP(_ entry: OpenListEntry) -> Bool {
+        !entry.isDirectory && (entry.name as NSString).pathExtension.lowercased() == "zip"
+    }
+
+    // DLsite 解包后常按本篇与翻译分层；这类目录名描述的是版本，不是作品标题。
+    private static func hasOriginalAndTranslation(_ directories: [OpenListEntry]) -> Bool {
+        let names = directories.map { $0.name.lowercased() }
+        let translations = ["翻译", "译版", "汉化", "翻譯", "翻訳", "translation", "translated"]
+        let originals = ["作品", "本篇", "正篇", "原版", "原作", "オリジナル", "original"]
+        return names.contains { name in translations.contains { name.contains($0) } }
+            && names.contains { name in originals.contains { name.contains($0) } }
+    }
+
     /// 找到明确作品边界后停止向下发现；音轨细目由每部作品独立扫描，最多4个列目录请求。
-    static func discover(client: OpenListClient, root: [String], issue: (@Sendable (String, String) async -> Void)? = nil) async throws -> [(folder: [String], entries: [OpenListEntry]?)] {
+    static func discover(client: OpenListClient, root: [String], issue: (@Sendable (String, String) async -> Void)? = nil) async throws -> [(folder: [String], entries: [OpenListEntry]?, direct: Bool)] {
         var pending = [root]; var cursor = 0; var visited = 0
-        var result: [(folder: [String], entries: [OpenListEntry]?)] = []
+        var result: [(folder: [String], entries: [OpenListEntry]?, direct: Bool)] = []
         while cursor < pending.count {
             try Task.checkCancellation()
             let end = min(cursor + 4, pending.count)
@@ -107,23 +141,39 @@ nonisolated enum OpenListImportCatalog {
                 visited += 1
                 guard visited <= 20000 else { throw OpenListError.responseTooLarge }
                 guard let listing else {
-                    result.append((path, nil))
+                    result.append((path, nil, false))
                     guard result.count <= 500 else { throw OpenListError.responseTooLarge }
                     continue
                 }
                 let entries = listing.filter { !$0.name.hasPrefix(".") && $0.name != "__MACOSX" }
                 let hasMetadata = entries.contains { !$0.isDirectory && WorkPresentation.isMetadataDocument(URL(fileURLWithPath: $0.name)) }
                 let hasAudio = entries.contains { !$0.isDirectory && WorkFiles.playableExtensions.contains(($0.name as NSString).pathExtension.lowercased()) }
-                if hasMetadata || hasAudio { result.append((path, entries)) }
+                let directories = entries.filter(\.isDirectory)
+                if hasMetadata { result.append((path, entries, false)) }
                 else {
-                    let directories = entries.filter(\.isDirectory)
-                    // 无车牌、按CD/音频格式分层的单部作品，保持外层目录为一个档案。
-                    let mediaNames: Set<String> = ["wav", "mp3", "flac", "音声", "音轨", "本篇", "正篇", "特典", "图片", "images", "image"]
-                    let mediaFolders = !directories.isEmpty && directories.allSatisfy {
-                        mediaNames.contains($0.name.lowercased()) || $0.name.range(of: "^(?i:cd|disc)[ _-]?[0-9]+$", options: .regularExpression) != nil
-                    }
-                    if mediaFolders && path != root { result.append((path, entries)) }
+                    let mediaFolders = !directories.isEmpty && directories.allSatisfy { PendingWorkScan.isMediaFolder($0.name) }
+                    if mediaFolders && path != root { result.append((path, entries, false)) }
                     else {
+                        if path != root, !hasAudio, hasOriginalAndTranslation(directories) {
+                            do {
+                                let files = try await OpenListAssociation.contents(client: client, folder: path, rootEntries: entries)
+                                let codes = Set(files.flatMap { $0.path.dropFirst(path.count).dropLast().flatMap(ZIPImportPreview.filenameCodes) })
+                                let documents = files.filter { WorkPresentation.isMetadataDocument(URL(fileURLWithPath: $0.name)) }
+                                let hasAudio = files.contains { WorkFiles.playableExtensions.contains(($0.name as NSString).pathExtension.lowercased()) }
+                                if hasAudio, codes.count <= 1, documents.isEmpty {
+                                    result.append((path, files, false))
+                                    guard result.count <= 500 else { throw OpenListError.responseTooLarge }
+                                    continue
+                                }
+                            } catch {
+                                try Task.checkCancellation()
+                                // 单个分支不可读时继续逐个发现，让可读取的同级分支仍能建档。
+                            }
+                        }
+                        let direct = entries.filter { !$0.isDirectory }
+                        if hasAudio || direct.contains(where: isZIP) {
+                            result.append((path, direct, true))
+                        }
                         guard path.count - root.count < 16 || directories.isEmpty else { throw OpenListError.responseTooLarge }
                         pending += directories.map(\.path)
                     }
@@ -139,7 +189,7 @@ nonisolated enum OpenListImportCatalog {
                       scope: OpenListImportScope? = nil,
                       progress: @escaping @Sendable (String) async -> Void) async throws -> [OpenListImportPlan] {
         await progress("正在查找作品目录…")
-        var folders: [(folder: [String], entries: [OpenListEntry]?)] = []
+        var folders: [(folder: [String], entries: [OpenListEntry]?, direct: Bool)] = []
         for selectedRoot in scope?.roots ?? [root] {
             try Task.checkCancellation()
             let discovered = try await discover(client: client, root: selectedRoot, issue: issue)
@@ -149,6 +199,7 @@ nonisolated enum OpenListImportCatalog {
         guard !folders.isEmpty else { throw OpenListImportError.noCandidates }
         var plans: [OpenListImportPlan] = []
         var metadataBytes: Int64 = 0
+        var seenZIPs: Set<String> = []
         do {
             for (offset, candidate) in folders.enumerated() {
                 try Task.checkCancellation()
@@ -156,12 +207,31 @@ nonisolated enum OpenListImportCatalog {
                 do {
                     let source = try OpenListSource(connection: client.connection, folder: candidate.folder)
                     let files = try await OpenListAssociation.contents(client: client, folder: candidate.folder, rootEntries: candidate.entries)
-                    guard files.contains(where: { WorkFiles.playableExtensions.contains(($0.name as NSString).pathExtension.lowercased()) }) else { throw PendingImportError.noAudio }
+                    let archives = files.filter(isZIP)
+                    for archive in archives {
+                        let parent = Array(archive.path.dropLast())
+                        guard scope?.includes(parent) ?? true else { continue }
+                        let key = try zipKey(archive, connection: client.connection)
+                        guard !index.importedZIPKeys.contains(key), seenZIPs.insert(key).inserted else { continue }
+                        guard plans.count < 500 else { throw OpenListError.responseTooLarge }
+                        let zipSource = try OpenListSource(connection: client.connection, folder: parent)
+                        let name = (archive.name as NSString).deletingPathExtension
+                        let overview = try ZIPImportPreview.resolved(WorkOverview(), sourceName: name)
+                        var metadata = try await OpenListImportMetadata.read(client: client, source: zipSource, files: [])
+                        metadata.overview = overview
+                        plans.append(OpenListImportPlan(source: zipSource, files: [], metadata: metadata, match: .new, matchingCode: index.hasCode(metadata.identity), zip: archive))
+                    }
+                    guard files.contains(where: { WorkFiles.playableExtensions.contains(($0.name as NSString).pathExtension.lowercased()) }) else {
+                        if !archives.isEmpty { continue }
+                        throw PendingImportError.noAudio
+                    }
                     metadataBytes += files.filter { WorkPresentation.isMetadataDocument(URL(fileURLWithPath: $0.name)) }.map(\.size).max() ?? 0
                     guard metadataBytes <= 128 * 1024 * 1024 else { throw OpenListError.responseTooLarge }
-                    let metadata = try await OpenListImportMetadata.read(client: client, source: source, files: files)
-                    plans.append(OpenListImportPlan(source: source, files: files, metadata: metadata,
-                                                    match: index.match(source: source, identity: metadata.identity)))
+                    guard !index.hasSource(source) else { continue }
+                    var metadata = try await OpenListImportMetadata.read(client: client, source: source, files: files)
+                    metadata.overview.directMediaOnly = candidate.direct
+                    plans.append(OpenListImportPlan(source: source, files: files, metadata: metadata, match: .new,
+                                                    matchingCode: index.hasCode(metadata.identity)))
                 } catch {
                     if Task.isCancelled { throw CancellationError() }
                     guard let issue else { throw error }

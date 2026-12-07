@@ -119,7 +119,10 @@ final class NowPlayingController {
             MPNowPlayingInfoPropertyPlaybackRate: player.isPlaying ? Double(player.playbackRate) : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(player.playbackRate)
         ]
-        if !hidesTitle && !UserDefaults.standard.bool(forKey: WorkNamePrivacy.key) { info[MPMediaItemPropertyAlbumTitle] = track.workTitle }
+        if !hidesTitle && !UserDefaults.standard.bool(forKey: WorkNamePrivacy.key) {
+            let showCode = UserDefaults.standard.bool(forKey: WorkSalesIdentityStore.titlePreferenceKey)
+            info[MPMediaItemPropertyAlbumTitle] = player.presentedWorkTitle(for: track, showCode: showCode)
+        }
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         hasPublished = true

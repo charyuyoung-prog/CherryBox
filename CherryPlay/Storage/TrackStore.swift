@@ -57,8 +57,8 @@ enum TrackStore {
         }
     }
 
-    static func scan(relativePath: String, durationPaths: Set<String>? = nil) async throws -> WorkPresentation {
-        try await readPresentation(path: relativePath, records: nil, durationPaths: durationPaths)
+    static func scan(relativePath: String, durationPaths: Set<String>? = nil, directMediaOnly: Bool = false, singleMediaFile: String? = nil) async throws -> WorkPresentation {
+        try await readPresentation(path: relativePath, records: nil, durationPaths: durationPaths, directMediaOnly: directMediaOnly, singleMediaFile: singleMediaFile)
     }
 
     /// 新导入与旧作品共用相同顺序：沿用现有分组与文件名排序；路径区分不同目录的同名音轨。
@@ -101,14 +101,14 @@ enum TrackStore {
 
 
     private static func readPresentation(path: String, records: [StoredTrack]?, archivedData: Data? = nil,
-                                         durationPaths: Set<String>? = nil, coalescingFileAliases: Bool = true, revision: UInt64? = nil, workID: UUID? = nil) async throws -> WorkPresentation {
+                                         durationPaths: Set<String>? = nil, coalescingFileAliases: Bool = true, revision: UInt64? = nil, workID: UUID? = nil, directMediaOnly: Bool = false, singleMediaFile: String? = nil) async throws -> WorkPresentation {
         if let records, let revision, let workID {
             return try await WorkPresentationCache.shared.load(.init(workID: workID, path: path, records: records, archive: archivedData,
                 coalescing: coalescingFileAliases, revision: revision))
         }
         let worker = Task.detached(priority: .userInitiated) {
             try await WorkPresentation.load(relativePath: path, storedTracks: records, archivedData: archivedData,
-                                            durationPaths: durationPaths, coalescingFileAliases: coalescingFileAliases)
+                                            durationPaths: durationPaths, coalescingFileAliases: coalescingFileAliases, directMediaOnly: directMediaOnly, singleMediaFile: singleMediaFile)
         }
         return try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
     }

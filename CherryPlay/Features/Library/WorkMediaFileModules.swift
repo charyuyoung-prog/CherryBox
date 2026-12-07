@@ -20,6 +20,7 @@ struct WorkMediaFileRowContent: View {
     var selected: Bool? = nil
     var mixed = false
     var canEnter = false
+    var nameFont = WorkMediaFileTypography.file
     @Environment(\.appTheme) private var theme
     var body: some View {
         HStack(alignment: .center, spacing: 0) {
@@ -27,7 +28,7 @@ struct WorkMediaFileRowContent: View {
                 .foregroundStyle(theme.palette.secondaryText).frame(width: 22, height: 26)
                 .frame(width: 28, height: 33).padding(.trailing, 10)
             VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(WorkMediaFileTypography.file).lineLimit(1).truncationMode(.middle)
+                Text(name).font(nameFont).lineLimit(1).truncationMode(.middle)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(detail).font(WorkMediaFileTypography.auxiliary).foregroundStyle(theme.palette.secondaryText)
             }.frame(maxWidth: .infinity, alignment: .leading)

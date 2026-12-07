@@ -15,9 +15,17 @@ nonisolated enum WorkCoverArchiveStore {
         }
     }
     /// 封面不是导入前置条件；失败时尝试内置图，角色图仍按原有规则核对。
-    static func prepareImport(owner: UUID, directory: String, archive: WorkMetadataArchive, fallback: URL? = nil, usesBuiltinFallback: Bool = false) throws -> Prepared {
+    static func prepareImport(owner: UUID, directory: String, archive: WorkMetadataArchive, fallback: URL? = nil, usesBuiltinFallback: Bool = false, preferredCover: URL? = nil) throws -> Prepared {
         var result: Prepared
-        do { result = try prepare(owner: owner, directory: directory, archive: archive, fallback: fallback) }
+        do {
+            if let preferredCover, let image = try? ArchiveAssets.storeWorkImage(owner: owner, source: preferredCover) {
+                var updated = archive
+                updated.coverImage = image
+                result = Prepared(archive: updated, created: image)
+            } else {
+                result = try prepare(owner: owner, directory: directory, archive: archive, fallback: fallback)
+            }
+        }
         catch is CancellationError { throw CancellationError() }
         catch {
             try Task.checkCancellation()

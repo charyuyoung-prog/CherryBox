@@ -31,6 +31,7 @@ final class ImportCoordinator {
     private(set) var message = ""
     private(set) var progress = 0.0
     var error: String?
+    private(set) var metadataNotice: String?
     private(set) var preview: ZIPImportPreview?
     private(set) var candidates: [Work] = []
     private var previewTask: Task<ZIPImportPreview, Error>?
@@ -51,11 +52,12 @@ final class ImportCoordinator {
     private var task: Task<ImportedFiles, Error>?
     private var recordTask: Task<WorkPresentation, Error>?
     private var coverTask: Task<WorkCoverArchiveStore.Prepared, Error>?
+    private var metadataTask: Task<(WorkOverview, PreparedWorkArtwork?), Error>?
 
     func cancel() {
         cancelled = true
         if isBatchImporting { batchCancelled = true }
-        previewTask?.cancel(); task?.cancel(); recordTask?.cancel(); coverTask?.cancel()
+        previewTask?.cancel(); task?.cancel(); recordTask?.cancel(); coverTask?.cancel(); metadataTask?.cancel()
         decide(nil, new: false)
     }
 
@@ -95,10 +97,42 @@ final class ImportCoordinator {
         catch { self.error = "未能从「\(url.lastPathComponent)」建立作品档案。\n" + error.localizedDescription; return nil }
     }
 
-    func importZIP(_ url: URL, context: ModelContext, archiveOnly: Bool = false, automaticNew: Bool = false) async -> Work? {
+    private func enrichZIP(_ overview: WorkOverview, code: String?) async throws -> (WorkOverview, PreparedWorkArtwork?) {
+        guard let code else { return (overview, nil) }
+        message = "正在采集 DLsite 作品资料"
+        let fetch = Task { try await DLsiteMetadataClient.enrichImport(overview, code: code) }
+        metadataTask = fetch
+        defer { metadataTask = nil }
+        let result = try await withTaskCancellationHandler { try await fetch.value } onCancel: { fetch.cancel() }
+        if cancelled || Task.isCancelled {
+            WorkArtworkUpdateStore.discard(result.1)
+            throw CancellationError()
+        }
+        if result.0.fields["资料来源"] == nil {
+            metadataNotice = "识别到 \(code)，但 DLsite 资料采集失败。作品已按本地资料建档。"
+        } else if result.1 == nil {
+            metadataNotice = "已采集 DLsite 文字资料，封面未能取得。"
+        }
+        return result
+    }
+
+    // 扫描入口已完成来源与重复编号确认，可直接走同一套解包、采集和存档流程。
+    func importScannedZIP(_ url: URL, context: ModelContext, archiveOnly: Bool = false, allowDuplicate: Bool = false,
+                          scanPath: String? = nil, remoteZIPKey: String? = nil) async throws -> Work {
+        let work = await importZIP(url, context: context, archiveOnly: archiveOnly, automaticNew: true,
+                                   scanPath: scanPath, remoteZIPKey: remoteZIPKey, confirmedDuplicate: allowDuplicate,
+                                   scanned: true)
+        if let work { return work }
+        try Task.checkCancellation()
+        throw PendingImportError.zip(error ?? "未能导入 ZIP，请重新扫描。")
+    }
+
+    func importZIP(_ url: URL, context: ModelContext, archiveOnly: Bool = false, automaticNew: Bool = false,
+                   scanPath: String? = nil, remoteZIPKey: String? = nil, confirmedDuplicate: Bool = false,
+                   scanned: Bool = false) async -> Work? {
         guard !isImporting else { return nil }
         isImporting = true
-        cancelled = false; createsNew = false; importsIntoExisting = false; error = nil
+        cancelled = false; createsNew = false; importsIntoExisting = false; error = nil; metadataNotice = nil
         savesArchiveOnly = archiveOnly
         progress = 0
         message = "正在准备导入"
@@ -113,14 +147,18 @@ final class ImportCoordinator {
         var expectedArchive: Data?
         var allowsDuplicateNew = false
         do {
-            inspected = try await reader.value
-            guard !cancelled else { return nil }
+            inspected = try await withTaskCancellationHandler { try await reader.value } onCancel: { reader.cancel() }
+            guard !cancelled, !Task.isCancelled else { return nil }
             if let identity = inspected.identity {
                 candidates = try WorkSalesIdentityStore.candidates(for: identity, in: context)
             }
-            allowsDuplicateNew = !candidates.isEmpty
+            allowsDuplicateNew = scanned ? confirmedDuplicate : !candidates.isEmpty
             let selected: UUID?
-            if automaticNew && candidates.isEmpty && (archiveOnly || inspected.audioFileCount > 0) { createsNew = true; selected = nil }
+            if scanned {
+                guard candidates.isEmpty || confirmedDuplicate else { throw ZIPImportPreviewError.changed }
+                guard archiveOnly || inspected.audioFileCount > 0 else { throw ZIPImportPreviewError.noPlayableAudio }
+                createsNew = true; selected = nil
+            } else if automaticNew && candidates.isEmpty && (archiveOnly || inspected.audioFileCount > 0) { createsNew = true; selected = nil }
             else {
                 preview = inspected
                 selected = await withCheckedContinuation { decision = $0 }
@@ -138,7 +176,13 @@ final class ImportCoordinator {
             guard createsNew || existing != nil else { return nil }
             preview = nil; candidates = []
             if savesArchiveOnly {
-                return try PendingWorkImport.saveArchive(inspected.overview, context: context, allowDuplicate: true)
+                let (enriched, cover) = try await enrichZIP(inspected.overview, code: inspected.automaticMetadataCode)
+                var overview = enriched
+                defer { WorkArtworkUpdateStore.discard(cover) }
+                overview.cover = cover?.file ?? overview.cover
+                overview.fields["OpenList 压缩包来源"] = remoteZIPKey
+                try Self.validateZIPSource(scanPath: scanPath, remoteZIPKey: remoteZIPKey, context: context)
+                return try PendingWorkImport.saveArchive(overview, context: context, allowDuplicate: allowsDuplicateNew, libraryScanPath: scanPath)
             }
         } catch is CancellationError { return nil }
         catch { self.error = error.localizedDescription; return nil }
@@ -152,16 +196,16 @@ final class ImportCoordinator {
         }
         task = worker
         do {
-            let imported = try await worker.value
+            let imported = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
             var inserted: Work?
             var preparedCover: WorkCoverArchiveStore.Prepared?
             do {
-                if cancelled { throw CancellationError() }
+                if cancelled || Task.isCancelled { throw CancellationError() }
                 // 作品与音轨在同一次保存中落库，导入成功时便已有稳定记录。
                 message = "正在保存音轨记录"
                 let scanner = Task { try await TrackStore.scan(relativePath: imported.mediaDirectory) }
                 recordTask = scanner
-                var presentation = try await scanner.value
+                var presentation = try await withTaskCancellationHandler { try await scanner.value } onCancel: { scanner.cancel() }
                 if scanner.isCancelled || cancelled { throw CancellationError() }
                 presentation.overview = try inspected.validatedOverview(presentation.overview)
                 presentation.groups = presentation.groups.compactMap { group in
@@ -170,6 +214,11 @@ final class ImportCoordinator {
                     return copy.tracks.isEmpty ? nil : copy
                 }
                 guard presentation.trackCount > 0 else { throw ZIPImportPreviewError.noPlayableAudio }
+                let (overview, fetchedCover) = try await enrichZIP(presentation.overview,
+                    code: existing == nil ? inspected.automaticMetadataCode : nil)
+                defer { WorkArtworkUpdateStore.discard(fetchedCover) }
+                presentation.overview = overview
+                presentation.overview.fields["OpenList 压缩包来源"] = remoteZIPKey
                 let title = (presentation.overview.fields["标题"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let work = existing ?? Work(customTitle: "")
                 let input = try existing.map { try WorkZIPArchiveStore.archive(presentation, for: $0, expectedArchive: expectedArchive) }
@@ -178,7 +227,7 @@ final class ImportCoordinator {
                 let usesBuiltinFallback = existing == nil
                 let copier = Task.detached(priority: .utility) {
                     try WorkCoverArchiveStore.prepareImport(owner: owner, directory: directory, archive: input,
-                                                            fallback: fallback, usesBuiltinFallback: usesBuiltinFallback)
+                                                            fallback: fallback, usesBuiltinFallback: usesBuiltinFallback, preferredCover: fetchedCover?.file)
                 }
                 coverTask = copier
                 preparedCover = try await withTaskCancellationHandler { try await copier.value } onCancel: { copier.cancel() }
@@ -194,6 +243,8 @@ final class ImportCoordinator {
                    !(try WorkSalesIdentityStore.candidates(for: identity, in: context)).isEmpty { throw ZIPImportPreviewError.changed }
                 presentation.overview = preparedCover.archive.applying(to: presentation.overview,
                     mediaRoot: try WorkFiles.url(for: imported.mediaDirectory))
+                try Self.validateZIPSource(scanPath: scanPath, remoteZIPKey: remoteZIPKey, context: context)
+                work.libraryScanPath = scanPath
                 work.mediaDirectory = imported.mediaDirectory
                 work.fileCount = imported.fileCount; work.audioCount = presentation.trackCount
                 // 原文标题才写入官方字段，临时名称随文字档案独立保存。
@@ -219,4 +270,16 @@ final class ImportCoordinator {
             return nil
         }
     }
+
+    private static func validateZIPSource(scanPath: String?, remoteZIPKey: String?, context: ModelContext) throws {
+        guard scanPath != nil || remoteZIPKey != nil else { return }
+        if let scanPath { try WorkFolderAssociation.checkOwnership(paths: [scanPath], context: context) }
+        if let remoteZIPKey {
+            let works = try context.fetch(FetchDescriptor<Work>(predicate: #Predicate { $0.trashedAt == nil }))
+            guard !works.contains(where: {
+                WorkSalesIdentity.archivedFields($0.overviewArchive)?["OpenList 压缩包来源"] == remoteZIPKey
+            }) else { throw ZIPImportPreviewError.changed }
+        }
+    }
+
 }

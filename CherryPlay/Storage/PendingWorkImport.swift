@@ -90,11 +90,11 @@ nonisolated enum PendingWorkMove {
         let oldScanPath = existing?.libraryScanPath
         let library = try WorkFiles.libraryURL().resolvingSymlinksInPath()
         let inbox = inPlace ? library : try PendingWorkScan.inboxURL().resolvingSymlinksInPath()
-        if inPlace { try validateUnlinked(entry.boundPath, context: context) }
+        if inPlace { try validateUnlinked(entry.boundPath, directOnly: entry.directMediaOnly, singleMediaFile: entry.singleMediaFile, context: context) }
         let mover = Task.detached(priority: .utility) {
             if inPlace {
                 let source = try LibraryFolderScan.sourceURL(entry)
-                let usage = try WorkMediaUsage.scan(root: source)
+                let usage = try WorkMediaUsage.scan(root: source, directOnly: entry.directMediaOnly)
                 guard !usage.directoryMissing, usage.skippedLinks == 0, usage.files.count <= 100_000 else { throw WorkRelinkError.changed }
                 return PendingWorkMove.Receipt(source: entry.id, destination: entry.boundPath, fileCount: usage.files.count)
             }
@@ -107,10 +107,11 @@ nonisolated enum PendingWorkMove {
         var preparedCover: WorkCoverArchiveStore.Prepared?
         do {
             try Task.checkCancellation()
-            var presentation = try await TrackStore.scan(relativePath: receipt.destination)
+            var presentation = try await TrackStore.scan(relativePath: receipt.destination, directMediaOnly: entry.directMediaOnly, singleMediaFile: entry.singleMediaFile)
             try Task.checkCancellation()
             guard let original = entry.overview else { throw ZIPImportPreviewError.changed }
-            let preview = ZIPImportPreview(title: entry.title, code: entry.code, identity: entry.identity, overview: original)
+            let preview = ZIPImportPreview(title: entry.title, code: entry.code, identity: entry.identity, overview: original,
+                                           automaticMetadataCode: entry.automaticMetadataCode)
             presentation.overview = try preview.validatedOverview(presentation.overview)
             presentation.groups = presentation.groups.compactMap { group in
                 var copy = group
@@ -118,6 +119,11 @@ nonisolated enum PendingWorkMove {
                 return copy.tracks.isEmpty ? nil : copy
             }
             guard presentation.trackCount > 0 else { throw PendingImportError.noAudio }
+            let (overview, fetchedCover) = try await DLsiteMetadataClient.enrichImport(presentation.overview,
+                code: existing == nil ? preview.automaticMetadataCode : nil)
+            defer { WorkArtworkUpdateStore.discard(fetchedCover) }
+            try Task.checkCancellation()
+            presentation.overview = overview
             let title = (presentation.overview.fields["标题"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if let existing {
                 try validateEmpty(existing, entry: entry)
@@ -138,7 +144,7 @@ nonisolated enum PendingWorkMove {
                 guard existing.overviewArchive == oldArchive else { throw ZIPImportPreviewError.changed }
                 guard preparedCover?.unavailable == false else { throw ZIPImportPreviewError.changed }
                 archive = preparedCover!.archive
-                if inPlace { try validateUnlinked(entry.boundPath, context: context) }
+                if inPlace { try validateUnlinked(entry.boundPath, directOnly: entry.directMediaOnly, singleMediaFile: entry.singleMediaFile, context: context) }
                 let data = try archive.encoded()
                 changedExisting = true
                 existing.overviewArchive = data
@@ -165,13 +171,13 @@ nonisolated enum PendingWorkMove {
             let input = WorkMetadataArchive(presentation.overview), fallback = presentation.overview.cover
             let task = Task.detached(priority: .utility) {
                 try WorkCoverArchiveStore.prepareImport(owner: owner, directory: directory, archive: input,
-                                                        fallback: fallback, usesBuiltinFallback: true)
+                                                        fallback: fallback, usesBuiltinFallback: true, preferredCover: fetchedCover?.file)
             }
             preparedCover = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
             try Task.checkCancellation()
             guard preparedCover?.unavailable == false else { throw ZIPImportPreviewError.changed }
             if !allowDuplicate, let identity = entry.identity, !(try WorkSalesIdentityStore.candidates(for: identity, in: context)).isEmpty { throw ZIPImportPreviewError.changed }
-            if inPlace { try validateUnlinked(entry.boundPath, context: context) }
+            if inPlace { try validateUnlinked(entry.boundPath, directOnly: entry.directMediaOnly, singleMediaFile: entry.singleMediaFile, context: context) }
             presentation.overview = preparedCover!.archive.applying(to: presentation.overview, mediaRoot: try WorkFiles.url(for: receipt.destination))
             context.insert(work); inserted = work
             try TrackStore.saveRecords(from: presentation, for: work, context: context)
@@ -196,9 +202,9 @@ nonisolated enum PendingWorkMove {
     }
 
     /// 正在使用的故事仍独占来源；回收站中的旧档案不参与新建档。
-    private static func validateUnlinked(_ path: String, context: ModelContext) throws {
+    private static func validateUnlinked(_ path: String, directOnly: Bool = false, singleMediaFile: String? = nil, context: ModelContext) throws {
         guard BackupManifest.safePath(path) else { throw WorkRelinkError.changed }
-        try WorkFolderAssociation.checkOwnership(paths: [path], context: context)
+        try WorkFolderAssociation.checkOwnership(paths: [path], directOnly: directOnly, singleMediaFile: singleMediaFile, context: context)
     }
 
     private static func validateEmpty(_ work: Work, entry: PendingWorkScan.Entry) throws {
@@ -238,7 +244,7 @@ nonisolated enum PendingWorkMove {
     }
 
     static func archive(_ entry: PendingWorkScan.Entry, context: ModelContext, allowDuplicate: Bool = false, inPlace: Bool = false) async throws {
-        if inPlace { try validateUnlinked(entry.boundPath, context: context) }
+        if inPlace { try validateUnlinked(entry.boundPath, directOnly: entry.directMediaOnly, singleMediaFile: entry.singleMediaFile, context: context) }
         if let metadata = entry.metadataURL {
             let document = try inPlace ? LibraryFolderScan.sourceURL(entry) : metadata
             let reader = Task.detached(priority: .utility) { try WorkMetadataFileImport.read(document) }
@@ -246,31 +252,52 @@ nonisolated enum PendingWorkMove {
             try Task.checkCancellation()
             guard let original = entry.overview,
                   try WorkMetadataArchive(current.overview).encoded() == WorkMetadataArchive(original).encoded() else { throw ZIPImportPreviewError.changed }
-            if inPlace { try validateUnlinked(entry.boundPath, context: context) }
+            if inPlace { try validateUnlinked(entry.boundPath, directOnly: entry.directMediaOnly, singleMediaFile: entry.singleMediaFile, context: context) }
             _ = try saveArchive(current.overview, context: context, allowDuplicate: allowDuplicate, libraryScanPath: inPlace ? entry.boundPath : nil)
             return
         }
         let root = try inPlace ? LibraryFolderScan.sourceURL(entry) : PendingWorkMove.sourceURL(entry.id, inbox: PendingWorkScan.inboxURL().resolvingSymlinksInPath())
+        if entry.directMediaOnly {
+            guard var overview = entry.overview else { throw ZIPImportPreviewError.changed }
+            let usage = try WorkMediaUsage.scan(root: root, directOnly: true)
+            guard !usage.directoryMissing, usage.skippedLinks == 0 else { throw ZIPImportPreviewError.changed }
+            overview.directMediaOnly = true
+            overview.singleMediaFile = entry.singleMediaFile
+            _ = try saveArchive(overview, context: context, allowDuplicate: allowDuplicate,
+                                libraryScanPath: inPlace ? entry.boundPath : nil)
+            return
+        }
         let reader = Task.detached(priority: .utility) { try PendingWorkScan.scan(root, singleWork: true) }
         let scan = try await withTaskCancellationHandler(operation: { try await reader.value }, onCancel: { reader.cancel() })
         try Task.checkCancellation()
         guard scan.entries.count == 1, scan.issues.isEmpty, let current = scan.entries.first,
               current.id.isEmpty, current.title == entry.title, current.code == entry.code,
-              current.identity == entry.identity, let overview = current.overview else { throw ZIPImportPreviewError.changed }
-        if inPlace { try validateUnlinked(entry.boundPath, context: context) }
+              current.identity == entry.identity, current.automaticMetadataCode == entry.automaticMetadataCode,
+              let overview = current.overview else { throw ZIPImportPreviewError.changed }
+        if inPlace { try validateUnlinked(entry.boundPath, directOnly: entry.directMediaOnly, singleMediaFile: entry.singleMediaFile, context: context) }
         let coverReader = Task.detached(priority: .utility) { try WorkPresentation.overview(directory: root).cover }
         let cover = try await withTaskCancellationHandler(operation: { try await coverReader.value }, onCancel: { coverReader.cancel() })
         try Task.checkCancellation()
-        if inPlace { try validateUnlinked(entry.boundPath, context: context) }
-        var archivedOverview = overview
-        archivedOverview.cover = cover
+        if inPlace { try validateUnlinked(entry.boundPath, directOnly: entry.directMediaOnly, singleMediaFile: entry.singleMediaFile, context: context) }
+        let (enriched, fetchedCover) = try await DLsiteMetadataClient.enrichImport(overview, code: current.automaticMetadataCode)
+        var archivedOverview = enriched
+        defer { WorkArtworkUpdateStore.discard(fetchedCover) }
+        try Task.checkCancellation()
+        if inPlace { try validateUnlinked(entry.boundPath, directOnly: entry.directMediaOnly, singleMediaFile: entry.singleMediaFile, context: context) }
+        archivedOverview.cover = fetchedCover?.file ?? cover
+        archivedOverview.directMediaOnly = entry.directMediaOnly
+        if !current.code.isEmpty, archivedOverview.fields["车牌"] != current.code {
+            archivedOverview.fields["车牌"] = current.code
+            archivedOverview.fields["销售平台"] = "DLsite"
+        }
         _ = try saveArchive(archivedOverview, context: context, allowDuplicate: allowDuplicate, libraryScanPath: inPlace ? entry.boundPath : nil)
     }
 }
 nonisolated enum PendingImportError: LocalizedError {
-    case recovery(String), notEmpty, noAudio
+    case recovery(String), zip(String), notEmpty, noAudio
     var errorDescription: String? {
         switch self {
+        case .zip(let message): return message
         case .noAudio: return "来源没有可识别音轨，档案和来源均保留，暂不接入媒体。"
         case .notEmpty: return "该档案已有媒体目录或音轨，不能按空档案整部接入。请核对补回缺失音轨。"
         case .recovery(let message): return "未完成导入，文件回退需要处理：" + message + "。媒体仍保留，请勿重复放入同名文件夹。" }

@@ -12,8 +12,6 @@ struct SettingsView: View {
     @AppStorage(PlaybackStore.resumePlaybackKey) private var resumePlayback = true
     @AppStorage(PlaybackStore.speakerProtectionKey) private var muteDeviceSpeaker = true
     @AppStorage(NowPlayingController.artworkPrivacyKey) private var lockScreenArtworkPrivacy = true
-    @AppStorage(PlaybackSeekPreferences.backwardKey) private var backwardSeconds = 10
-    @AppStorage(PlaybackSeekPreferences.forwardKey) private var forwardSeconds = 10
     @AppStorage(PlaybackDefaultPreferences.playerStyleKey) private var defaultPlayerStyle: PlayerStyle = .normal
     private var subtitleDefaults = PlayerSubtitleDefaults()
     private enum PlayerDefaultField { case style, subtitles }
@@ -28,7 +26,7 @@ struct SettingsView: View {
     @State private var showingFileImporter = false
     @State private var cleaningImageCopies = false
     @State private var imageCleanupMessage: String?
-    @State private var choosingSeek: String?
+    @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     @AppStorage(WorkNamePrivacy.key) private var hideWorkNames = false
     @AppStorage(ArtworkPrivacy.key) private var hideShelfArtwork = false
     @AppStorage(ArtworkPrivacyMode.key) private var savedArtworkPrivacyMode = ArtworkPrivacyMode.glass.rawValue
@@ -57,8 +55,7 @@ struct SettingsView: View {
                     Text(imageCleanupMessage ?? "")
                 }
                 .onChange(of: hideWorkNames) { player.updateNowPlaying() }
-                .onChange(of: backwardSeconds) { NowPlayingController.updateSeekIntervals() }
-                .onChange(of: forwardSeconds) { NowPlayingController.updateSeekIntervals() }
+                .onChange(of: showWorkCodes) { player.updateNowPlaying() }
                 .workImportFlow(isPresented: $showingFileImporter, onImported: onImported)
         }
     }
@@ -85,6 +82,14 @@ struct SettingsView: View {
                             pageSizePicker
                         }
                         .frame(minHeight: settingRowHeight)
+                        Divider()
+                        HStack(spacing: 8) {
+                            settingsLabel("作品标题", symbol: "number")
+                            Spacer(minLength: 8)
+                            workTitlePicker
+                        }
+                        .frame(minHeight: settingRowHeight)
+                        .accessibilityHint("没有 RJ 或 BJ 编号的作品继续显示原来的标题。")
                         Divider()
                         Toggle(isOn: Binding(get: { defaultHideWithoutAudio }, set: { enabled in
                             defaultHideWithoutAudio = enabled
@@ -123,11 +128,11 @@ struct SettingsView: View {
                         .toggleStyle(SettingsCompactToggleStyle())
                         .accessibilityHint("开启后按所选模式遮挡书架及播放器等应用内图片。")
                         Divider()
-                        settingsDisclosure("隐藏封面模式", symbol: "photo", value: artworkPrivacyMode.rawValue,
+                        settingsDisclosure("隐藏封面模式", symbol: "photo", value: artworkPrivacyMode.title,
                                            expanded: artworkPrivacyExpanded) { artworkPrivacyExpanded.toggle() }
                         if artworkPrivacyExpanded {
                             ForEach(ArtworkPrivacyMode.allCases, id: \.self) { mode in
-                                playerDefaultChoice(mode.rawValue, selected: artworkPrivacyMode == mode) {
+                                playerDefaultChoice(mode.title, selected: artworkPrivacyMode == mode) {
                                     savedArtworkPrivacyMode = mode.rawValue
                                     artworkPrivacyExpanded = false
                                 }
@@ -148,12 +153,6 @@ struct SettingsView: View {
                         }.frame(minHeight: settingRowHeight)
                         .toggleStyle(SettingsCompactToggleStyle())
                         Divider()
-                        seekPicker("后退步长", symbol: "arrow.uturn.backward", selection: $backwardSeconds)
-                        Divider()
-                        seekPicker("快进步长", symbol: "arrow.uturn.forward", selection: $forwardSeconds)
-                    }
-
-                    settingsSection("播放器默认设置", symbol: "slider.horizontal.3") {
                         playerDefaultOptions
                     }
 
@@ -290,6 +289,23 @@ struct SettingsView: View {
         }
     }
 
+    @ViewBuilder
+    private var workTitlePicker: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            Picker("作品标题", selection: $showWorkCodes) {
+                Text("默认").tag(false)
+                Text("门牌").tag(true)
+            }
+            .pickerStyle(.menu)
+        } else {
+            SettingsSegmentedControl(selection: $showWorkCodes, values: [false, true],
+                                     title: { $0 ? "门牌" : "默认" }, accessibilityTitle: { $0 ? "门牌" : "默认" },
+                                     label: "作品标题",
+                                     fontSize: appearanceFontSize)
+                .frame(width: appearanceControlWidth)
+        }
+    }
+
     private var playerDefaultOptions: some View {
         let subtitleMode = subtitleDefaults.mode(for: defaultPlayerStyle)
         return VStack(spacing: 0) {
@@ -360,31 +376,6 @@ struct SettingsView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func seekPicker(_ title: String, symbol: String, selection: Binding<Int>) -> some View {
-        HStack(spacing: 8) {
-            settingsLabel(title, symbol: symbol)
-            Spacer(minLength: 8)
-            Button { choosingSeek = title } label: { Text("\(selection.wrappedValue) 秒") }
-                .background {
-                    ImmediateOptionPopover(
-                        isPresented: Binding(get: { choosingSeek == title }, set: { if !$0 { choosingSeek = nil } }),
-                        size: CGSize(width: 160, height: min(CGFloat(PlaybackSeekPreferences.options.count) * 44 + 12, 420))
-                    ) {
-                        CompactOptionPopover(rowCount: PlaybackSeekPreferences.options.count) {
-                            ForEach(PlaybackSeekPreferences.options, id: \.self) { seconds in
-                                CompactOptionRow(title: "\(seconds) 秒", selected: selection.wrappedValue == seconds,
-                                                 leadingCheck: true, singleLine: true) {
-                                    selection.wrappedValue = seconds; choosingSeek = nil
-                                }
-                            }
-                        }
-                        .environment(\.appTheme, theme)
-                        .preferredColorScheme(theme == .night ? .dark : .light)
-                    }
-                }
-        }.frame(minHeight: settingRowHeight)
     }
 
     private var purchaseUnitField: some View {

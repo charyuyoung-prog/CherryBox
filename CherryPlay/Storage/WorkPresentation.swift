@@ -5,6 +5,9 @@ import AVFoundation
 nonisolated struct WorkOverview: Sendable {
     var importFallbackTitle: String?
     var codeFromFilename: Bool?
+    var hasSourceMetadataDocument = false
+    var directMediaOnly = false
+    var singleMediaFile: String? = nil
     var mediaRoot: URL?
     var mediaAudioDurations: [String: Double]?
     var mediaFiles: [String]?
@@ -161,7 +164,7 @@ nonisolated struct WorkPresentation: Sendable {
         let root = try WorkFiles.url(for: relativePath)
         do {
             let canonicalRoot = try WorkFiles.canonicalDirectory(root)
-            let live = try readOverview(root: canonicalRoot, files: allFiles(in: canonicalRoot))
+            let live = try readOverview(root: canonicalRoot, files: allFiles(in: canonicalRoot, directOnly: archive?.directMediaOnly == true, singleMediaFile: archive?.singleMediaFile))
             return archive?.applying(to: live, mediaRoot: canonicalRoot) ?? live
         } catch {
             guard let archive else { throw error }
@@ -170,7 +173,7 @@ nonisolated struct WorkPresentation: Sendable {
     }
 
     static func load(relativePath: String, storedTracks: [StoredTrack]? = nil, archivedData: Data? = nil,
-                     durationPaths: Set<String>? = nil, coalescingFileAliases: Bool = true) async throws -> WorkPresentation {
+                     durationPaths: Set<String>? = nil, coalescingFileAliases: Bool = true, directMediaOnly: Bool = false, singleMediaFile: String? = nil) async throws -> WorkPresentation {
         let trace = PerformanceTrace.begin(storedTracks == nil ? .mediaScan : .savedTrackRead, count: storedTracks?.count ?? 0)
         defer { trace.end() }
         guard !relativePath.isEmpty else {
@@ -208,9 +211,14 @@ nonisolated struct WorkPresentation: Sendable {
                     && BackupManifest.safePath($0)
             }.map { try WorkFiles.sourceFileURL(for: $0, in: root) }.filter(isExistingFile)
         } else {
-            files = try allFiles(in: root)
+            let archive = WorkMetadataArchive.read(archivedData)
+            let direct = directMediaOnly || archive?.directMediaOnly == true
+            let selected = singleMediaFile ?? archive?.singleMediaFile
+            files = try allFiles(in: root, directOnly: direct, singleMediaFile: selected)
             let live = try readOverview(root: root, files: files)
-            overview = WorkMetadataArchive.read(archivedData)?.applying(to: live, mediaRoot: root) ?? live
+            overview = archive?.applying(to: live, mediaRoot: root) ?? live
+            overview.directMediaOnly = direct
+            overview.singleMediaFile = selected
         }
         let subtitles = Dictionary(files.filter { ["srt", "vtt", "lrc"].contains($0.pathExtension.lowercased()) }.map {
             (key($0.path), $0)
@@ -337,16 +345,25 @@ nonisolated struct WorkPresentation: Sendable {
         return 2
     }
 
-    private static func allFiles(in root: URL) throws -> [URL] {
+    static func includesMedia(_ path: String, singleFile: String?) -> Bool {
+        guard let singleFile else { return true }
+        if WorkFiles.playableExtensions.contains((path as NSString).pathExtension.lowercased()) { return path == singleFile }
+        return true
+    }
+
+    private static func allFiles(in root: URL, directOnly: Bool = false, singleMediaFile: String? = nil) throws -> [URL] {
         let trace = PerformanceTrace.begin(.directoryScan)
         defer { trace.end() }
         var failure: Error?
         guard let enumerator = FileManager.default.enumerator(at: root,
-            includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles],
+            includingPropertiesForKeys: [.isRegularFileKey], options: directOnly ? [.skipsHiddenFiles, .skipsSubdirectoryDescendants] : [.skipsHiddenFiles],
             errorHandler: { _, error in failure = error; return false }) else { throw CocoaError(.fileReadUnknown) }
         var files: [URL] = []
         for case let url as URL in enumerator {
-            if try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true { files.append(url) }
+            if try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
+                let path = String(url.path.dropFirst(root.path.count + 1))
+                if includesMedia(path, singleFile: singleMediaFile) { files.append(url) }
+            }
         }
         if let failure { throw failure }
         return files.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
@@ -371,6 +388,7 @@ nonisolated struct WorkPresentation: Sendable {
             return left != right ? left : $0.path.localizedStandardCompare($1.path) == .orderedAscending
         }
         guard let document = documents.first else { return overview }
+        overview.hasSourceMetadataDocument = true
         // 文档作为本地展示资料读取，不写回用户文件，不覆盖 SwiftData 自定义数据。
         let size = try document.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size <= 2 * 1024 * 1024 else { return overview }
@@ -424,6 +442,7 @@ nonisolated struct WorkPresentation: Sendable {
         let documentParent = (try? WorkFiles.canonicalDirectory(document.deletingLastPathComponent())) ?? document.deletingLastPathComponent()
         let document = documentParent.appendingPathComponent(document.lastPathComponent)
         var overview = WorkOverview()
+        overview.hasSourceMetadataDocument = true
         overview.mediaRoot = root
         var section = ""
         var sections: [String: [String]] = [:]

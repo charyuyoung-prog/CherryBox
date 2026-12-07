@@ -3,6 +3,7 @@ import SwiftData
 
 /// 只读取现有收听记录；作品冠军、榜单与趋势共享同一批可见作品。
 struct ListeningStatisticsView: View {
+    @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     @AppStorage(ReviewExclusions.listeningKey) private var hiddenListening = ""
     @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -263,7 +264,7 @@ struct ListeningStatisticsView: View {
                 // 封面的裁切只限制显示；点击边界也必须限定在卡片内。
                 .contentShape(RoundedRectangle(cornerRadius: 22))
             }.buttonStyle(.plain)
-                .accessibilityLabel("\(period.title)收听最多：\(work.displayTitle)，收听\(ListeningStatistics.time(periodSeconds))")
+                .accessibilityLabel("\(period.title)收听最多：\(work.presentedTitle(showCode: showWorkCodes))，收听\(ListeningStatistics.time(periodSeconds))")
                 .accessibilityHint("打开作品资料")
         } else {
             ReviewEmptyChampionCard(

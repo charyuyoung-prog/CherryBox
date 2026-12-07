@@ -101,10 +101,12 @@ nonisolated struct InventoryWorkResult: Identifiable, Sendable {
         let root: URL
         do { root = try WorkFiles.scanURL(for: directory) }
         catch ScanFolderStore.FolderError.unavailable { root = try WorkFiles.url(for: directory) }
-        let usage = try WorkMediaUsage.scan(root: root)
+        let scope = WorkMetadataArchive.read(archivedData)
+        let usage = try WorkMediaUsage.scan(root: root, directOnly: scope?.directMediaOnly == true)
         guard usage.skippedLinks == 0 else { throw WorkRelinkReviewError.folder }
         let visibleFiles = usage.files.filter { file in
-            !file.path.split(separator: "/").contains { $0.hasPrefix(".") || $0 == "__MACOSX" || $0 == "_CherryPlayImages" }
+            WorkPresentation.includesMedia(file.path, singleFile: scope?.singleMediaFile)
+                && !file.path.split(separator: "/").contains { $0.hasPrefix(".") || $0 == "__MACOSX" || $0 == "_CherryPlayImages" }
         }
         let audio = visibleFiles.filter(\.isPlayableTrack)
         guard audio.allSatisfy({ BackupManifest.safePath($0.path) }), usage.files.count <= 100_000 else { throw WorkRelinkError.changed }

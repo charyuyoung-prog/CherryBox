@@ -7,6 +7,7 @@ private enum TrackCollectionPanel: String, Identifiable {
 }
 
 struct TrackCollectionDetailView: View {
+    @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     let list: TrackCollection
     @AppStorage("collections.trackMemberDisplayMode") private var mode: LibraryDisplayMode = .list
     @AppStorage("collections.showTrackContentElements") private var showContentElements = true
@@ -190,7 +191,7 @@ struct TrackCollectionDetailView: View {
                                     }
                                 } else {
                                     Button { startPlayback(shuffled: false, startID: track.id) } label: {
-                                        LibrarySeparatedCard(cover: covers[work.id], title: track.displayTitle, subtitle: work.displayTitle,
+                                        LibrarySeparatedCard(cover: covers[work.id], title: track.displayTitle, subtitle: work.presentedTitle(showCode: showWorkCodes),
                                                              subtitleIsWorkName: true, compact: mode == .compact, statistics: [track.duration.map(WorkPresentation.timeLabel) ?? "—"])
                                     }.buttonStyle(.plain)
                                         .overlay(alignment: .topLeading) {
@@ -306,6 +307,7 @@ struct TrackCollectionDetailView: View {
 }
 
 struct CollectionTrackLabel: View {
+    @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     let track: Track
     var cover: URL? = nil
     var showsArtwork = true
@@ -322,7 +324,7 @@ struct CollectionTrackLabel: View {
                     .font(.system(.caption, design: .serif).weight(.semibold))
                     .foregroundStyle(theme.palette.primaryText).lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text(track.work?.displayTitle ?? "作品已不存在").workNamePrivacy()
+                Text(track.work?.presentedTitle(showCode: showWorkCodes) ?? "作品已不存在").workNamePrivacy()
                     .font(.caption2).foregroundStyle(theme.palette.secondaryText).lineLimit(1)
                 HStack(spacing: 9) {
                     Text(track.duration.map(WorkPresentation.timeLabel) ?? "—")

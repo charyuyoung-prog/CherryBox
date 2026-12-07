@@ -221,16 +221,16 @@ import AVFoundation
         try checkOwnership(aliases: aliases, excluding: preview.input.id, context: context)
     }
 
-    static func checkOwnership(paths: [String], excluding ownID: UUID? = nil, context: ModelContext) throws {
+    static func checkOwnership(paths: [String], excluding ownID: UUID? = nil, directOnly: Bool = false, singleMediaFile: String? = nil, context: ModelContext) throws {
         var aliases = Set(paths.filter { !$0.isEmpty })
         for path in paths where !path.isEmpty {
             let url = try WorkFiles.url(for: path).resolvingSymlinksInPath()
             aliases.formUnion(ScanFolderStore.shared.bindingAliases(for: url))
         }
-        try checkOwnership(aliases: aliases, excluding: ownID, context: context)
+        try checkOwnership(aliases: aliases, excluding: ownID, directOnly: directOnly, singleMediaFile: singleMediaFile, context: context)
     }
 
-    private static func checkOwnership(aliases: Set<String>, excluding ownID: UUID?, context: ModelContext) throws {
+    private static func checkOwnership(aliases: Set<String>, excluding ownID: UUID?, directOnly: Bool = false, singleMediaFile: String? = nil, context: ModelContext) throws {
         guard !aliases.isEmpty else { return }
         var ancestors: Set<String> = []
         for alias in aliases {
@@ -243,14 +243,20 @@ import AVFoundation
         let activeWorks = try context.fetch(FetchDescriptor<Work>(predicate: #Predicate { $0.trashedAt == nil }))
         for other in activeWorks where other.id != ownID {
             let paths = [other.mediaDirectory, other.libraryScanPath].compactMap { $0 }
+            let archive = WorkMetadataArchive.read(other.overviewArchive)
             if paths.contains(where: { path in
-                ancestors.contains(path) || prefixes.contains(where: { path.hasPrefix($0) })
+                let otherDirect = archive?.directMediaOnly == true
+                if aliases.contains(path), let singleMediaFile, let otherFile = archive?.singleMediaFile {
+                    return singleMediaFile == otherFile
+                }
+                return aliases.contains(path) || (!otherDirect && ancestors.contains(path))
+                    || (!directOnly && prefixes.contains(where: { path.hasPrefix($0) }))
             }) {
                 throw Failure.ownership
             }
         }
     }
-    static func apply(_ checked: Checked, work: Work, context: ModelContext, recordMode: TrackRecordInheritance = .add, beforeUpdating: (() throws -> Void)? = nil) async throws -> String? {
+    static func apply(_ checked: Checked, work: Work, context: ModelContext, recordMode: TrackRecordInheritance = .add, recordTitle: String? = nil, beforeUpdating: (() throws -> Void)? = nil) async throws -> String? {
         let preview = checked.preview
         guard Set(checked.mappings.keys) == Set(preview.rows.map(\.path)),
               !preview.rematchingTrack || checked.files.count == 1,
@@ -337,6 +343,7 @@ import AVFoundation
         let previous = (work.mediaDirectory, work.libraryScanPath, work.overviewArchive, work.fileCount, work.audioCount, work.trackRecordsVersion, work.officialTitle)
         var absorbsTrack = false
         var insertedTracks: [Track] = []
+        var previousPositions: [(Track, Double)] = []
         do {
             if let file = checked.files.first, let candidate = preview.scannedCandidates[file.sourcePath] {
                 guard let original = work.localTracks.first(where: { $0.relativePath == file.targetPath }),
@@ -354,6 +361,24 @@ import AVFoundation
                 if currentHidden { excluded.insert(original.relativePath) }
                 work.excludedAudioPaths = try JSONEncoder().encode(excluded.sorted())
                 try InventoryTrackMerge.absorb(current, into: original, work: work, archive: &archive, context: context, preserveOriginalPosition: preview.allowsExistingTracks, recordMode: recordMode)
+            }
+            if preview.rematchingTrack {
+                let oldPaths = WorkMetadataArchive.read(work.overviewArchive)?.audioFilePaths
+                for file in checked.files {
+                    guard let track = work.localTracks.first(where: { $0.relativePath == file.targetPath }),
+                          (oldPaths?[file.targetPath] ?? file.targetPath) != file.sourcePath else { continue }
+                    previousPositions.append((track, track.listeningPosition))
+                    track.listeningPosition = 0
+                }
+            }
+            if preview.allowsExistingTracks, let file = checked.files.first,
+               let track = work.localTracks.first(where: { $0.relativePath == file.targetPath }) {
+                let oldPath = WorkMetadataArchive.read(work.overviewArchive)?.audioFilePaths?[file.targetPath] ?? file.targetPath
+                if recordTitle != nil || oldPath != file.sourcePath {
+                    archive.setTrackTitle(recordTitle ?? track.customRecordTitle ?? track.displayTitle, for: track, in: work,
+                                            includingLinked: recordTitle != nil, entryOnly: true)
+                    if oldPath != file.sourcePath { archive.setTrackTitle(nil, for: track, in: work, includingLinked: false) }
+                }
             }
             let encodedArchive = try archive.encoded()
             if !preview.rematchingTrack {
@@ -376,6 +401,7 @@ import AVFoundation
         catch {
             if absorbsTrack { context.rollback() }
             else {
+                for (track, position) in previousPositions { track.listeningPosition = position }
                 for track in insertedTracks { context.delete(track) }
                 (work.mediaDirectory, work.libraryScanPath, work.overviewArchive, work.fileCount, work.audioCount, work.trackRecordsVersion, work.officialTitle) = previous
             }

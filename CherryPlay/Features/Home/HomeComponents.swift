@@ -60,9 +60,12 @@ private struct HomeGlass: ViewModifier {
                                  in: RoundedRectangle(cornerRadius: radius))
                     .overlay {
                         RoundedRectangle(cornerRadius: radius)
-                            .fill(LinearGradient(colors: [Color(red: 0.18, green: 0.21, blue: 0.38).opacity(0.24),
-                                                          Color(red: 0.18, green: 0.21, blue: 0.38).opacity(0.30)],
+                            .fill(LinearGradient(colors: [Color(red: 0.18, green: 0.21, blue: 0.38).opacity(0.20),
+                                                          Color(red: 0.18, green: 0.21, blue: 0.38).opacity(0.25)],
                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
+                    }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: radius).fill(NightReferenceGlass.violetTint)
                     }
             }
         } else if #available(iOS 26, *), theme == .night, !reduceTransparency {
@@ -79,18 +82,19 @@ private struct HomeGlass: ViewModifier {
                 .background {
                     let shape = RoundedRectangle(cornerRadius: radius)
                     if reduceTransparency {
-                        shape.fill(theme == .day ? theme.palette.surface : Color(red: 0.14, green: 0.17, blue: 0.28))
+                        shape.fill(theme == .day ? theme.palette.surface : Color(red: 0.16, green: 0.19, blue: 0.30))
                     } else {
                         shape.fill(.ultraThinMaterial)
                         shape.fill(theme == .day
                                    ? (artwork ? Color(red: 0.92, green: 0.76, blue: 0.82).opacity(0.24) : theme.palette.surface.opacity(0.42))
-                                   : nightTint.opacity(0.18))
+                                   : nightTint.opacity(0.15))
                         shape.fill(LinearGradient(stops: [
                             .init(color: theme == .day ? .white.opacity(artwork ? 0.10 : 0.20) : Color(red: 1, green: 0.87, blue: 0.64).opacity(0.055), location: 0),
                             .init(color: .white.opacity(theme == .day ? (artwork ? 0.025 : 0.10) : 0), location: 0.42),
                             .init(color: theme.palette.accent.opacity(theme == .day ? (artwork ? 0.06 : 0.025) : 0.025), location: 1)
                         ], startPoint: .topLeading, endPoint: .bottomTrailing))
                     }
+                    if theme == .night { shape.fill(NightReferenceGlass.violetTint) }
                     if !artwork && showsFlowers {
                         HomeFloralEtching(theme: theme).clipShape(shape)
                     }
@@ -316,33 +320,5 @@ private struct HomeArtworkLayout: Layout {
 
 /// 首页的静态氛围光，为玻璃提供粉、酒红与暖金色的透射背景。
 struct HomeAtmosphere: View {
-    @Environment(\.appTheme) private var theme
-
-    var body: some View {
-        GeometryReader { geometry in
-            let radius = max(geometry.size.width, geometry.size.height) * 0.8
-            ZStack {
-                if theme == .day {
-                    ThemeBackground()
-                    LinearGradient(stops: [
-                        .init(color: Color(red: 1, green: 0.97, blue: 0.94), location: 0),
-                        .init(color: Color(red: 1, green: 0.97, blue: 0.94).opacity(0.9), location: 0.08),
-                        .init(color: .clear, location: 0.32)
-                    ], startPoint: .top, endPoint: .bottom)
-                } else {
-                    LinearGradient(colors: [Color(red: 0.145, green: 0.16, blue: 0.25),
-                                            Color(red: 0.105, green: 0.12, blue: 0.20)],
-                                   startPoint: .top, endPoint: .bottom)
-                    RadialGradient(colors: [Color(red: 0.28, green: 0.30, blue: 0.48).opacity(0.16), .clear],
-                                   center: UnitPoint(x: 1.05, y: 0.4), startRadius: 0, endRadius: radius)
-                    RadialGradient(colors: [Color(red: 0.32, green: 0.30, blue: 0.55).opacity(0.24), .clear],
-                                   center: UnitPoint(x: -0.1, y: 0.45), startRadius: 0, endRadius: radius)
-                }
-                RadialGradient(colors: [Color(red: 0.82, green: 0.32, blue: 0.48).opacity(theme == .day ? 0.18 : 0), .clear],
-                               center: UnitPoint(x: -0.1, y: 0.45), startRadius: 0, endRadius: radius)
-                RadialGradient(colors: [Color(red: 0.9, green: 0.65, blue: 0.38).opacity(theme == .day ? 0.15 : 0), .clear],
-                               center: UnitPoint(x: 1.1, y: 0.18), startRadius: 0, endRadius: radius * 0.75)
-            }
-        }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
-    }
+    var body: some View { AppAtmosphere() }
 }

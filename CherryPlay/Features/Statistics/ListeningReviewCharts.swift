@@ -368,6 +368,7 @@ struct ReviewCalendarPodium: View {
 
 /// 月历直接展示每天的强弱与时长；固定刻度便于跨月比较。
 struct ListeningReviewCalendar: View {
+    @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     @Binding private var reviewDate: Date
     let review: ListeningReviewData?
     let information: [UUID: LibraryWorkInfo]
@@ -503,7 +504,9 @@ struct ListeningReviewCalendar: View {
                 .foregroundStyle(theme.palette.secondaryText)
         }) {
             ReviewCalendarPodium(entries: ranks?.map { rank in
-                .init(name: rank.name, value: ListeningStatistics.time(rank.seconds),
+                let work = showWorkCodes ? rank.workIDs.first.flatMap { workByID[$0] } : nil
+                let title = work.flatMap { WorkSalesIdentityStore.identity(for: $0)?.code } ?? rank.name
+                return .init(name: title, value: ListeningStatistics.time(rank.seconds),
                       cover: rank.workIDs.first.flatMap { information[$0]?.cover })
             })
         }

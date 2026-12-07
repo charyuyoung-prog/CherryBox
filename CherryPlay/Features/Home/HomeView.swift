@@ -39,6 +39,7 @@ struct HomeView: View {
     @State private var reunionLastListened: Date?
     @State private var dutyClockRevision = 0
     @State private var showingMonthlySummary = false
+    @State private var showingSummaryNotice = false
     @AppStorage(HomeHeaderPreferences.titleKey) private var headerTitle = "Cherry"
     @AppStorage(HomeHeaderPreferences.enabledKey) private var headerEnabled = true
     @AppStorage(HomeHeaderPreferences.greetingKey) private var headerGreeting = "欢迎回来。"
@@ -138,6 +139,9 @@ struct HomeView: View {
                     MonthlyListeningSummary { showingMonthlySummary = false }
                         .zIndex(1)
                 }
+            }
+            .alert("总结功能尚未开放", isPresented: $showingSummaryNotice) {
+                Button("好", role: .cancel) {}
             }
             .navigationTitle("")
             .toolbar(.hidden, for: .navigationBar)
@@ -472,7 +476,11 @@ struct HomeView: View {
     }
     private var toolsShelf: some View {
         HomeSection(title: "工具栏", accessory: { EmptyView() }) {
-            summaryButton("月度总结", icon: "calendar") { showingMonthlySummary = true }
+            VStack(spacing: 0) {
+                summaryButton("月度总结", icon: "calendar") { showingMonthlySummary = true }
+                Divider().overlay(theme.palette.border.opacity(0.4))
+                summaryButton("年度总结", icon: "chart.bar.xaxis") { showingSummaryNotice = true }
+            }
         }
     }
 

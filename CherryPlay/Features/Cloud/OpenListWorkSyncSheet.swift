@@ -49,7 +49,9 @@ struct OpenListWorkSyncSheet: View {
             defer { busy = false }
             do {
                 let source = try OpenListSource(connection: connection, folder: folder)
-                let files = try await OpenListAssociation.contents(client: OpenListClient(connection: connection), folder: folder, refresh: refresh)
+                let listed = try await OpenListAssociation.contents(client: OpenListClient(connection: connection), folder: folder, refresh: refresh)
+                let files = WorkMetadataArchive.read(work.overviewArchive)?.directMediaOnly == true
+                    ? listed.filter { $0.path.count == folder.count + 1 } : listed
                 try Task.checkCancellation(); phase = "正在更新音轨…"
                 try player.prepareOpenListSync(for: work)
                 defer { player.finishOpenListSync(context: context) }

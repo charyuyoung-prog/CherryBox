@@ -121,7 +121,7 @@ struct OpenListBatchImportSheet: View {
         for plan in plans {
             if let reasons = importIssues[plan.id] {
                 items.append(ReviewItem(id: plan.id, title: plan.title, path: plan.id,
-                    status: failed.contains(plan.id) ? "未完成 · 建档或关联失败" : "已建档 · 图片未完整同步", details: reasons))
+                    status: failed.contains(plan.id) ? "未完成 · 建档或关联失败" : "已建档 · 部分资料未同步", details: reasons))
             } else if finished && results[plan.id] == nil {
                 items.append(ReviewItem(id: plan.id, title: plan.title, path: plan.id, status: "未处理",
                     details: [plan.match == .ambiguous || plan.duplicateFolder ? "同车牌存在多个候选，尚未确认来源或档案。" : "本次未选择。"]))
@@ -132,6 +132,8 @@ struct OpenListBatchImportSheet: View {
     private var selectable: [OpenListImportPlan] { plans.filter { $0.match != .ambiguous } }
     private func detail(_ plan: OpenListImportPlan) -> String {
         if plan.match == .ambiguous { return "多个候选，请单独关联" }
+        if plan.matchingCode || plan.duplicateFolder { return "门牌重复 · 可选中继续建档" }
+        if plan.zip != nil { return "ZIP · 确认后下载并导入" }
         let code = plan.metadata.identity?.code ?? "无车牌"
         if plan.duplicateFolder { return code + " · 同车牌多个目录" }
         if case .existing(let id) = plan.match { return code + " · 关联：" + (index.records[id]?.title ?? "已有档案") }
@@ -155,7 +157,7 @@ struct OpenListBatchImportSheet: View {
                 let loaded = try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
                 guard !Task.isCancelled else { loaded.forEach { $0.metadata.cleanup() }; return }
                 plans = loaded
-                selected = Set(loaded.filter { $0.match != .ambiguous && !$0.duplicateFolder }.map(\.id))
+                selected = Set(loaded.filter { $0.match != .ambiguous && !$0.duplicateFolder && !$0.matchingCode }.map(\.id))
             } catch is CancellationError { }
             catch {
                 if !Task.isCancelled {
@@ -167,8 +169,6 @@ struct OpenListBatchImportSheet: View {
     }
     private func run() {
         let chosen = plans.filter { selected.contains($0.id) }
-        let codes = chosen.compactMap { $0.metadata.identity }
-        guard Set(codes).count == codes.count else { error = "同车牌请只选择一个来源目录。"; return }
         busy = true; error = nil
         operation = Task {
             defer { busy = false }
@@ -180,7 +180,7 @@ struct OpenListBatchImportSheet: View {
                     _ = try await OpenListImportCommit.run(plan: plan, index: index, client: client, player: player, context: context) { issues in
                         importIssues[plan.id] = issues
                     }
-                    completed += 1; results[plan.id] = importIssues[plan.id] == nil ? "已完成" : "已建档 · 图片未完整同步"
+                    completed += 1; results[plan.id] = importIssues[plan.id] == nil ? "已完成" : "已建档 · 部分资料未同步"
                 } catch is CancellationError { return }
                 catch { if Task.isCancelled { return }; failed.insert(plan.id); importIssues[plan.id] = [error.localizedDescription]; results[plan.id] = "未完成" }
             }
@@ -192,6 +192,16 @@ struct OpenListBatchImportSheet: View {
 @MainActor enum OpenListImportCommit {
     static func run(plan: OpenListImportPlan, index: OpenListImportIndex, client: OpenListClient,
                     player: PlaybackStore, context: ModelContext, imageIssues: ([String]) -> Void = { _ in }) async throws -> Work {
+        if let zip = plan.zip {
+            let target = plan.metadata.container.appendingPathComponent(zip.name)
+            defer { try? FileManager.default.removeItem(at: target) }
+            let key = try OpenListImportCatalog.zipKey(zip, connection: client.connection)
+            try await client.download(zip, to: target)
+            let importer = ImportCoordinator()
+            let work = try await importer.importScannedZIP(target, context: context, allowDuplicate: plan.matchingCode || plan.duplicateFolder, remoteZIPKey: key)
+            if let notice = importer.metadataNotice { imageIssues([notice]) }
+            return work
+        }
         switch plan.match {
         case .ambiguous: throw OpenListImportError.ambiguous
         case .existing(let id):
@@ -205,9 +215,24 @@ struct OpenListBatchImportSheet: View {
             return work
         case .new:
             var metadata = plan.metadata
-            let issues = try await metadata.addImages(client: client, source: plan.source, files: plan.files)
+            var issues = try await metadata.addImages(client: client, source: plan.source, files: plan.files)
+            let folders = Set(plan.files.flatMap { $0.path.dropFirst(plan.source.folder.count).dropLast() })
+            let code = ZIPImportPreview.automaticCode(metadata.overview, names: [plan.source.folder.last ?? ""] + folders.sorted())
+            let (overview, cover) = try await DLsiteMetadataClient.enrichImport(metadata.overview, code: code)
+            defer { WorkArtworkUpdateStore.discard(cover) }
+            metadata.overview = overview
+            if let cover {
+                let name = "_DLsiteCover-" + cover.filename
+                do {
+                    try FileManager.default.copyItem(at: cover.file, to: metadata.directory.appendingPathComponent(name))
+                    metadata.overview.imagePaths["cover"] = name
+                    metadata.overview.defaultCoverPath = name
+                } catch { issues.append("DLsite 封面未能保存。") }
+            } else if code != nil {
+                issues.append(overview.fields["资料来源"] == nil ? "DLsite 资料采集失败。" : "DLsite 封面未能取得。")
+            }
             try Task.checkCancellation()
-            let work = try await OpenListAssociation.create(source: plan.source, files: plan.files, context: context, metadata: metadata)
+            let work = try await OpenListAssociation.create(source: plan.source, files: plan.files, context: context, metadata: metadata, allowDuplicate: plan.matchingCode || plan.duplicateFolder)
             if !issues.isEmpty { imageIssues(issues) }
             return work
         }

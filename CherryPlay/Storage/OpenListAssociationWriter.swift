@@ -19,12 +19,12 @@ import SwiftData
         }
         return try OpenListAssociation.write(source: source, files: files, to: work, context: modelContext, beforeCommit: beforeCommit)
     }
-    func create(source: OpenListSource, files: [OpenListEntry], metadata: OpenListImportMetadata? = nil, beforeCommit: (@Sendable () throws -> Void)? = nil) throws -> UUID {
+    func create(source: OpenListSource, files: [OpenListEntry], metadata: OpenListImportMetadata? = nil, allowDuplicate: Bool = false, beforeCommit: (@Sendable () throws -> Void)? = nil) throws -> UUID {
         modelContext.autosaveEnabled = false
         try Task.checkCancellation()
         let linked = try modelContext.fetch(FetchDescriptor<Work>(predicate: #Predicate { $0.trashedAt == nil }))
         guard !linked.contains(where: { OpenListSource.read($0.openListSource) == source }) else { throw OpenListSyncError.alreadyAssociated }
-        if let identity = metadata?.identity {
+        if !allowDuplicate, let identity = metadata?.identity {
             guard !linked.contains(where: {
                 guard let fields = WorkSalesIdentity.archivedFields($0.overviewArchive) else { return false }
                 return WorkSalesIdentity.resolve(fields: fields, platform: $0.salesPlatform) == identity
@@ -90,13 +90,13 @@ nonisolated struct OpenListSyncChanges: Sendable {
 }
 
 nonisolated enum OpenListInventoryRepair: Sendable {
-    case match(LibraryInventoryScan.MissingFile, path: String, manual: Bool = false, recordMode: TrackRecordInheritance = .add)
+    case match(LibraryInventoryScan.MissingFile, path: String, manual: Bool = false, recordMode: TrackRecordInheritance = .add, recordTitle: String? = nil)
     case skip(LibraryInventoryScan.MissingFile)
     case remove(LibraryInventoryScan.MissingFile)
 
     var file: LibraryInventoryScan.MissingFile {
         switch self {
-        case .match(let file, _, _, _), .skip(let file), .remove(let file): file
+        case .match(let file, _, _, _, _), .skip(let file), .remove(let file): file
         }
     }
 }

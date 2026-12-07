@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 作品与人物名册共用列宽、图片比例、圆角和信息区节奏。
 struct WorkLibraryCard: View {
+    @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     let work: Work
     let mode: LibraryDisplayMode
     let info: LibraryWorkInfo?
@@ -14,7 +15,7 @@ struct WorkLibraryCard: View {
             if mode == .list {
                 LibraryListCard(cover: info?.cover) { labels }
             } else {
-                LibrarySeparatedCard(cover: info?.cover, title: work.displayTitle,
+                LibrarySeparatedCard(cover: info?.cover, title: work.presentedTitle(showCode: showWorkCodes),
                                      subtitle: actorLabel, titleIsWorkName: true, pinned: work.isPinnedToHome, compact: mode == .compact,
                                      statistics: statistics, spendingLine: spendingLine)
             }
@@ -31,18 +32,18 @@ struct WorkLibraryCard: View {
                         .accessibilityHidden(true)
                 }
                 if mode == .list {
-                    Text(work.displayTitle).workNamePrivacy().font(.system(.subheadline, design: .serif).weight(.semibold))
+                    Text(work.presentedTitle(showCode: showWorkCodes)).workNamePrivacy().font(.system(.subheadline, design: .serif).weight(.semibold))
                         .foregroundStyle(theme.palette.primaryText)
                         .lineLimit(2).truncationMode(.tail).multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else if mode == .grid {
-                    Text(work.displayTitle).workNamePrivacy().font(.system(.subheadline, design: .serif).weight(.semibold))
+                    Text(work.presentedTitle(showCode: showWorkCodes)).workNamePrivacy().font(.system(.subheadline, design: .serif).weight(.semibold))
                         .foregroundStyle(theme.palette.primaryText)
                         .lineLimit(1, reservesSpace: true).multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                 } else {
-                    singleLine(work.displayTitle,
+                    singleLine(work.presentedTitle(showCode: showWorkCodes),
                                font: .system(mode == .compact ? .caption : .subheadline, design: .serif).weight(.semibold),
                                color: theme.palette.primaryText).workNamePrivacy()
                 }

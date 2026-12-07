@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 
 /// 存文字元数据与档案图引用，不存音频、字幕正文、图片二进制或附件，也不覆盖用户整理字段。
 nonisolated struct WorkMetadataArchive: Codable, Sendable {
@@ -10,6 +11,8 @@ nonisolated struct WorkMetadataArchive: Codable, Sendable {
     var inventoryCandidateTrackIDs: [String]?
     var importFallbackTitle: String? = nil
     var codeFromFilename: Bool? = nil
+    var directMediaOnly: Bool? = nil
+    var singleMediaFile: String? = nil
     var fields: [String: String]
     var userFields: [String: String]? = nil
     var synopsis: String
@@ -48,9 +51,26 @@ nonisolated struct WorkMetadataArchive: Codable, Sendable {
     /// 用户逐轨整理按稳定 UUID 保存，路径变化时仍沿用。
     var trackEdits: [String: TrackMetadataEdit]? = nil
 
+    mutating func setTrackTitle(_ title: String?, for track: Track, in work: Work, includingLinked: Bool = true, entryOnly: Bool = false) {
+        var edits = trackEdits ?? [:]
+        for member in work.tracks where !member.isDeleted && (
+            member.id == track.id || (includingLinked && track.sharedListeningID != nil && member.sharedListeningID == track.sharedListeningID)
+        ) {
+            let key = member.id.uuidString
+            var edit = edits[key] ?? TrackMetadataEdit()
+            if entryOnly { edit.recordTitle = title }
+            else { edit.title = title }
+            edits[key] = edit.title == nil && edit.recordTitle == nil && edit.tags == nil ? nil : edit
+        }
+        trackEdits = edits.isEmpty ? nil : edits
+    }
+
+
     init(_ overview: WorkOverview) {
         importFallbackTitle = overview.importFallbackTitle
         codeFromFilename = overview.codeFromFilename
+        directMediaOnly = overview.directMediaOnly ? true : nil
+        singleMediaFile = overview.singleMediaFile
         mediaFiles = overview.mediaFiles
         mediaAudioDurations = overview.mediaAudioDurations
         if let root = overview.mediaRoot {
@@ -113,6 +133,8 @@ nonisolated struct WorkMetadataArchive: Codable, Sendable {
         result.dlsiteDescription = dlsiteDescription?.valid == true ? dlsiteDescription : nil
         result.trackEdits = trackEdits ?? [:]
         result.codeFromFilename = codeFromFilename
+        result.directMediaOnly = directMediaOnly == true
+        result.singleMediaFile = singleMediaFile
         result.mediaFiles = live.mediaFiles ?? mediaFiles
         result.mediaAudioDurations = mediaAudioDurations ?? live.mediaAudioDurations
         if let root = mediaRoot {

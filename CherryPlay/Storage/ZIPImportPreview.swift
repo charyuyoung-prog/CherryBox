@@ -7,6 +7,14 @@ nonisolated struct ZIPImportPreview: Sendable {
     let identity: WorkSalesIdentity?
     var overview = WorkOverview()
     var audioFileCount = 0
+    var automaticMetadataCode: String? = nil
+
+    static func automaticCode(_ overview: WorkOverview, names: [String]) -> String? {
+        guard !overview.hasSourceMetadataDocument, overview.codeFromFilename == true,
+              let code = WorkSalesIdentity.resolve(fields: overview.fields, platform: nil)?.code,
+              names.contains(where: { WorkSalesIdentity.resolve(fields: ["车牌": $0], platform: nil)?.code == code }) else { return nil }
+        return code
+    }
     var hasCompleteMetadata: Bool {
         overview.importFallbackTitle == nil && overview.codeFromFilename != true && !code.isEmpty
     }
@@ -47,12 +55,17 @@ nonisolated struct ZIPImportPreview: Sendable {
     func validatedOverview(_ original: WorkOverview) throws -> WorkOverview {
         var result = original
         // 正式解压后再次核对预览所读的原文，不能把变化后的资料静默导入。
+        if automaticMetadataCode != nil, result.hasSourceMetadataDocument { throw ZIPImportPreviewError.changed }
         let originalFields = overview.fields.filter { !(overview.codeFromFilename == true && $0.key == "车牌") }
         var liveFields = result.fields
         if overview.codeFromFilename == true, (liveFields["车牌"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { liveFields.removeValue(forKey: "车牌") }
         guard liveFields == originalFields, result.synopsis == overview.synopsis,
               result.characters == overview.characters else { throw ZIPImportPreviewError.changed }
-        if overview.codeFromFilename == true { result.fields["车牌"] = code; result.codeFromFilename = true }
+        if overview.codeFromFilename == true || (!code.isEmpty && code != overview.fields["车牌"]) {
+            result.fields["车牌"] = code
+            result.fields["销售平台"] = "DLsite"
+            result.codeFromFilename = true
+        }
         result.importFallbackTitle = overview.importFallbackTitle
         return result
     }
@@ -80,9 +93,16 @@ nonisolated struct ZIPImportPreview: Sendable {
             $0.type == .file && !ZIPImporter.path(for: $0).split(separator: "/").contains("__MACOSX") &&
             WorkPresentation.isMetadataDocument(URL(fileURLWithPath: ZIPImporter.path(for: $0)))
         }
-        guard documents.count <= 1 else { throw ZIPImportPreviewError.ambiguous }
         var original = WorkOverview()
-        if let document = documents.first {
+        let primary = documents.min { left, right in
+            let a = URL(fileURLWithPath: ZIPImporter.path(for: left))
+            let b = URL(fileURLWithPath: ZIPImporter.path(for: right))
+            if a.pathComponents.count != b.pathComponents.count { return a.pathComponents.count < b.pathComponents.count }
+            let standardA = a.deletingPathExtension().lastPathComponent == "作品信息"
+            let standardB = b.deletingPathExtension().lastPathComponent == "作品信息"
+            return standardA != standardB ? standardA : a.path.localizedStandardCompare(b.path) == .orderedAscending
+        }
+        if let document = primary {
             let limit = 2 * 1024 * 1024
             guard document.uncompressedSize <= UInt64(limit) else { throw ZIPImportPreviewError.large }
             var data = Data()
@@ -98,14 +118,20 @@ nonisolated struct ZIPImportPreview: Sendable {
         }
         let files = entries.filter { $0.type == .file && !ZIPImporter.path(for: $0).split(separator: "/").contains(where: { $0 == "__MACOSX" || $0.hasPrefix(".") }) }
         let folders = Set(files.flatMap { ZIPImporter.path(for: $0).split(separator: "/").dropLast().map(String.init) })
-        // 缺资料时不把明显包含多部作品的包混成一部。
-        if original.fields.isEmpty, Set(folders.flatMap { filenameCodes($0) }).count > 1 { throw ZIPImportPreviewError.ambiguous }
-        let overview = try resolved(original, sourceName: source.deletingPathExtension().lastPathComponent, folderNames: Array(folders))
+        let sourceName = source.deletingPathExtension().lastPathComponent
+        let outerCodes = filenameCodes(sourceName)
+        let innerCodes = Set(folders.flatMap { filenameCodes($0) })
+        let allowName = outerCodes.count == 1 || (outerCodes.isEmpty && innerCodes.count <= 1)
+        var overview = try resolved(original, sourceName: allowName ? sourceName : "",
+                                    folderNames: allowName ? Array(folders) : [])
+        if overview.importFallbackTitle != nil, overview.fields["车牌"] == nil { overview.importFallbackTitle = sourceName }
         let title = overview.importFallbackTitle ?? (overview.fields["标题"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let code = (overview.fields["车牌"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let preferred = outerCodes.count == 1 ? outerCodes.first : nil
+        let code = preferred ?? (overview.fields["车牌"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return Self(title: title, code: code,
-                    identity: WorkSalesIdentity.resolve(fields: overview.fields, platform: nil), overview: overview,
-                    audioFileCount: files.filter { WorkFiles.playableExtensions.contains(URL(fileURLWithPath: ZIPImporter.path(for: $0)).pathExtension.lowercased()) }.count)
+                    identity: preferred.flatMap { WorkSalesIdentity.resolve(fields: ["车牌": $0], platform: nil) } ?? WorkSalesIdentity.resolve(fields: overview.fields, platform: nil), overview: overview,
+                    audioFileCount: files.filter { WorkFiles.playableExtensions.contains(URL(fileURLWithPath: ZIPImporter.path(for: $0)).pathExtension.lowercased()) }.count,
+                    automaticMetadataCode: automaticCode(overview, names: [sourceName] + folders.sorted()))
     }
 }
 

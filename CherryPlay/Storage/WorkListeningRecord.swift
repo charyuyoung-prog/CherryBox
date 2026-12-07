@@ -77,8 +77,8 @@ nonisolated enum TrackRecordInheritance: String, CaseIterable, Identifiable, Sen
     var id: Self { self }
     var explanation: String {
         switch self {
-        case .inherit: "采用旧记录，新音轨已有的收听记录不计入。播放位置沿用旧记录。"
-        case .add: "合并旧记录与新音轨的收听时长和每日统计。播放位置沿用旧记录。"
+        case .inherit: "采用旧记录，新音轨已有的收听记录不计入。换文件后从头播放。"
+        case .add: "合并旧记录与新音轨的收听时长和每日统计。换文件后从头播放。"
         }
     }
 }

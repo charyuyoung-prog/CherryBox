@@ -26,7 +26,7 @@ nonisolated struct OpenListImportMetadata: Sendable {
                 let destination = try target(document, source: source, directory: directory)
                 try await client.readSmallFile(document, to: destination, limit: 2 * 1024 * 1024)
             }
-            let overview = try await parse(directory: directory, source: source)
+            let overview = try await parse(directory: directory, source: source, files: files)
             return Self(container: container, directory: directory, overview: overview)
         } catch { try? FileManager.default.removeItem(at: container); throw error }
     }
@@ -87,7 +87,9 @@ nonisolated struct OpenListImportMetadata: Sendable {
             }
             issues += failures
         }
-        overview = try await Self.parse(directory: directory, source: source)
+        let directOnly = overview.directMediaOnly
+        overview = try await Self.parse(directory: directory, source: source, files: files)
+        overview.directMediaOnly = directOnly
         return issues.sorted()
     }
 
@@ -96,11 +98,28 @@ nonisolated struct OpenListImportMetadata: Sendable {
               entry.path.allSatisfy(OpenListConnection.validName) else { throw OpenListError.invalidResponse }
         return entry.path.dropFirst(source.folder.count).reduce(directory) { $0.appendingPathComponent($1) }
     }
-    private static func parse(directory: URL, source: OpenListSource) async throws -> WorkOverview {
+    private static func parse(directory: URL, source: OpenListSource, files: [OpenListEntry]) async throws -> WorkOverview {
         let job = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
             let overview = try WorkPresentation.overview(directory: directory)
-            return try ZIPImportPreview.resolved(overview, sourceName: source.folder.last ?? "在线作品")
+            let folders = Set(files.flatMap { $0.path.dropFirst(source.folder.count).dropLast() })
+            let name = source.folder.last ?? "在线作品"
+            let codes = ZIPImportPreview.filenameCodes(name)
+            var resolved = try ZIPImportPreview.resolved(overview, sourceName: codes.count == 1 ? name : "")
+            if codes.count == 1, let code = codes.first {
+                resolved.fields["车牌"] = code
+                resolved.fields["销售平台"] = "DLsite"
+                if !overview.hasSourceMetadataDocument { resolved.codeFromFilename = true }
+            } else if !overview.hasSourceMetadataDocument, codes.isEmpty {
+                let nested = Set(folders.flatMap(ZIPImportPreview.filenameCodes))
+                if nested.count == 1 {
+                    resolved = try ZIPImportPreview.resolved(overview, sourceName: name, folderNames: Array(folders))
+                }
+            }
+            if resolved.importFallbackTitle != nil {
+                resolved.importFallbackTitle = name
+            }
+            return resolved
         }
         return try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
     }

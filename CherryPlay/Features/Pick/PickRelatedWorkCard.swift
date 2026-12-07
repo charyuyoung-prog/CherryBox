@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 紧凑封面列表，整行进入对应作品资料。
 struct PickRelatedWorkCard: View {
+    @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     let work: Work
     let info: LibraryWorkInfo?
     var showsMiniPlayer = false
@@ -13,7 +14,7 @@ struct PickRelatedWorkCard: View {
     var body: some View {
         NavigationLink(value: LibraryRoute.work(work.id, showsMiniPlayer: showsMiniPlayer)) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(work.displayTitle).workNamePrivacy().font(.system(.subheadline, design: .serif).weight(.semibold))
+                Text(work.presentedTitle(showCode: showWorkCodes)).workNamePrivacy().font(.system(.subheadline, design: .serif).weight(.semibold))
                     .foregroundStyle(theme.palette.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
                 if let roleActor {
@@ -46,12 +47,12 @@ struct PickRelatedWorkCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 18))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(hideWorkNames ? "前往作品" : "前往作品：\(work.displayTitle)")
+        .accessibilityLabel(hideWorkNames ? "前往作品" : "前往作品：\(work.presentedTitle(showCode: showWorkCodes))")
         .overlay(alignment: .leading) {
             if let onQuickPlay {
                 CollectionPlayButton(trackID: nil, play: { [id = work.id] in onQuickPlay(id) }, expandsHitArea: true)
                     .frame(width: 124)
-                    .accessibilityLabel(hideWorkNames ? "快速播放" : "快速播放：\(work.displayTitle)")
+                    .accessibilityLabel(hideWorkNames ? "快速播放" : "快速播放：\(work.presentedTitle(showCode: showWorkCodes))")
             }
         }
     }

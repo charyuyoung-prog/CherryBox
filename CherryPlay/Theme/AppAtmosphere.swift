@@ -23,6 +23,7 @@ struct AppAtmosphere: View {
                                    center: UnitPoint(x: 1.05, y: 0.4), startRadius: 0, endRadius: radius)
                     RadialGradient(colors: [Color(red: 0.32, green: 0.30, blue: 0.55).opacity(0.24), .clear],
                                    center: UnitPoint(x: -0.1, y: 0.45), startRadius: 0, endRadius: radius)
+                    VioletNightBackground.subtleOverlay
                 }
                 RadialGradient(colors: [Color(red: 0.82, green: 0.32, blue: 0.48).opacity(theme == .day ? 0.18 : 0), .clear],
                                center: UnitPoint(x: -0.1, y: 0.45), startRadius: 0, endRadius: radius)

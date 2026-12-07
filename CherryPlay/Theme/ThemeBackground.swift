@@ -1,6 +1,30 @@
 import SwiftUI
 import UIKit
 
+struct VioletNightBackground: View {
+    static var subtleOverlay: some View {
+        VioletNightBackground()
+            .compositingGroup()
+            .opacity(0.20)
+            .mask {
+                LinearGradient(colors: [.white.opacity(0.20), .white],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+    }
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        LinearGradient(colors: [Color(red: 0.10, green: 0.13, blue: 0.28),
+                                Color(red: 0.17, green: 0.13, blue: 0.33),
+                                Color(red: 0.29, green: 0.14, blue: 0.38)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay {
+                RadialGradient(colors: [theme.palette.accent.opacity(0.32), .clear],
+                               center: .init(x: 0.95, y: 0.85), startRadius: 15, endRadius: 330)
+            }
+    }
+}
+
 struct ThemeBackground: View {
     @Environment(\.appTheme) private var theme
 
@@ -21,6 +45,7 @@ struct ThemeBackground: View {
                       center: UnitPoint(x: 1.05, y: 0.42), radius: radius * 0.85)
                 bloom(palette.bloomBottom, opacity: 0.35,
                       center: UnitPoint(x: 0.3, y: 1.05), radius: radius * 0.8)
+                if theme == .night { VioletNightBackground.subtleOverlay }
             }
         }
         .ignoresSafeArea()

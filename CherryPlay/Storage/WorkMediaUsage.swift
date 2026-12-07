@@ -48,7 +48,7 @@ nonisolated struct WorkMediaUsage: Sendable {
         return try scan(root: WorkFiles.url(for: relativePath))
     }
 
-    static func scan(root: URL) throws -> Self {
+    static func scan(root: URL, directOnly: Bool = false) throws -> Self {
         try Task.checkCancellation()
         let manager = FileManager.default
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
@@ -62,7 +62,7 @@ nonisolated struct WorkMediaUsage: Sendable {
         let root = URL(fileURLWithPath: canonicalPath, isDirectory: true)
         var readError: Error?
         guard let enumerator = manager.enumerator(at: root, includingPropertiesForKeys: Array(keys),
-                                                  options: [], errorHandler: { _, error in
+                                                  options: directOnly ? [.skipsSubdirectoryDescendants] : [], errorHandler: { _, error in
             readError = error
             return false
         }) else { throw CocoaError(.fileReadUnknown) }

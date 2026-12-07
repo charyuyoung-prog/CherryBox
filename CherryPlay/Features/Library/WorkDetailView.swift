@@ -3,6 +3,7 @@ import SwiftData
 import QuickLook
 
 struct WorkDetailView: View {
+    @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     let work: Work
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -227,7 +228,7 @@ struct WorkDetailView: View {
                     .aspectRatio(4.0 / 3.0, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 16))
             }.buttonStyle(.plain).accessibilityLabel("打开作品资料")
-            WorkDetailTitle(text: work.displayTitle, fontSize: 18).workNamePrivacy()
+            WorkDetailTitle(text: work.presentedTitle(showCode: showWorkCodes), fontSize: 18).workNamePrivacy()
                 .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 6) {
                 metadataTags("CV", values: WorkCV.names(overview: content.overview, customCV: work.customCV, customCVAliases: work.customCVAliases), color: theme == .day ? PickTagColor.rose.ink(for: theme) : PickTagColor.lavender.ink(for: theme))

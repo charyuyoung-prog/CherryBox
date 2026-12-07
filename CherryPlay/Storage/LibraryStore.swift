@@ -109,7 +109,9 @@ enum LibraryStore {
         if !archivedDocuments.isEmpty { archive.documentImages = archivedDocuments }
         var audioPresentation: WorkPresentation?
         if !audioURLs.isEmpty, let directory = createdDirectory {
-            var presentation = try await TrackStore.scan(relativePath: work.mediaDirectory)
+            let scope = WorkMetadataArchive.read(work.overviewArchive)
+            var presentation = try await TrackStore.scan(relativePath: work.mediaDirectory,
+                directMediaOnly: scope?.directMediaOnly == true, singleMediaFile: scope?.singleMediaFile)
             guard presentation.trackCount == audioURLs.count,
                   presentation.groups.flatMap(\.tracks).allSatisfy({ $0.duration.map { $0.isFinite && $0 > 0 } == true }) else { throw WorkAudioFileImport.ReadError.audio }
             try Task.checkCancellation()

@@ -23,7 +23,16 @@ struct MonthlyListeningSummary: View {
     @State private var posterWidth: CGFloat = 390
     @State private var posterHeight: CGFloat = 740
     @Environment(\.dynamicTypeSize) private var typeSize
+    @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     @AppStorage(WorkNamePrivacy.key) private var hideWorkNames = false
+    @AppStorage(ArtworkPrivacy.key) private var hideArtwork = false
+    @AppStorage(ArtworkPrivacyMode.key) private var savedArtworkMode = ArtworkPrivacyMode.glass.rawValue
+    @State private var previewStickerSeed = UUID()
+
+    private var coverPrivacyMode: ArtworkPrivacyMode? {
+        hideArtwork ? .saved(savedArtworkMode) : nil
+    }
+
     @State private var page: Page = .overview
     @State private var prepared: PreparedSummary?
     @State private var loadFailed = false
@@ -228,6 +237,8 @@ struct MonthlyListeningSummary: View {
                         .background { MonthlySummaryAtmosphere(exporting: false).ignoresSafeArea() }
                     }
                 }
+                .environment(\.monthlyCoverPrivacyMode, coverPrivacyMode)
+                .environment(\.monthlyStickerSeed, previewStickerSeed)
                 .foregroundStyle(theme.palette.primaryText)
                 .navigationTitle(kind == .purchase ? "月度消费总结" : "月度收听总结")
                 .navigationBarTitleDisplayMode(.inline)
@@ -337,7 +348,7 @@ struct MonthlyListeningSummary: View {
         let selectedSummary = summary?.month
         let month = selectedSummary.flatMap { $0.daily.isEmpty ? nil : $0 }
         let title = "\(calendar.component(.year, from: date).formatted(.number.grouping(.never))) 年 \(calendar.component(.month, from: date)) 月"
-        let headlineSize: CGFloat = exporting ? 18 : 19
+        let headlineSize: CGFloat = 19
         let monthText = highlightedMonth(title, size: headlineSize)
         let currentCovers = prepared?.date == date ? (prepared?.covers ?? [:]) : [:]
         let modules = VStack(alignment: .leading, spacing: 18) {
@@ -373,7 +384,7 @@ struct MonthlyListeningSummary: View {
             }
             .modifier(MonthlyMarkerStyle(color: markerColor))
             .padding(.horizontal, 16)
-            .padding(.vertical, theme == .day ? 23 : 16)
+            .padding(.vertical, 20)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: 20)
@@ -408,15 +419,13 @@ struct MonthlyListeningSummary: View {
         return modules.frame(maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func recordBackdrop(exporting: Bool, contentHeight: CGFloat? = nil) -> some View {
+    private func recordBackdrop(exporting: Bool) -> some View {
         GeometryReader { geometry in
             let diameter = min(geometry.size.width, 540)
             let croppedHeight = diameter / 2 + 32
-            let contentBottom = contentHeight.map { (geometry.size.height + $0) / 2 } ?? geometry.size.height
-            // 导出沿用原唱片圆心并下移 12 点，仅开放延展区域内的绘制。
-            let centerY = exporting
-                ? contentBottom - croppedHeight / 2 + diameter / 4 - 14 + 12
-                : geometry.size.height - croppedHeight / 2
+            // 壁纸只露出唱片上半部，圆心贴近导出画布底边。
+            let centerInset: CGFloat = exporting ? 36 : croppedHeight / 2 - 8
+            let centerY = geometry.size.height - centerInset
             liquidRecord(exporting: exporting, diameter: diameter)
                 .position(x: geometry.size.width / 2, y: centerY)
         }
@@ -544,6 +553,7 @@ struct MonthlyListeningSummary: View {
                                     characterTile(entry, position: index + 2)
                                 }
                             }
+                            .padding(.top, 4)
                         } else {
                             VStack(spacing: rowSpacing) {
                                 ForEach(Array(entries.dropFirst().enumerated()), id: \.element.id) { index, entry in
@@ -641,7 +651,7 @@ struct MonthlyListeningSummary: View {
                 Text(detail).font(.caption.weight(.medium)).foregroundStyle(theme.palette.secondaryText)
             }
         }
-        .padding(.leading, 148)
+        .padding(.leading, 158)
         .padding(.trailing, 52)
         .padding(.vertical, 16)
         .frame(maxWidth: .infinity, minHeight: 128, alignment: .leading)
@@ -701,7 +711,7 @@ struct MonthlyListeningSummary: View {
             }
         }
         .frame(width: width, height: height)
-        .modifier(MonthlyCoverSticker(id: entry.cover == nil ? nil : entry.id))
+        .modifier(MonthlyCoverPrivacy(id: entry.cover == nil ? nil : entry.id))
     }
 
     private func rankingRow(_ entry: RankedItem, position: Int, isWork: Bool, featured: Bool) -> some View {
@@ -885,6 +895,7 @@ struct MonthlyListeningSummary: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 7) {
             ForEach(grid.weekdays, id: \.self) { day in
                 Text(day).font(.caption2.bold()).foregroundStyle(theme.palette.secondaryText)
+                    .offset(y: -6)
             }
             ForEach(grid.days.indices, id: \.self) { index in
                 if let day = grid.days[index] {
@@ -896,7 +907,7 @@ struct MonthlyListeningSummary: View {
                             GeometryReader { geometry in
                                 Image(decorative: cover, scale: 1).resizable().scaledToFill()
                                     .frame(width: geometry.size.width, height: geometry.size.height).clipped()
-                                    .modifier(MonthlyCoverSticker(id: key))
+                                    .modifier(MonthlyCoverPrivacy(id: key))
                             }
                         } else {
                             theme.palette.accent.opacity(daily[key] == nil ? 0.065 : 0.21)
@@ -931,7 +942,7 @@ struct MonthlyListeningSummary: View {
                 Color.clear.frame(height: 14).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 12) {
-                highlightedMonth("\(year) 年 \(month) 月", size: exporting ? 18 : 19)
+                highlightedMonth("\(year) 年 \(month) 月", size: 19)
                     .modifier(MonthlyMarkerStyle(color: markerColor))
                 if report.summary.count == 0 {
                     Text("这个月还没有购入记录")
@@ -947,8 +958,9 @@ struct MonthlyListeningSummary: View {
                     dailyBars(report.bars, label: "本月每日消费")
                 }
             }
-            .font(.system(size: exporting ? 18 : 19))
-            .padding(16)
+            .font(.system(size: 19))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 20)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(summaryTint, in: RoundedRectangle(cornerRadius: 20))
             if report.summary.count > 0 {
@@ -1154,7 +1166,11 @@ struct MonthlyListeningSummary: View {
         }
     }
 
-    private func listeningPicksPoster(date: Date, exporting: Bool) -> some View {
+    private enum ListeningPicksSection { case combined, tracks, unheard }
+
+    private func listeningPicksPoster(
+        date: Date, exporting: Bool, section: ListeningPicksSection = .combined
+    ) -> some View {
         let total = prepared?.unheardCount ?? 0
         let entries = prepared?.unheard ?? []
         let dateTitle = "\(calendar.component(.year, from: date).formatted(.number.grouping(.never))) 年 \(calendar.component(.month, from: date)) 月"
@@ -1172,22 +1188,24 @@ struct MonthlyListeningSummary: View {
                 Text("反复听，慢慢听").font(.system(.largeTitle, design: .rounded).weight(.bold))
                 Text(dateTitle).font(.subheadline.weight(.medium)).foregroundStyle(theme.palette.secondaryText)
             }
-            monthlyTrackCard
-            VStack(alignment: .leading, spacing: 10) {
-                Text("待听故事").font(.headline)
-                if entries.isEmpty {
-                    Text("本月购入且本月未听的作品为 0 部")
-                        .font(.footnote).foregroundStyle(theme.palette.secondaryText)
-                } else {
-                    purchaseCoverGrid(entries, total: total, columnCount: 4, aspectRatio: 1.24, showPanel: false)
-                        .frame(maxWidth: 420)
+            if section != .unheard { monthlyTrackCard }
+            if section != .tracks {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("待听故事").font(.headline)
+                    if entries.isEmpty {
+                        Text("本月购入且本月未听的作品为 0 部")
+                            .font(.footnote).foregroundStyle(theme.palette.secondaryText)
+                    } else {
+                        purchaseCoverGrid(entries, total: total, columnCount: 4, aspectRatio: 1.24, showPanel: false)
+                            .frame(maxWidth: 420)
+                    }
                 }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(rankingListTint, in: RoundedRectangle(cornerRadius: 18))
-            if total > 0 {
-                monthlyUnheardBadge(total)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(rankingListTint, in: RoundedRectangle(cornerRadius: 18))
+                if total > 0 {
+                    monthlyUnheardBadge(total)
+                }
             }
         }
         .foregroundStyle(theme.palette.primaryText)
@@ -1484,7 +1502,7 @@ struct MonthlyListeningSummary: View {
             }
             let displayedIDs = Set(displayed.map(\.id))
             let titles = Dictionary(uniqueKeysWithValues: works.filter { displayedIDs.contains($0.id) }.map { work in
-                (work.id, work.displayTitle(fallback: sourceByID[work.id]?.overview.importFallbackTitle ?? ""))
+                (work.id, work.presentedTitle(showCode: showWorkCodes, fallback: sourceByID[work.id]?.overview.importFallbackTitle ?? ""))
             })
             func rankedWork(_ record: PurchaseRecord, value: String, detail: String? = nil) -> RankedItem {
                 RankedItem(id: record.id.uuidString, name: titles[record.id] ?? "作品", minutes: value,
@@ -1606,7 +1624,7 @@ struct MonthlyListeningSummary: View {
         }.map(\.work)
         guard !totals.isEmpty || !unheard.isEmpty else { return ([:], [], [], [], [], [], 0, []) }
         let titles = Dictionary(uniqueKeysWithValues: recent.filter { totals[$0.id] != nil }.map { work in
-            (work.id, work.displayTitle(fallback: sources[work.id]?.overview.importFallbackTitle ?? ""))
+            (work.id, work.presentedTitle(showCode: showWorkCodes, fallback: sources[work.id]?.overview.importFallbackTitle ?? ""))
         })
         let bestWorks = totals.sorted {
             $0.value == $1.value ? $0.key.uuidString < $1.key.uuidString : $0.value > $1.value
@@ -1740,7 +1758,7 @@ struct MonthlyListeningSummary: View {
         }
         let unheardEntries = displayedUnheard.map { work in
             RankedItem(id: work.id.uuidString,
-                       name: work.displayTitle(fallback: sources[work.id]?.overview.importFallbackTitle ?? ""),
+                       name: work.presentedTitle(showCode: showWorkCodes, fallback: sources[work.id]?.overview.importFallbackTitle ?? ""),
                        minutes: "", cover: thumbnails[work.id.uuidString])
         }
         let trackEntries = tracks.compactMap { entry -> RankedItem? in
@@ -1748,7 +1766,7 @@ struct MonthlyListeningSummary: View {
                   let track = WorkVisibility.visibleTracks(in: owner).first(where: { $0.id == entry.trackID }) else { return nil }
             return RankedItem(id: track.id.uuidString, name: track.displayTitle,
                               minutes: Month.compactDuration(entry.seconds), cover: thumbnails[owner.id.uuidString],
-                              listeningDetail: titles[owner.id] ?? owner.displayTitle(fallback: sources[owner.id]?.overview.importFallbackTitle ?? ""),
+                              listeningDetail: titles[owner.id] ?? owner.presentedTitle(showCode: showWorkCodes, fallback: sources[owner.id]?.overview.importFallbackTitle ?? ""),
                               barFraction: entry.seconds / max(1, tracks.first?.seconds ?? 1))
         }
         return (winners.compactMapValues { thumbnails[$0.uuidString] }, workRanking, voiceRanking, circleRanking,
@@ -1761,48 +1779,67 @@ struct MonthlyListeningSummary: View {
 
     private func exportPosters(privacyVersion: Bool = false) {
         guard let month = selectedMonth, (kind == .purchase ? purchase?.date : prepared?.date) == month, !savingPhoto else { return }
+        let exportPrivacyMode = privacyVersion ? ArtworkPrivacyMode.mixed : coverPrivacyMode
+        let exportStickerSeed = privacyVersion ? UUID() : previewStickerSeed
         savingPhoto = true
         Task {
             defer { savingPhoto = false }
-            // 保留弹窗内原有排版，仅将导出画布上下延展到手机竖屏比例。
             let screenPixels = UIScreen.main.nativeBounds.size
             let pixelWidth = min(screenPixels.width, screenPixels.height)
             let pixelHeight = max(screenPixels.width, screenPixels.height)
-            let size = CGSize(width: posterWidth, height: max(posterHeight, posterWidth * pixelHeight / pixelWidth))
-            let exportStickerSeed = privacyVersion ? UUID() : nil
+            let scale = pixelWidth / posterWidth
+            let size = CGSize(width: posterWidth, height: pixelHeight / scale)
+            let contentHeight = min(posterHeight, size.height)
             var images: [UIImage] = []
-            for item in pages {
-                // 合并页按完整内容渲染；小画布等比适配，保留所有音轨和四排待听封面。
-                var picksImage: UIImage?
-                if item == .unheard {
-                    let pageRenderer = ImageRenderer(content: listeningPicksPoster(date: month, exporting: true)
-                        .frame(width: posterWidth)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .environment(\.appTheme, theme)
-                        .environment(\.monthlyStickerSeed, exportStickerSeed)
-                        .environment(\.dynamicTypeSize, typeSize))
-                    pageRenderer.scale = pixelWidth / posterWidth
-                    guard let image = pageRenderer.uiImage else { exportFailed = true; return }
-                    picksImage = image
-                }
-                let renderer = ImageRenderer(content: Group {
-                    if let picksImage {
-                        Image(uiImage: picksImage).resizable().scaledToFit()
-                    } else {
-                        reportPage(item, date: month, exporting: true, height: posterHeight)
-                    }
-                }
-                    .frame(width: posterWidth, height: posterHeight, alignment: .top)
-                    .frame(width: size.width, height: size.height, alignment: .center)
-                    .background { recordBackdrop(exporting: true, contentHeight: posterHeight) }
-                    .background { MonthlySummaryAtmosphere(exporting: true) }
+            @MainActor func renderPicks(_ section: ListeningPicksSection) -> UIImage? {
+                let renderer = ImageRenderer(content: listeningPicksPoster(date: month, exporting: true, section: section)
+                    .frame(width: size.width)
+                    .fixedSize(horizontal: false, vertical: true)
                     .environment(\.appTheme, theme)
+                    .environment(\.monthlyCoverPrivacyMode, exportPrivacyMode)
                     .environment(\.monthlyStickerSeed, exportStickerSeed)
                     .environment(\.dynamicTypeSize, typeSize))
-                renderer.proposedSize = ProposedViewSize(size)
-                renderer.scale = pixelWidth / posterWidth
-                guard let image = renderer.uiImage else { exportFailed = true; return }
-                images.append(image)
+                renderer.scale = scale
+                return renderer.uiImage
+            }
+            for item in pages {
+                let pageContents: [UIImage?]
+                if item == .unheard {
+                    guard let combined = renderPicks(.combined) else { exportFailed = true; return }
+                    if combined.size.height <= size.height {
+                        pageContents = [combined]
+                    } else {
+                        guard let tracks = renderPicks(.tracks), let unheard = renderPicks(.unheard) else {
+                            exportFailed = true
+                            return
+                        }
+                        pageContents = [tracks, unheard]
+                    }
+                } else {
+                    pageContents = [nil]
+                }
+                for picksImage in pageContents {
+                    let renderer = ImageRenderer(content: Group {
+                        if let picksImage {
+                            Image(uiImage: picksImage).resizable()
+                                .frame(width: size.width, height: picksImage.size.height)
+                        } else {
+                            reportPage(item, date: month, exporting: true, height: contentHeight)
+                        }
+                    }
+                        .frame(width: size.width, height: max(contentHeight, picksImage?.size.height ?? 0), alignment: .top)
+                        .frame(width: size.width, height: size.height)
+                        .background { recordBackdrop(exporting: true) }
+                        .background { MonthlySummaryAtmosphere(exporting: true) }
+                        .environment(\.appTheme, theme)
+                        .environment(\.monthlyCoverPrivacyMode, exportPrivacyMode)
+                        .environment(\.monthlyStickerSeed, exportStickerSeed)
+                        .environment(\.dynamicTypeSize, typeSize))
+                    renderer.proposedSize = ProposedViewSize(size)
+                    renderer.scale = scale
+                    guard let image = renderer.uiImage else { exportFailed = true; return }
+                    images.append(image)
+                }
                 await Task.yield()
             }
             let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
@@ -1831,22 +1868,32 @@ struct MonthlyListeningSummary: View {
 }
 
 private extension EnvironmentValues {
+    @Entry var monthlyCoverPrivacyMode: ArtworkPrivacyMode? = nil
     @Entry var monthlyStickerSeed: UUID? = nil
 }
 
-private struct MonthlyCoverSticker: ViewModifier {
+private struct MonthlyCoverPrivacy: ViewModifier {
     let id: String?
     @Environment(\.monthlyStickerSeed) private var seed
+    @Environment(\.monthlyCoverPrivacyMode) private var mode
 
-    func body(content: Content) -> some View {
-        content
-            .blur(radius: id != nil && seed != nil ? ArtworkPrivacySticker.backgroundBlurRadius : 0)
-            .overlay {
-                if let id, let seed {
-                    let isDog = stickerIsDog(for: id, seed: seed)
-                    ArtworkPrivacySticker(isDog: isDog)
-                }
+    @ViewBuilder func body(content: Content) -> some View {
+        if let id, let mode {
+            switch mode {
+            case .glass, .strongGlass:
+                content.artworkPrivacy()
+            case .mixed:
+                content
+                    .blur(radius: ArtworkPrivacy.backgroundBlurRadius)
+                    .overlay {
+                        if let seed {
+                            ArtworkPrivacySticker(isDog: stickerIsDog(for: id, seed: seed))
+                        }
+                    }
             }
+        } else {
+            content
+        }
     }
 
     private func stickerIsDog(for id: String, seed: UUID) -> Bool {
@@ -1864,12 +1911,16 @@ private struct MonthlySummaryAtmosphere: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            LinearGradient(colors: theme == .day
-                ? [Color(red: 1, green: 0.96, blue: 0.95), Color(red: 0.99, green: 0.88, blue: 0.93), Color(red: 0.92, green: 0.87, blue: 0.98)]
-                : [Color(red: 0.10, green: 0.13, blue: 0.28), Color(red: 0.17, green: 0.13, blue: 0.33), Color(red: 0.29, green: 0.14, blue: 0.38)],
-                startPoint: .topLeading, endPoint: .bottomTrailing)
-            RadialGradient(colors: [theme.palette.accent.opacity(theme == .day ? 0.15 : 0.32), .clear],
-                           center: .init(x: 0.95, y: 0.85), startRadius: 15, endRadius: 330)
+            if theme == .night {
+                VioletNightBackground()
+            } else {
+                LinearGradient(colors: [Color(red: 1, green: 0.96, blue: 0.95),
+                                        Color(red: 0.99, green: 0.88, blue: 0.93),
+                                        Color(red: 0.92, green: 0.87, blue: 0.98)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                RadialGradient(colors: [theme.palette.accent.opacity(0.15), .clear],
+                               center: .init(x: 0.95, y: 0.85), startRadius: 15, endRadius: 330)
+            }
             TimelineView(.animation(minimumInterval: 1.0 / 14, paused: reduceMotion || exporting)) { timeline in
                 Canvas(rendersAsynchronously: !exporting) { context, size in
                     let time = (reduceMotion || exporting) ? 0 : timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 630)

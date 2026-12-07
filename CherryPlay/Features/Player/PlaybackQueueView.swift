@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 编辑当前播放快照；来源列表与稍后再听记录保持独立。
 struct PlaybackQueueView: View {
+    @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     var openStory: ((UUID) -> Void)?
     @Environment(PlaybackStore.self) private var player
     @Environment(\.appTheme) private var theme
@@ -89,7 +90,12 @@ struct PlaybackQueueView: View {
         let info = preparedWork?.id == workID ? preparedWork : nil
         let currentTrack = player.currentTrack
         let first = player.queue.first
-        let title = currentTrack?.workTitle ?? first?.track.work?.displayTitle(fallback: "作品") ?? "作品"
+        let title: String
+        if let currentTrack {
+            title = player.presentedWorkTitle(for: currentTrack, showCode: showWorkCodes)
+        } else {
+            title = first?.track.work?.presentedTitle(showCode: showWorkCodes, fallback: "作品") ?? "作品"
+        }
         let cover = currentTrack == nil ? first?.cover : currentTrack?.coverURL
         return Button { openStory?(workID) } label: {
             LibraryListCard(cover: info?.cover ?? cover) {

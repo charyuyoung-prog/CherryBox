@@ -86,6 +86,7 @@ struct CollectionPlaybackActions: View {
 }
 
 struct CollectionWorkRow: View {
+    @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     let work: Work
     let information: LibraryWorkInfo?
     let trackID: UUID?
@@ -104,7 +105,7 @@ struct CollectionWorkRow: View {
                             showsPlayButton: showsPlayButton, growsWithContent: !review.isEmpty) {
             NavigationLink(value: LibraryRoute.work(work.id)) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(work.displayTitle).workNamePrivacy()
+                    Text(work.presentedTitle(showCode: showWorkCodes)).workNamePrivacy()
                         .font(.system(.caption, design: .serif).weight(.semibold))
                         .foregroundStyle(theme.palette.primaryText).lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)

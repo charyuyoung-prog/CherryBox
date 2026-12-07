@@ -17,18 +17,19 @@ private struct AppGlass: ViewModifier {
                 .background {
                     let shape = RoundedRectangle(cornerRadius: radius)
                     if reduceTransparency {
-                        shape.fill(theme == .day ? theme.palette.surface : Color(red: 0.14, green: 0.17, blue: 0.28))
+                        shape.fill(theme == .day ? theme.palette.surface : Color(red: 0.16, green: 0.19, blue: 0.30))
                     } else {
                         shape.fill(.ultraThinMaterial)
                         shape.fill(theme == .day
                                    ? (artwork ? Color(red: 0.92, green: 0.76, blue: 0.82).opacity(0.24) : theme.palette.surface.opacity(0.42))
-                                   : nightTint.opacity(0.18))
+                                   : nightTint.opacity(0.15))
                         shape.fill(LinearGradient(stops: [
                             .init(color: theme == .day ? .white.opacity(artwork ? 0.10 : 0.20) : Color(red: 1, green: 0.87, blue: 0.64).opacity(0.055), location: 0),
                             .init(color: .white.opacity(theme == .day ? (artwork ? 0.025 : 0.10) : 0), location: 0.42),
                             .init(color: theme.palette.accent.opacity(theme == .day ? (artwork ? 0.06 : 0.025) : 0.025), location: 1)
                         ], startPoint: .topLeading, endPoint: .bottomTrailing))
                     }
+                    if theme == .night { shape.fill(NightReferenceGlass.violetTint) }
                 }
                 .overlay {
                     RoundedRectangle(cornerRadius: radius)
@@ -56,16 +57,24 @@ struct NightReferenceGlass: View {
     let radius: CGFloat
     var showsReflections = true
 
+    static var violetTint: LinearGradient {
+        LinearGradient(colors: [.clear, Color(red: 0.44, green: 0.31, blue: 0.58).opacity(0.14)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
     var body: some View {
         RoundedRectangle(cornerRadius: radius)
-            .fill(LinearGradient(colors: [theme.palette.backgroundBottom.opacity(0.48),
-                                          theme.palette.backgroundBottom.opacity(0.62)],
+            .fill(LinearGradient(colors: [theme.palette.backgroundBottom.opacity(0.42),
+                                          theme.palette.backgroundBottom.opacity(0.54)],
                                  startPoint: .topLeading, endPoint: .bottomTrailing))
             .overlay {
                 RoundedRectangle(cornerRadius: radius)
                     .fill(LinearGradient(colors: [Color(red: 0.27, green: 0.29, blue: 0.49).opacity(0.34),
                                                   Color(red: 0.23, green: 0.25, blue: 0.43).opacity(0.30)],
                                          startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: radius).fill(Self.violetTint)
             }
             .overlay {
                 RoundedRectangle(cornerRadius: radius)

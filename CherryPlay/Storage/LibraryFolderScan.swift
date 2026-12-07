@@ -2,7 +2,7 @@ import Foundation
 
 /// 当前根目录只用于发现新档案；每部故事继续使用自己的固定来源。
 nonisolated enum LibraryFolderScan {
-    static func scan(linkedPaths: Set<String>, selection: ScanFolderStore.Selection = .defaultFolder) throws -> PendingWorkScan.Result {
+    static func scan(linkedPaths: Set<String>, directPaths: Set<String> = [], splitPaths: [String: Set<String>] = [:], selection: ScanFolderStore.Selection = .defaultFolder) throws -> PendingWorkScan.Result {
         let root = try ScanFolderStore.shared.requireLocation(selection).resolvingSymlinksInPath()
         var excluded: Set<String> = []
         if selection.isDefault { excluded = ["InventorySnapshots", "PendingImports", "GreetingImages", "ProfileImages", "Trash", "ArchiveAssets", "Database"] }
@@ -12,7 +12,25 @@ nonisolated enum LibraryFolderScan {
             if url.path.hasPrefix(root.path + "/") { excluded.insert(String(url.path.dropFirst(root.path.count + 1))) }
         }
         var result = try PendingWorkScan.scan(root, excludingFolders: excluded)
-        for index in result.entries.indices { result.entries[index].sourceBinding = selection.binding(result.entries[index].id) }
+        let directURLs = try Set(directPaths.map { try WorkFiles.url(for: $0).resolvingSymlinksInPath().path })
+        result.entries.removeAll { directURLs.contains(root.appendingPathComponent($0.id).resolvingSymlinksInPath().path) }
+        var splitFilesByURL: [String: Set<String>] = [:]
+        for (binding, names) in splitPaths {
+            guard let url = try? WorkFiles.url(for: binding) else { continue }
+            splitFilesByURL[url.resolvingSymlinksInPath().path, default: []].formUnion(names)
+        }
+        result.entries = result.entries.compactMap { entry in
+            var entry = entry
+            entry.sourceBinding = selection.binding(entry.id)
+            let url = root.appendingPathComponent(entry.id).resolvingSymlinksInPath()
+            if let split = splitFilesByURL[url.path] {
+                entry.looseAudioNames.removeAll { split.contains($0) }
+                guard !entry.looseAudioNames.isEmpty else { return nil }
+                entry.audioFileCount = entry.looseAudioNames.count
+                entry.hasSplitSiblings = true
+            }
+            return entry
+        }
         return result
     }
     static func sourceURL(_ entry: PendingWorkScan.Entry) throws -> URL {

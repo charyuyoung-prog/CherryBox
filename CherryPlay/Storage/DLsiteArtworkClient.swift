@@ -1,6 +1,33 @@
 import Foundation
 
 extension DLsiteMetadataClient {
+    /// 仅在用户发起的新建档案流程使用。采集失败时保留本地导入资料。
+    static func enrichImport(_ original: WorkOverview, code: String?) async throws -> (WorkOverview, PreparedWorkArtwork?) {
+        guard let code, !original.hasSourceMetadataDocument else { return (original, nil) }
+        let client = Self()
+        let draft: DLsiteMetadataDraft
+        do { draft = try await client.fetch(code) }
+        catch {
+            try Task.checkCancellation()
+            return (original, nil)
+        }
+        var overview = original
+        var fields = ["车牌": draft.code, "销售平台": "DLsite", "资料来源": draft.productURL.absoluteString]
+        fields["标题"] = draft.title
+        fields["社团"] = draft.circle
+        if !draft.voiceActors.isEmpty { fields["声优"] = draft.voiceActors.joined(separator: "、") }
+        fields["发售日"] = draft.releaseDate
+        fields[DLsiteMetadataDraft.officialPriceField] = draft.officialPriceJPY.map { String($0) }
+        overview.fields.merge(fields) { existing, _ in existing }
+        if let title = overview.fields["标题"], !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            overview.importFallbackTitle = nil
+        }
+        var cover: PreparedWorkArtwork?
+        do { cover = try await client.fetchCover(for: draft) }
+        catch { try Task.checkCancellation() }
+        return (overview, cover)
+    }
+
     /// 仅在用户主动获取资料后调用；图片验证复用本地封面流程，失败不阻止文字建档。
     func fetchCover(for draft: DLsiteMetadataDraft) async throws -> PreparedWorkArtwork? {
         guard let url = draft.coverURL else { return nil }

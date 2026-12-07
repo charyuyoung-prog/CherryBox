@@ -3,6 +3,7 @@ import SwiftData
 
 /// 进度与字幕的频繁刷新只作用于播放区域，不触发首页全体人物／标签整理。
 struct HomeContinueShelf: View {
+    @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     @AppStorage(WorkNamePrivacy.key) private var hideWorkNames = false
     let entries: [PickEntry]
     let peopleLoaded: Bool
@@ -20,11 +21,12 @@ struct HomeContinueShelf: View {
             }
         }) {
             if let track = player.currentTrack {
+                let title = player.presentedWorkTitle(for: track, showCode: showWorkCodes)
                 HomeArtworkCard(cover: track.coverURL, minimumHeight: 132, leadingFraction: 0.40, contentPadding: 10) {
                     VStack(alignment: .leading, spacing: 8) {
                         Button { showPlayer() } label: {
                             Group {
-                                if let title = HomeContinueTitle.resolve(workID: track.workID, workTitle: track.workTitle,
+                                if let title = HomeContinueTitle.resolve(workID: track.workID, workTitle: title,
                                                                         entries: entries, peopleLoaded: peopleLoaded, hidesWorkName: hideWorkNames) {
                                     Text(title).font(.headline).lineLimit(2)
                                 } else if !peopleLoaded {

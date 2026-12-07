@@ -62,6 +62,15 @@ final class Work {
         self.customTitle = customTitle
     }
 
+    @MainActor
+    func presentedTitle(showCode: Bool, fallback: String? = nil) -> String {
+        if showCode, let identity = WorkSalesIdentityStore.identity(for: self) {
+            return identity.code
+        }
+        if let fallback { return displayTitle(fallback: fallback) }
+        return displayTitle
+    }
+
     var displayTitle: String {
         displayTitle(fallback: WorkMetadataArchive.read(overviewArchive)?.importFallbackTitle ?? "")
     }

@@ -4,6 +4,7 @@ import SwiftData
 /// 用户整理与源标签分开；UUID 保持不变，不重命名或复制音频。
 nonisolated struct TrackMetadataEdit: Codable, Sendable, Equatable {
     var title: String?
+    var recordTitle: String?
     /// nil 跟随源资料，空数组明确隐藏这一轨的内容要素。
     var tags: [String]?
 }
@@ -12,6 +13,7 @@ nonisolated struct TrackMetadataEdit: Codable, Sendable, Equatable {
 nonisolated struct TrackRecordDisplay: Sendable, Equatable {
     let title: String
     let defaultTitle: String
+    let recordTitle: String?
     let filename: String
     let currentPath: String?
     init(id: UUID, recordedPath: String, sourcePath: String? = nil, archive: WorkMetadataArchive?) {
@@ -20,7 +22,9 @@ nonisolated struct TrackRecordDisplay: Sendable, Equatable {
         let displayed = path.isEmpty ? (archive?.lastAudioPaths?[id.uuidString] ?? recordedPath) : path
         filename = (displayed as NSString).lastPathComponent
         defaultTitle = (filename as NSString).deletingPathExtension
-        title = archive?.trackEdits?[id.uuidString]?.title ?? defaultTitle
+        let edit = archive?.trackEdits?[id.uuidString]
+        title = edit?.title ?? defaultTitle
+        recordTitle = edit?.recordTitle
     }
 }
 
@@ -49,11 +53,13 @@ nonisolated struct TrackRecordDisplay: Sendable, Equatable {
         // 补齐旧快照缺失的源标签索引，后续浏览和媒体清理仍可使用。
         archive.trackTags = (archive.trackTags ?? [:]).merging(WorkMetadataArchive(overview).trackTags ?? [:]) { archived, _ in archived }
         var edits = archive.trackEdits ?? [:]
-        if restoresOriginal { edits.removeValue(forKey: track.id.uuidString) }
-        else {
+        let recordTitle = edits[track.id.uuidString]?.recordTitle
+        if restoresOriginal {
+            edits[track.id.uuidString] = recordTitle.map { TrackMetadataEdit(recordTitle: $0) }
+        } else {
             let originalTitle = TrackRecordDisplay(id: track.id, recordedPath: track.relativePath,
                 sourcePath: OpenListFile.read(track.openListFile)?.relativePath, archive: archive).defaultTitle
-            edits[track.id.uuidString] = TrackMetadataEdit(title: title == originalTitle ? nil : title, tags: tags)
+            edits[track.id.uuidString] = TrackMetadataEdit(title: title == originalTitle ? nil : title, recordTitle: recordTitle, tags: tags)
         }
         archive.trackEdits = edits.isEmpty ? nil : edits
         work.overviewArchive = try archive.encoded()
@@ -73,6 +79,10 @@ nonisolated struct TrackRecordDisplay: Sendable, Equatable {
 }
 
 extension Track {
+    var customRecordTitle: String? {
+        WorkMetadataArchive.read(work?.overviewArchive)?.trackEdits?[id.uuidString]?.recordTitle
+    }
+
     var displayTitle: String {
         TrackRecordDisplay(id: id, recordedPath: relativePath,
             sourcePath: OpenListFile.read(openListFile)?.relativePath,

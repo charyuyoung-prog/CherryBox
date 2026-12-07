@@ -704,6 +704,8 @@ struct LibraryView: View {
 
     private func orderedWorks(from eligible: [Work]) -> [Work] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let codePrefix = needle.uppercased()
+        let searchesCode = codePrefix.hasPrefix("RJ") || codePrefix.hasPrefix("BJ")
         let roleMatches = supportsRoleSearch && !needle.isEmpty
             ? matchingRoleWorkIDs(needle) : []
         let matching = eligible.filter { work in
@@ -715,6 +717,7 @@ struct LibraryView: View {
                 || (information[work.id]?.actors.localizedStandardContains(needle) ?? false)
                 || (information[work.id]?.circle.localizedStandardContains(needle) ?? false)
                 || roleMatches.contains(work.id)
+                || (searchesCode && WorkSalesIdentityStore.identity(for: work)?.code.hasPrefix(codePrefix) == true)
         }
         let listening = sort == .totalListening ? preparedListening.values.mapValues(\.seconds) : [:]
         return matching.sorted { left, right in

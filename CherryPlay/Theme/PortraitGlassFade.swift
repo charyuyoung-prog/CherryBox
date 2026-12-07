@@ -11,6 +11,7 @@ struct PortraitGlassFade: View {
             .fill(reduceTransparency ? AnyShapeStyle(theme.palette.surface) : AnyShapeStyle(.ultraThinMaterial))
             .overlay {
                 theme.palette.surface.opacity(theme == .day ? 0.48 : 0.25)
+                if theme == .night { NightReferenceGlass.violetTint }
             }
             .mask {
                 LinearGradient(stops: [

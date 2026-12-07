@@ -2,6 +2,8 @@ import Foundation
 import SwiftData
 
 @MainActor enum WorkSalesIdentityStore {
+    static let titlePreferenceKey = "appearance.showWorkCodesAsTitles"
+
     static func identity(for work: Work) -> WorkSalesIdentity? {
         guard let fields = WorkSalesIdentity.archivedFields(work.overviewArchive) else { return nil }
         return WorkSalesIdentity.resolve(fields: fields, platform: work.salesPlatform)
