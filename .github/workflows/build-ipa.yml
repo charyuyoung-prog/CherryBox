@@ -18,6 +18,9 @@ jobs:
       - name: Check Xcode
         run: xcodebuild -version
 
+      - name: List project
+        run: xcodebuild -list -project "CherryPlay.xcodeproj"
+
       - name: Build iOS app
         run: |
           xcodebuild \
@@ -25,7 +28,8 @@ jobs:
             -target "CherryPlay" \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            SYMROOT="$RUNNER_TEMP/Build" \
+            OBJROOT="$RUNNER_TEMP/Intermediates" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -33,7 +37,7 @@ jobs:
 
       - name: Package unsigned IPA
         run: |
-          APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/CherryPlay.app"
+          APP_PATH="$RUNNER_TEMP/Build/Release-iphoneos/CherryPlay.app"
 
           if [ ! -d "$APP_PATH" ]; then
             echo "App build failed: .app not found"
@@ -41,7 +45,7 @@ jobs:
           fi
 
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
-          cp -R "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/"
+          ditto "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/CherryPlay.app"
 
           cd "$RUNNER_TEMP/ipa"
           zip -qry "$GITHUB_WORKSPACE/CherryPlay-unsigned.ipa" Payload
