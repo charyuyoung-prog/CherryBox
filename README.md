@@ -8,7 +8,7 @@ CherryPlay 是一款针对 ASMR 和同人音声优化的 iOS 播放器，支持�
 
 建议使用 **iOS 26 或更新版本**，以体验原生 Liquid Glass 界面效果。工程最低部署目标为 iOS 17.0，旧版系统兼容性待验证。
 
-[前往 Releases 下载 IPA](https://github.com/charyuyoung-prog/CherryBox/releases) · [查看安装方式](#下载与安装)
+[下载 CherryPlay 1.1 IPA](https://github.com/charyuyoung-prog/CherryBox/releases/download/v1.1-build2/CherryPlay-1.1-2-unsigned.ipa) · [查看所有版本](https://github.com/charyuyoung-prog/CherryBox/releases) · [查看安装方式](#下载与安装)
 
 ## 功能与使用说明
 
