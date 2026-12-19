@@ -27,12 +27,13 @@ final class BackupCoordinator {
     private func update(_ text: String, _ value: Double) {
         message = text; progress = value
     }
-    func export(context: ModelContext, player: PlaybackStore) async {
+    func export(context: ModelContext, player: PlaybackStore, includeImages: Bool = true) async {
         guard !busy, preview == nil, lightPreview == nil, exportURL == nil else { return }
         player.pause()
         do {
             var snapshot = try BackupLibrary.snapshot(context, includePersonEntries: true)
             snapshot.version = 4; snapshot.kind = "lightweight"; snapshot.archivesPersonEntries = true
+            if !includeImages { try snapshot.omitImageContent() }
             let root = try start(); message = "正在准备备份"
             let directory = directory!, cancellation = cancellation
             let report: @Sendable (String, Double) -> Void = { [weak self] text, value in

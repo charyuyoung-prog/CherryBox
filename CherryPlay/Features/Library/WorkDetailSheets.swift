@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UIKit
 
 enum WorkDetailPanel: String, Identifiable {
     case introduction, management, information
@@ -11,11 +12,12 @@ struct WorkInformationSheet: View {
     @Query private var works: [Work]
     @State private var overview: WorkOverview?
     @Environment(\.dismiss) private var dismiss
+    private let showsUnifiedBackground: Bool
+    private let onClose: (() -> Void)?
 
-    let showsNavigationHeader: Bool
-
-    init(workID: UUID, showsNavigationHeader: Bool = true) {
-        self.showsNavigationHeader = showsNavigationHeader
+    init(workID: UUID, showsUnifiedBackground: Bool = false, onClose: (() -> Void)? = nil) {
+        self.showsUnifiedBackground = showsUnifiedBackground
+        self.onClose = onClose
         _works = Query(filter: #Predicate<Work> { $0.id == workID })
     }
 
@@ -23,10 +25,24 @@ struct WorkInformationSheet: View {
         if let work = works.first, !work.isDeleted {
             Group {
                 if let overview {
-                    WorkDetailSheet(work: work, panel: .information, overview: overview, showsNavigationHeader: showsNavigationHeader)
+                    WorkDetailSheet(work: work, panel: .information, overview: overview, usesExternalBackground: true, onClose: onClose,
+                                    hidesListBackground: showsUnifiedBackground)
                 } else {
-                    ProgressView("正在读取作品资料…")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    LibraryNavigationStack {
+                        List {
+                            ProgressView("正在读取作品资料…")
+                                .listRowBackground(Color.clear)
+                        }
+                            .scrollContentBackground(showsUnifiedBackground ? .hidden : .automatic)
+                            .toolbarBackground(.hidden, for: .navigationBar)
+                            .toolbar(.visible, for: .navigationBar)
+                            .styledNavigationTitle("作品资料")
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) { Button("返回") {
+                                    if let onClose { onClose() } else { dismiss() }
+                                } }
+                            }
+                    }
                 }
             }
             .task(id: work.overviewArchive) {
@@ -44,10 +60,13 @@ struct WorkInformationSheet: View {
         } else {
             LibraryNavigationStack {
                 ContentUnavailableView("作品已不可用", systemImage: "doc.questionmark")
-                    .navigationTitle("作品资料").navigationBarTitleDisplayMode(.inline)
-                    .toolbar(showsNavigationHeader ? .visible : .hidden, for: .navigationBar)
+                    .toolbarBackground(.hidden, for: .navigationBar)
+                    .toolbar(.visible, for: .navigationBar)
+                            .styledNavigationTitle("作品资料")
                     .toolbar {
-                        ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+                        ToolbarItem(placement: .cancellationAction) { Button("返回") {
+                                    if let onClose { onClose() } else { dismiss() }
+                                } }
                     }
             }
         }
@@ -59,12 +78,19 @@ struct WorkDetailSheet: View {
     let work: Work
     let panel: WorkDetailPanel
     let overview: WorkOverview
-    var showsNavigationHeader = true
+    var usesExternalBackground = false
+    var onClose: (() -> Void)? = nil
+    var hidesListBackground = false
     @Environment(\.modelContext) private var modelContext
     @Environment(\.appTheme) private var theme
     @Environment(\.purchaseUnit) private var purchaseUnit
     @Environment(\.dismiss) private var dismiss
-    var onRoleCreated: (PickEntry) -> Void = { _ in }
+    var onRoleCreated: ((PickEntry) -> Void)? = nil
+    @State private var sheetNavigation = LibraryNavigation()
+    var onTrashAfterMerge: () -> Void = {}
+    @State private var mergingMetadata = false
+    @State private var trashAfterMerge = false
+    @State private var selectedName: String?
     @State private var createdRole: PickEntry?
     private enum Tab: String {
         case information = "基本信息", synopsis = "剧情简介", characters = "角色介绍", appreciation = "赏析"
@@ -76,7 +102,6 @@ struct WorkDetailSheet: View {
     @State private var editsSynopsis = false
     @State private var editsCharacters = false
     @State private var editsAppreciation = false
-    @State private var reviewsMetadata = false
     @State private var updatesArtwork = false
     @State private var managesCV = false
     @State private var managesCircles = false
@@ -93,33 +118,53 @@ struct WorkDetailSheet: View {
     }
 
     var body: some View {
-        LibraryNavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    switch panel {
-                    case .information, .introduction:
-                        readOnlyInformation
-                    case .management: editing
+        LibraryNavigationStack(navigation: sheetNavigation) {
+            Group {
+                if usesExternalBackground {
+                    List {
+                        VStack(alignment: .leading, spacing: 16) {
+                            readOnlyInformation
+                        }
+                        .frame(maxWidth: 750)
+                        .frame(maxWidth: .infinity)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
-                }.padding(20).frame(maxWidth: 750).frame(maxWidth: .infinity)
-            }
-            .background {
-                if panel == .management { HomeAtmosphere() }
-                else if showsNavigationHeader { AppAtmosphere() }
+                    .scrollContentBackground(hidesListBackground ? .hidden : .automatic)
+                    .toolbarBackground(.hidden, for: .navigationBar)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            switch panel {
+                            case .information, .introduction:
+                                readOnlyInformation
+                            case .management:
+                                editing
+                            }
+                        }
+                        .padding(20).frame(maxWidth: 750).frame(maxWidth: .infinity)
+                    }
+                    .background {
+                        if panel == .management { HomeAtmosphere() }
+                        else { AppAtmosphere() }
+                    }
+                    .toolbarBackground(.hidden, for: .navigationBar)
+                }
             }
             .foregroundStyle(theme.palette.primaryText)
-            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-            .toolbar(showsNavigationHeader ? .automatic : .hidden, for: .navigationBar)
-            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar(usesExternalBackground ? .visible : .automatic, for: .navigationBar)
+            .styledNavigationTitle(title)
             .toolbar {
                 if panel == .management {
-                    ToolbarItem(placement: .principal) {
-                        Text(title).font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.palette.primaryText)
-                    }
                     ToolbarItem(placement: .topBarLeading) {
                         Button { dismiss() } label: {
                             PageActionSymbol(symbol: "xmark", nightColor: theme.palette.primaryText).frame(width: 44, height: 44)
                         }.accessibilityLabel("关闭").disabled(applyingDLsite)
+                    }
+                } else if usesExternalBackground {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("返回") { if let onClose { onClose() } else { dismiss() } }
                     }
                 } else {
                     ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
@@ -131,12 +176,24 @@ struct WorkDetailSheet: View {
             .alert("未能保存", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
                 Button("好", role: .cancel) { saveError = nil }
             } message: { Text(saveError ?? "") }
-            .sheet(isPresented: $managesCharacters, onDismiss: { if let createdRole { onRoleCreated(createdRole); dismiss() } }) {
+            .sheet(isPresented: $mergingMetadata, onDismiss: {
+                if trashAfterMerge { dismiss() }
+            }) {
+                WorkMetadataMergeSheet(sourceID: work.id) {
+                    trashAfterMerge = true
+                    onTrashAfterMerge()
+                }
+            }
+            .sheet(isPresented: Binding(get: { selectedName != nil }, set: { if !$0 { selectedName = nil } }),
+                   onDismiss: showCreatedRole) {
+                PickProfileCreateSheet(requiredWork: work, initialName: selectedName ?? "") { createdRole = $0 }
+                    .modifier(PlayerSheetBackground(enabled: usesExternalBackground))
+            }
+            .sheet(isPresented: $managesCharacters, onDismiss: showCreatedRole) {
                 WorkCharacterManager(work: work, overview: overview) { createdRole = $0 }
             }
             .sheet(isPresented: $managesCircles) { WorkCircleEditor(work: work, overview: overview) { dismiss() } }
             .sheet(isPresented: $managesCV) { WorkCVEditor(work: work, overview: overview) }
-            .sheet(isPresented: $reviewsMetadata) { WorkMetadataReviewSheet(work: work, overview: overview) { dismiss() } }
             .sheet(isPresented: $updatesArtwork) { WorkArtworkUpdateSheet(work: work, overview: overview) }
             .sheet(isPresented: $editsTitle) { WorkTitleEditor(work: work, overview: overview) }
             .sheet(isPresented: $editsBasic) { WorkBasicInfoEditor(work: work, overview: overview) { dismiss() } }
@@ -160,6 +217,17 @@ struct WorkDetailSheet: View {
                     + WorkIntroduction.characters(from: work.customCharacters ?? "").map(\.name))).sorted())
             }
         }.tint(theme.palette.accent)
+    }
+
+    private func showCreatedRole() {
+        guard let createdRole else { return }
+        self.createdRole = nil
+        if let onRoleCreated {
+            onRoleCreated(createdRole)
+            dismiss()
+        } else {
+            sheetNavigation.openPerson(createdRole)
+        }
     }
 
     @ViewBuilder private var readOnlyInformation: some View {
@@ -199,34 +267,63 @@ struct WorkDetailSheet: View {
     }
 
     private func information(_ rows: [(key: String, value: String)]) -> some View {
-        WorkDetailCard(title: nil) {
-            VStack(alignment: .leading, spacing: 16) {
-                ForEach(rows, id: \.key) { row in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text(row.key == DLsiteMetadataDraft.officialPriceField ? DLsiteMetadataDraft.officialPriceLabel : (row.key == "声优" ? "CV" : row.key)).foregroundStyle(theme.palette.secondaryText)
-                        if row.key == "购入价", let price = PurchaseStatistics.price(overview.effectiveFields[row.key]) {
-                            purchaseUnit.amountLine(price).textSelection(.enabled)
-                        } else if row.key == "链接", let url = URL(string: row.value),
-                                  ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil {
-                            Link(row.value, destination: url)
-                        } else {
-                            Text(row.value).textSelection(.enabled)
-                        }
-                    }.font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+        let primaryKeys = ["标题", "原标题", "门牌", "声优", "社团", "发售日", "更新日"]
+        let purchaseKeys = ["购入价", "购入时间", DLsiteMetadataDraft.officialPriceField]
+        let creditKeys = ["作者", "编剧", "剧本", "插画", "音乐"]
+        let sourceKeys = ["销售平台", "链接"]
+        let groupedKeys = primaryKeys + purchaseKeys + creditKeys + sourceKeys
+        return VStack(alignment: .leading, spacing: 12) {
+            informationGroup(nil, keys: primaryKeys, rows: rows)
+            informationGroup("购入记录", keys: purchaseKeys, rows: rows)
+            informationGroup("其他创作者", keys: creditKeys, rows: rows)
+            informationGroup("其他资料", keys: rows.map(\.key).filter { !groupedKeys.contains($0) }, rows: rows)
+            informationGroup("来源", keys: sourceKeys, rows: rows)
+        }
+    }
+
+    @ViewBuilder private func informationGroup(_ title: String?, keys: [String], rows: [(key: String, value: String)]) -> some View {
+        let group = keys.compactMap { key in rows.first { $0.key == key } }
+        if !group.isEmpty {
+            WorkDetailCard(title: title) {
+                ForEach(group, id: \.key) { row in
+                    if row.key == "标题" || row.key == "原标题" {
+                        WorkSelectableNotes(text: AttributedString(row.value),
+                                            color: UIColor(row.key == "标题" ? theme.palette.primaryText : theme.palette.secondaryText),
+                                            textStyle: row.key == "标题" ? .headline : .subheadline) { selectedName = $0 }
+                    } else {
+                        HStack(alignment: .top, spacing: 12) {
+                            Text(row.key == DLsiteMetadataDraft.officialPriceField ? DLsiteMetadataDraft.officialPriceLabel : (row.key == "声优" ? "CV" : row.key))
+                                .foregroundStyle(theme.palette.secondaryText)
+                                .frame(width: 72, alignment: .leading)
+                            if row.key == "购入价", let price = PurchaseStatistics.price(overview.effectiveFields[row.key]) {
+                                purchaseUnit.amountLine(price).textSelection(.enabled)
+                            } else if row.key == "链接", let url = URL(string: row.value),
+                                      ["https", "http"].contains(url.scheme?.lowercased() ?? ""), let host = url.host {
+                                Link(host == "dlsite.com" || host.hasSuffix(".dlsite.com") ? "DLsite 作品页" : host, destination: url)
+                            } else {
+                                WorkSelectableNotes(text: AttributedString(row.value), color: UIColor(theme.palette.primaryText)) {
+                                    selectedName = $0
+                                }
+                            }
+                        }.font(.subheadline).multilineTextAlignment(.leading)
+                    }
                 }
             }
         }
     }
 
     private func textCard(_ text: String, title: String?) -> some View {
-        WorkDetailCard(title: title) {
-            Text(workNotes(text)).font(.subheadline).lineSpacing(5).textSelection(.enabled)
-        }
+        WorkDetailCard(title: title) { selectableNotes(text) }
+    }
+
+    private func selectableNotes(_ text: String) -> some View {
+        WorkSelectableNotes(text: workNotes(text), color: UIColor(theme.palette.primaryText)) { selectedName = $0 }
     }
 
     private func informationKeys(_ fields: [String: String]) -> [String] {
-        let defaults = ["标题", "销售平台", "车牌", "社团", "声优", "发售日", "更新日", "编剧", "插画", DLsiteMetadataDraft.officialPriceField, "购入价", "购入时间", "链接"]
-        let hidden = Set(["发售日期", "购入日期", "CV", "聲優", "平台", "币种", "资料来源", "采集时间",
+        let defaults = ["标题", "原标题", "门牌", "声优", "社团", "发售日", "更新日", "购入价", "购入时间",
+                        DLsiteMetadataDraft.officialPriceField, "作者", "编剧", "剧本", "插画", "音乐", "销售平台", "链接"]
+        let hidden = Set(["车牌", "发售日期", "购入日期", "CV", "聲優", "平台", "币种", "资料来源", "采集时间",
                           "来源封面地址", "社团资料来源", "翻译版本主页面RJ", "OpenList 压缩包来源"])
         return defaults + fields.keys.filter {
             !defaults.contains($0) && !hidden.contains($0) && !WorkInfoEditing.isLegacySeriesField($0)
@@ -235,6 +332,7 @@ struct WorkDetailSheet: View {
 
     private func field(_ key: String, fields: [String: String]) -> String? {
         switch key {
+        case "门牌": fields["门牌"] ?? fields["车牌"] ?? WorkSalesIdentityStore.identity(for: work)?.code
         case "销售平台": fields["销售平台"] ?? fields["平台"] ?? (WorkSalesIdentity.resolve(fields: fields, platform: work.salesPlatform)?.platform == WorkSalesIdentity.dlsite ? "DLsite" : nil)
         case "标题": work.displayTitle(fallback: overview.importFallbackTitle ?? "")
         case "声优": WorkCV.names(overview: overview, customCV: work.customCV, customCVAliases: work.customCVAliases).joined(separator: "、")
@@ -249,7 +347,7 @@ struct WorkDetailSheet: View {
 
     private func characterCards(_ values: [WorkCharacter]) -> some View {
         ForEach(values) { character in
-            WorkDetailCard(title: character.name) {
+            WorkDetailCard(title: character.name, onBuildRole: { selectedName = character.name }) {
                 let fields = character.fields.filter {
                     !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     && !WorkRoleAppearance.isClassificationField(label: $0.label, value: $0.value)
@@ -257,11 +355,12 @@ struct WorkDetailSheet: View {
                 ForEach(Array(fields.enumerated()), id: \.offset) { _, field in
                     HStack(alignment: .top) {
                         Text(field.label).foregroundStyle(theme.palette.secondaryText)
-                        Text(field.value).textSelection(.enabled)
+                            .frame(width: 72, alignment: .leading)
+                        selectableNotes(field.value)
                     }.font(.subheadline)
                 }
                 if !character.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(workNotes(character.description)).font(.subheadline).lineSpacing(5).textSelection(.enabled)
+                    selectableNotes(character.description)
                 }
             }
         }
@@ -269,7 +368,7 @@ struct WorkDetailSheet: View {
 
     private var editing: some View {
         LazyVStack(alignment: .leading, spacing: 24) {
-            editingSection("作品资料") {
+            WorkManagementSection(title: "作品资料") {
                 action("编辑作品名称", "pencil") { editsTitle = true }
                 Divider()
                 action("更换作品封面", "photo") { updatesArtwork = true }
@@ -282,42 +381,132 @@ struct WorkDetailSheet: View {
                 Divider()
                 action("编辑赏析", "text.quote") { editsAppreciation = true }
             }
-            editingSection("社团、人物与 CV") {
+            WorkManagementSection(title: "社团、人物与 CV") {
                 action("管理社团", "building.2") { managesCircles = true }
                 Divider()
                 action("管理 CV", "person.wave.2") { managesCV = true }
                 Divider()
                 action("管理角色", "person.2") { managesCharacters = true }
             }
+            action("归并作品资料", "arrow.triangle.merge") { mergingMetadata = true }
+                .padding(.horizontal, 20)
+                .homeGlass(radius: 12, showsFlowers: false)
             if overview.dlsiteDescription != nil {
                 WorkEditorAction("整理已采集内容") { showsDLsiteDescription = true }
             }
             WorkEditorAction("从 DLsite 补充资料") { collectsDLsite = true }
-            WorkEditorAction("从文件更新作品信息") { reviewsMetadata = true }
         }
-    }
-
-    private func editingSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        SettingsSection(title, symbol: "", titleFont: .system(size: 13),
-            contentInset: 20, showsTitleSymbol: false, contentVerticalInset: 0,
-            titleHorizontalInset: 0, titleMinHeight: 16, radius: 12, content: content)
     }
 
     private func action(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                SettingsIconLabel(title, symbol: symbol, spacing: 12, columnWidth: 18, iconSize: 18, iconWeight: .medium)
-                    .font(.system(size: 16))
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                    .foregroundStyle(theme.palette.secondaryText).accessibilityHidden(true)
-            }.frame(minHeight: 52).contentShape(Rectangle())
+            WorkManagementRow(title: title, symbol: symbol)
         }.buttonStyle(.plain)
     }
+}
 
+struct WorkManagementSection<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        SettingsSection(title, symbol: "", titleFont: .system(size: 13),
+            contentInset: 20, showsTitleSymbol: false, contentVerticalInset: 0,
+            titleHorizontalInset: 0, titleMinHeight: 16, radius: 12) { content }
+    }
+}
+
+struct WorkManagementRow: View {
+    let title: String
+    let symbol: String
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            SettingsIconLabel(title, symbol: symbol, spacing: 12, columnWidth: 18, iconSize: 18, iconWeight: .medium)
+                .font(.system(size: 16))
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                .foregroundStyle(theme.palette.secondaryText).accessibilityHidden(true)
+        }.frame(minHeight: 52).contentShape(Rectangle())
+    }
 }
 
 private func workNotes(_ text: String) -> AttributedString {
     let clean = text.replacingOccurrences(of: #"(?m)^#{1,6}\s+"#, with: "", options: .regularExpression)
     return (try? AttributedString(markdown: clean, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(clean)
+}
+
+private struct WorkSelectableNotes: UIViewRepresentable {
+    let text: AttributedString
+    let color: UIColor
+    var textStyle: UIFont.TextStyle = .subheadline
+    let onBuild: (String) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onBuild: onBuild) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.delegate = context.coordinator
+        view.isEditable = false
+        view.isSelectable = true
+        view.isScrollEnabled = false
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.onBuild = onBuild
+        // 保留原有的手势选区，只有正文或主题变化时才替换文本。
+        let rendered = NSMutableAttributedString(string: "")
+        let baseFont = UIFont.preferredFont(forTextStyle: textStyle)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 5
+        for run in text.runs {
+            let intent = run.inlinePresentationIntent
+            var traits = baseFont.fontDescriptor.symbolicTraits
+            if intent?.contains(.stronglyEmphasized) == true { traits.insert(.traitBold) }
+            if intent?.contains(.emphasized) == true { traits.insert(.traitItalic) }
+            let font = baseFont.fontDescriptor.withSymbolicTraits(traits).map {
+                UIFont(descriptor: $0, size: baseFont.pointSize)
+            } ?? baseFont
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: font, .foregroundColor: color, .paragraphStyle: paragraph
+            ]
+            let content = NSMutableAttributedString(string: String(text.characters[run.range]), attributes: attributes)
+            let range = NSRange(location: 0, length: content.length)
+            if let link = run.link { content.addAttribute(.link, value: link, range: range) }
+            if intent?.contains(.strikethrough) == true {
+                content.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+            }
+            rendered.append(content)
+        }
+        if view.attributedText != rendered { view.attributedText = rendered }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width > 0 else { return nil }
+        return uiView.sizeThatFits(CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var onBuild: (String) -> Void
+
+        init(onBuild: @escaping (String) -> Void) { self.onBuild = onBuild }
+
+        func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,
+                      suggestedActions: [UIMenuElement]) -> UIMenu? {
+            guard let text = textView.text, let selection = Range(range, in: text) else { return nil }
+            let name = text[selection].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return nil }
+            let action = UIAction(title: "建人物", image: UIImage(systemName: "person.badge.plus")) { [weak self] _ in
+                textView.resignFirstResponder()
+                self?.onBuild(name)
+            }
+            return UIMenu(children: [action] + suggestedActions)
+        }
+    }
 }

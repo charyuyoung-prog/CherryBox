@@ -1,39 +1,64 @@
 import SwiftUI
 import SwiftData
 
-/// 草稿只在保存时写回收藏夹成员；取消不改作品或成员记录。
+/// 恢复和撤回只操作本次草稿，点保存时才更新收藏夹成员。
 struct WorkListReviewEditor: View {
     let item: WorkListItem
+    private let original: String
     @State private var text: String
+    @State private var beforeRestore: String?
+    @State private var inputRevision = 0
+    @FocusState private var inputFocused: Bool
     @State private var error: String?
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
-    init(item: WorkListItem) { self.item = item; _text = State(initialValue: item.review) }
+
+    init(item: WorkListItem) {
+        self.item = item
+        original = item.review
+        _text = State(initialValue: item.review)
+    }
+
     var body: some View {
-        LibraryNavigationStack {
-            Form {
-                Section("短评") {
-                    TextField("填写短评", text: $text, axis: .vertical).lineLimit(3...12)
-                        .accessibilityIdentifier("collection.review.text")
-                }.listRowBackground(theme.editorSurface)
-                if let error { Text(error).foregroundStyle(.red) }
-            }.font(.subheadline).textCase(nil).listSectionSpacing(16)
-                .scrollContentBackground(.hidden).background { AppAtmosphere() }
-                .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-                .navigationTitle("").navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .principal) { Text("编辑短评").foregroundStyle(theme.palette.primaryText) }
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { dismiss() } label: { PageActionSymbol(symbol: "xmark", nightColor: theme.palette.primaryText).frame(width: 44, height: 44) }.accessibilityLabel("取消").accessibilityIdentifier("collection.review.cancel")
+        let revision = inputRevision
+        MetadataEditingForm(title: "编辑短评", save: save) {
+            Section {
+                TextEditor(text: Binding(get: { text }, set: {
+                    guard inputRevision == revision, text != $0 else { return }
+                    text = $0
+                    beforeRestore = nil
+                }))
+                    .focused($inputFocused).id(revision).frame(minHeight: 120)
+                    .scrollContentBackground(.hidden)
+                    .accessibilityLabel("短评")
+                    .accessibilityIdentifier("collection.review.text")
+            } header: { Text("短评").font(.headline.weight(.semibold)) }
+            Section {
+                if let beforeRestore {
+                    Button("撤回恢复", systemImage: "arrow.uturn.backward.circle") {
+                        replaceDraft(with: beforeRestore)
+                        self.beforeRestore = nil
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            do { try CollectionStore.editReview(item, text: text, context: context); dismiss() }
-                            catch { self.error = error.localizedDescription }
-                        } label: { PageActionSymbol(symbol: "checkmark", nightColor: theme.palette.primaryText).frame(width: 44, height: 44) }.accessibilityLabel("保存").accessibilityIdentifier("collection.review.save")
-                    }
+                } else {
+                    Button("恢复到修改前", systemImage: "arrow.counterclockwise.circle") {
+                        beforeRestore = text
+                        replaceDraft(with: original)
+                    }.disabled(text == original)
                 }
+            }.foregroundStyle(theme.palette.accent)
+            if let error { Section { Text(error).foregroundStyle(.red) } }
         }
+    }
+
+    private func save() {
+        do { try CollectionStore.editReview(item, text: text, context: context); dismiss() }
+        catch { self.error = error.localizedDescription }
+    }
+
+    private func replaceDraft(with replacement: String) {
+        inputRevision += 1
+        inputFocused = false
+        text = replacement
     }
 }

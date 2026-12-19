@@ -3,6 +3,8 @@ import Foundation
 nonisolated enum ReviewExclusions {
     static let purchaseKey = "statistics.review.hiddenPurchases"
     static let listeningKey = "statistics.review.hiddenListening"
+    static let firstListeningDateKey = "review.firstListeningDate"
+    static let firstPurchaseDateKey = "review.firstPurchaseDate"
 
     static func decode(_ value: String) -> Set<UUID> {
         Set(value.split(separator: ",").compactMap { UUID(uuidString: String($0)) })

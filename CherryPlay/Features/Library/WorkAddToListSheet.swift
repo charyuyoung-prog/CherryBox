@@ -62,7 +62,7 @@ struct WorkAddToListSheet: View {
             .onAppear { observeMembership() }
             .onChange(of: lists) { observeMembership() }
             .onDisappear { membership.disconnect() }
-            .navigationTitle("添加到收藏夹").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("添加到收藏夹")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
             .alert("新建收藏夹", isPresented: $showingCreate) {
                 TextField("收藏夹名称", text: $name)

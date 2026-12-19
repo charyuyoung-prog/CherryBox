@@ -27,9 +27,8 @@ struct OpenListWorkSyncSheet: View {
                 Spacer()
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
                 .background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-                .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+                .styledNavigationTitle(refresh ? "更新在线目录" : "关联在线目录")
                 .toolbar {
-                    ToolbarItem(placement: .principal) { Text(refresh ? "更新在线目录" : "关联在线目录").font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.palette.primaryText) }
                     ToolbarItem(placement: .topBarTrailing) {
                         if !busy && error != nil {
                             Button(action: start) { PageActionSymbol(symbol: "arrow.clockwise", nightColor: theme.palette.primaryText).frame(width: 44, height: 44) }.accessibilityLabel("重试")

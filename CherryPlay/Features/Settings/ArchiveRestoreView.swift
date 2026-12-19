@@ -36,12 +36,8 @@ struct ArchiveRestoreView: View {
         .font(.system(size: 16, weight: .regular)).buttonStyle(.plain)
         .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
         .background { HomeAtmosphere() }
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline).navigationBarBackButtonHidden()
+        .styledNavigationTitle(reviewing ? "恢复预览" : "恢复档案").navigationBarBackButtonHidden()
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text(reviewing ? "恢复预览" : "恢复档案").font(.system(size: 20, weight: .regular))
-                    .foregroundStyle(theme.palette.primaryText)
-            }
             ToolbarItem(placement: .topBarLeading) {
                 Button { if reviewing { reviewing = false } else { dismiss() } } label: {
                     PageActionSymbol(symbol: "chevron.left", nightColor: theme.palette.primaryText).frame(width: 44, height: 44)
@@ -187,9 +183,8 @@ struct ArchiveRestoreView: View {
                 }.frame(maxWidth: 640).padding(20).frame(maxWidth: .infinity)
             }
             .font(.system(size: 16, weight: .regular)).foregroundStyle(theme.palette.primaryText)
-            .background { HomeAtmosphere() }.navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            .background { HomeAtmosphere() }.styledNavigationTitle(target.rawValue)
             .toolbar {
-                ToolbarItem(placement: .principal) { Text(target.rawValue).font(.system(size: 20, weight: .regular)).foregroundStyle(theme.palette.primaryText) }
                 ToolbarItem(placement: .topBarLeading) {
                     Button { detail = nil } label: { PageActionSymbol(symbol: "xmark", nightColor: theme.palette.primaryText).frame(width: 44, height: 44) }
                         .accessibilityLabel("关闭")

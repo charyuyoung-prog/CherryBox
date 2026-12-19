@@ -5,10 +5,11 @@ nonisolated enum LibraryAudioFilter: String, CaseIterable, Identifiable {
     static let selectionKey = "library.audioFilter"
     static let defaultHideWithoutAudioKey = "library.defaultHideWithoutAudio"
     // 保留旧 rawValue，兼容已经保存的筛选偏好；nonArchive 只用于默认过滤。
-    case all, nonArchive, withAudio, online, withoutAudio, withoutCharacters
+    case all, nonArchive, withAudio, online, withoutAudio, missingAudio, withoutCharacters
     static let allCases: [Self] = [.all, .withAudio, .online, .withoutAudio]
     /// 无角色仅用于作品页，人物与其他来源筛选继续使用原四项。
-    static let workCases: [Self] = allCases + [.withoutCharacters]
+    static let workCases: [Self] = allCases + [.missingAudio, .withoutCharacters]
+    var checksLocalAudio: Bool { self == .withoutAudio || self == .missingAudio }
     var id: Self { self }
     var title: String {
         switch self {
@@ -17,6 +18,7 @@ nonisolated enum LibraryAudioFilter: String, CaseIterable, Identifiable {
         case .withAudio: "本地"
         case .online: "在线"
         case .withoutAudio: "纯档案"
+        case .missingAudio: "音频缺失"
         case .withoutCharacters: "无角色"
         }
     }
@@ -28,6 +30,7 @@ nonisolated enum LibraryAudioFilter: String, CaseIterable, Identifiable {
         case .withAudio: (fileCount ?? audioCount) > 0
         case .online: hasOpenListSource
         case .withoutAudio: (fileCount ?? audioCount) == 0 && !hasOpenListSource
+        case .missingAudio: false
         }
     }
     /// 角色关联多部作品时，有任一部符合即可；重复关联不会增加人数。
@@ -95,6 +98,7 @@ nonisolated struct LibraryWorkInfo: Sendable {
     var released: Date?
     var purchased: Date?
     var price: Decimal?
+    let searchableFields: String
 
     init(overview: WorkOverview, customCV: String? = nil, customCVAliases: Data? = nil) {
         cover = overview.cover
@@ -103,6 +107,13 @@ nonisolated struct LibraryWorkInfo: Sendable {
         released = Self.releaseDate(in: overview)
         purchased = Self.purchaseDate(in: overview)
         price = PurchaseStatistics.price(overview.effectiveFields["购入价"])
+        searchableFields = Self.searchText(overview.effectiveFields.values.joined(separator: "\n"))
+    }
+
+    static func searchText(_ text: String) -> String {
+        text.precomposedStringWithCompatibilityMapping
+            .folding(options: [.caseInsensitive, .diacriticInsensitive],
+                     locale: Locale(identifier: "en_US_POSIX")).precomposedStringWithCanonicalMapping
     }
 
     /// 只按明确的分隔符拆分，不按空格、中点或半角斜线拆分名字。
@@ -136,7 +147,15 @@ nonisolated struct LibraryWorkInfo: Sendable {
 
     static func releaseDate(in overview: WorkOverview) -> Date? {
         let fields = overview.effectiveFields
-        return date(fields["发售日"] ?? fields["发售日期"])
+        for key in ["发售日", "发售日期"] {
+            guard let value = fields[key]?.trimmingCharacters(in: .whitespacesAndNewlines) else { continue }
+            // 发售排序与筛选只用日历日期，兼容旧资料中的时分秒。
+            let pattern = #"^([0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2})(?:[ T]+[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)?$"#
+            guard let match = value.range(of: pattern, options: .regularExpression) else { continue }
+            let day = value[match].prefix { $0 != " " && $0 != "T" }
+            if let result = date(String(day)) { return result }
+        }
+        return nil
     }
 
     private static func date(_ text: String?) -> Date? {

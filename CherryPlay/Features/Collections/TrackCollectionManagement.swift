@@ -36,20 +36,13 @@ struct TrackCollectionEditor: View {
                             CollectionSelectionMark(selected: selectedCover == nil)
                         }.frame(minHeight: 44).contentShape(Rectangle())
                     }.accessibilityAddTraits(selectedCover == nil ? [.isSelected] : [])
-                    ForEach(works) { work in
-                        Button { selectedCover = work.id } label: {
-                            HStack(spacing: 10) {
-                                CollectionWorkLabel(title: work.displayTitle, cover: covers[work.id])
-                                CollectionSelectionMark(selected: selectedCover == work.id)
-                            }.frame(minHeight: 44).contentShape(Rectangle())
-                        }.accessibilityAddTraits(selectedCover == work.id ? [.isSelected] : [])
-                    }
+                    WorkCoverChoiceGrid(choices: works.map { .init(id: $0.id, title: $0.displayTitle, url: covers[$0.id]) }, selected: $selectedCover)
                     if works.isEmpty { Text("添加成员后可选择来源封面。").font(.caption) }
                 } header: { Text("封面") } footer: { Text("名称、描述和封面统一在保存后生效，取消不更改。") }
                 if let error { Text(error).font(.caption).foregroundStyle(.red) }
             }
             .collectionManagementStyle(theme)
-            .navigationTitle("编辑播放列表").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("编辑播放列表")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -112,7 +105,7 @@ struct TrackCollectionMembersEditor: View {
                 if let error { Text(error).foregroundStyle(.red) }
             }.environment(\.editMode, .constant(.active))
             .collectionManagementStyle(theme)
-            .navigationTitle("批量编辑音轨").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("批量编辑音轨")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -143,30 +136,59 @@ struct TrackCollectionMembersEditor: View {
 }
 
 struct TrackDestinationPicker: View {
-    let track: Track
+    private let tracks: [Track]
+    private let addToLater: (() -> Void)?
     @Query(sort: \TrackCollection.position) private var lists: [TrackCollection]
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.appTheme) private var theme
     @State private var error: String?
+
+    init(track: Track, addToLater: (() -> Void)? = nil) {
+        tracks = [track]
+        self.addToLater = addToLater
+    }
+
+    init(tracks: [Track]) {
+        self.tracks = tracks
+        addToLater = nil
+    }
+
     var body: some View {
-        let addedIDs = Set(track.collectionItems.compactMap { $0.collection?.id })
-        let destinations = lists.movingToFront { addedIDs.contains($0.id) }
+        let commonMembership = tracks.map { Set($0.collectionItems.compactMap { $0.collection?.id }) }
+            .reduce(nil as Set<UUID>?) { common, ids in common?.intersection(ids) ?? ids } ?? []
+        let destinations = lists.movingToFront { commonMembership.contains($0.id) }
         return LibraryNavigationStack {
             List {
-                if lists.isEmpty { Text("请先新建播放列表。") }
-                ForEach(destinations) { list in
-                    let added = addedIDs.contains(list.id)
-                    Button {
-                        do { try CollectionStore.addTracks([track], to: list, context: context); dismiss() }
-                        catch { self.error = "未能添加。\n\(error.localizedDescription)" }
-                    } label: {
-                        HStack { Text(list.name); Spacer(); if added { Text("已添加").font(.caption).foregroundStyle(.secondary) } }
-                    }.disabled(added)
+                if let addToLater {
+                    Button("稍后再听", systemImage: "clock") {
+                        dismiss()
+                        addToLater()
+                    }
+                }
+                if tracks.isEmpty {
+                    Text("这部作品没有可加入的音轨。")
+                } else if lists.isEmpty {
+                    Text("请先新建播放列表。")
+                } else {
+                    if tracks.count > 1 {
+                        Text("选择后将添加这部作品的 \(tracks.count) 条音轨。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    ForEach(destinations) { list in
+                        let added = commonMembership.contains(list.id)
+                        Button {
+                            do {
+                                try CollectionStore.addTracks(WorkVisibility.visibleTracks(tracks), to: list, context: context)
+                                dismiss()
+                            } catch { self.error = "未能添加。\n\(error.localizedDescription)" }
+                        } label: {
+                            HStack { Text(list.name); Spacer(); if added { Text("已添加").font(.caption).foregroundStyle(.secondary) } }
+                        }.disabled(added)
+                    }
                 }
                 if let error { Text(error).foregroundStyle(.red) }
             }
-            .navigationTitle("添加到播放列表").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("添加到播放列表")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
         }
     }

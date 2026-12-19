@@ -93,14 +93,11 @@ struct WorkBasicInfoEditor: View {
             }.font(.system(size: 16))
                 .scrollDismissesKeyboard(.interactively).background { HomeAtmosphere() }
                 .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-                .navigationBarTitleDisplayMode(.inline)
+                .styledNavigationTitle("编辑基本信息")
                 .onChange(of: rows.map { $0.name + "\u{0}" + $0.value }) {
                     if rows.map({ $0.name + "\u{0}" + $0.value }) != originalRows.map({ $0.name + "\u{0}" + $0.value }) { restoring = false }
                 }
                 .toolbar {
-                    ToolbarItem(placement: .principal) {
-                        Text("编辑基本信息").font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.palette.primaryText)
-                    }
                     ToolbarItem(placement: .cancellationAction) {
                         Button { dismiss() } label: { PageActionSymbol(symbol: "xmark") }.accessibilityLabel("取消")
                     }

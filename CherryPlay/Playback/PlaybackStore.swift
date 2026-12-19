@@ -12,6 +12,14 @@ nonisolated struct PlayingTrack: Identifiable, Sendable {
     let coverURL: URL?
 }
 
+nonisolated struct PendingPlaybackItem: Codable, Identifiable, Equatable, Sendable {
+    enum Kind: String, Codable, Sendable { case work, track }
+    let id: UUID
+    let kind: Kind
+    let title: String
+    var fromCollectionBatch: Bool? = nil
+}
+
 /// 整个 App 共用一个播放器；页面只显示状态，不各自创建播放实例。
 @MainActor @Observable
 final class PlaybackStore: NSObject {
@@ -20,7 +28,14 @@ final class PlaybackStore: NSObject {
     var playbackSourceName: String { storedTrack?.openListFile == nil ? "本地" : "OpenList" }
     @ObservationIgnored private var remotePreparation: Task<Void, Never>?
     @ObservationIgnored private var remoteRequest = UUID()
-    private(set) var currentTrack: PlayingTrack?
+    private(set) var fallbackArtworkURL: URL?
+    private(set) var currentTrack: PlayingTrack? {
+        didSet {
+            if oldValue?.workID != currentTrack?.workID {
+                fallbackArtworkURL = currentTrack == nil ? nil : BuiltinCatCover.randomURL
+            }
+        }
+    }
     var videoPlayer: AVPlayer? { currentTrack == nil ? nil : audioPlayer?.videoPlayer }
     private(set) var queue: [PlaybackQueueItem] = [] {
         didSet { updateShuffleOrder() }
@@ -31,6 +46,198 @@ final class PlaybackStore: NSObject {
     var laterItems: [PlaybackQueueItem] {
         laterQueue.filter { $0.track.laterPosition != nil && WorkVisibility.allows($0.track) }
     }
+    private static let pendingPlaybackKey = "playback.pendingOrder"
+    private static let pendingWorkLimit = 20
+    private var pendingOrder = UserDefaults.standard.data(forKey: "playback.pendingOrder")
+        .flatMap { try? JSONDecoder().decode([PendingPlaybackItem].self, from: $0) } ?? []
+    private var pendingWorkCovers: [UUID: URL] = [:]
+    @ObservationIgnored private var pendingPreparation: Task<Void, Never>?
+    @ObservationIgnored private var startingPendingItem = false
+    @ObservationIgnored private var playedPendingTracks: Set<UUID> = []
+
+    private var orderedPending: [PendingPlaybackItem] {
+        let savedTracks = Set(laterQueue.map(\.id))
+        var ids = Set<UUID>()
+        var items = pendingOrder.filter { ($0.kind == .work || savedTracks.contains($0.id)) && ids.insert($0.id).inserted }
+        for track in laterQueue where ids.insert(track.id).inserted {
+            items.append(.init(id: track.id, kind: .track, title: track.title))
+        }
+        return items
+    }
+
+    var pendingItems: [PendingPlaybackItem] {
+        let visibleTracks = Dictionary(uniqueKeysWithValues: laterItems.map { ($0.id, $0.title) })
+        return orderedPending.compactMap { item in
+            if item.kind == .work { return item }
+            return visibleTracks[item.id].map { .init(id: item.id, kind: .track, title: $0) }
+        }
+    }
+
+    var currentQueueItems: [PlaybackQueueItem] {
+        let pendingTracks = Set(laterItems.map(\.id))
+        return queue.filter { $0.id == currentTrack?.id || !pendingTracks.contains($0.id) }
+    }
+
+    var pendingArtwork: [UUID: URL] {
+        var result = pendingWorkCovers
+        for item in laterItems { result[item.id] = item.cover }
+        return result
+    }
+
+    private func restorePendingWorkCovers(context: ModelContext) {
+        let ids = pendingOrder.filter { $0.kind == .work }.map(\.id)
+        guard !ids.isEmpty else { return }
+        let request = FetchDescriptor<Work>(predicate: #Predicate {
+            ids.contains($0.id) && !$0.isHidden && $0.trashedAt == nil
+        })
+        guard let works = try? context.fetch(request) else { return }
+        for work in works {
+            pendingWorkCovers[work.id] = WorkSummaryArchive.read(work.overviewArchive)?.coverImage.flatMap { try? $0.url() }
+        }
+    }
+
+    private func savePending(_ items: [PendingPlaybackItem]) {
+        pendingOrder = items
+        if items.isEmpty { UserDefaults.standard.removeObject(forKey: Self.pendingPlaybackKey) }
+        else if let encoded = try? JSONEncoder().encode(items) {
+            UserDefaults.standard.set(encoded, forKey: Self.pendingPlaybackKey)
+        }
+    }
+
+    func enqueueWork(_ work: Work) -> String? {
+        enqueueWorks([work])
+    }
+
+    func enqueueWorks(_ works: [Work]) -> String? {
+        enqueueWorks(works, startingQueueNamed: nil)
+    }
+
+    func playWorkList(_ works: [Work], name: String) -> String? {
+        guard !works.isEmpty, modelContext != nil else { return "这个收藏夹没有可播放作品。" }
+        return enqueueWorks(Array(works.prefix(6)), startingQueueNamed: name)
+    }
+
+    private func enqueueWorks(_ works: [Work], startingQueueNamed queueName: String?) -> String? {
+        guard !works.isEmpty else { return nil }
+        guard works.allSatisfy({ !$0.isDeleted && !$0.isHidden && $0.trashedAt == nil }) else {
+            return works.count == 1 ? "这部作品暂不可加入队列。" : "所选作品中有作品暂不可加入队列。"
+        }
+        let items = orderedPending
+        let selectedIDs = Set(works.map(\.id))
+        let remaining = queueName == nil ? items : items.filter {
+            $0.kind != .work || ($0.fromCollectionBatch != true && !selectedIDs.contains($0.id))
+        }
+        let pendingIDs = Set(remaining.filter { $0.kind == .work }.map(\.id))
+        guard selectedIDs.count == works.count, pendingIDs.isDisjoint(with: selectedIDs) else {
+            return works.count == 1 ? "这部作品已在待播队列。" : "所选作品中有作品已在待播队列。"
+        }
+        guard pendingIDs.count + works.count <= Self.pendingWorkLimit else { return "待播队列最多加入20部作品。" }
+        if queueName != nil { playedPendingTracks.removeAll() }
+        else if pendingIDs.isEmpty, let current = currentTrack?.id { playedPendingTracks = [current] }
+        let manuallyQueuedIDs = Set(items.filter { $0.kind == .work && $0.fromCollectionBatch != true }.map(\.id))
+        let queued = works.map { work in
+            pendingWorkCovers[work.id] = WorkSummaryArchive.read(work.overviewArchive)?.coverImage.flatMap { try? $0.url() }
+            return PendingPlaybackItem(id: work.id, kind: .work, title: work.displayTitle,
+                                       fromCollectionBatch: queueName != nil && !manuallyQueuedIDs.contains(work.id))
+        }
+        if let queueName {
+            pendingPreparation?.cancel()
+            pendingPreparation = nil
+            for item in items where item.fromCollectionBatch == true && !selectedIDs.contains(item.id) {
+                pendingWorkCovers[item.id] = nil
+            }
+            savePending(queued + remaining)
+            advancePending(queued, queueName: queueName)
+        } else {
+            savePending(remaining + queued)
+        }
+        updateNowPlaying()
+        return nil
+    }
+
+    func reorderPending(expectedIDs: [UUID], orderedIDs: [UUID]) {
+        let visible = pendingItems
+        let visibleIDs = Set(expectedIDs)
+        guard visible.map(\.id) == expectedIDs, orderedIDs.count == expectedIDs.count,
+              Set(orderedIDs) == visibleIDs else { return }
+        let byID = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0) })
+        var replacements = orderedIDs.compactMap { byID[$0] }.makeIterator()
+        savePending(orderedPending.map { visibleIDs.contains($0.id) ? (replacements.next() ?? $0) : $0 })
+    }
+
+    func removePending(_ item: PendingPlaybackItem) {
+        if !startingPendingItem, pendingPreparation != nil {
+            if preparingTrackID != nil { pause() }
+            else { pendingPreparation?.cancel(); pendingPreparation = nil }
+        }
+        if item.kind == .track {
+            _ = removeLater(id: item.id)
+        } else {
+            savePending(orderedPending.filter { $0.id != item.id })
+            pendingWorkCovers[item.id] = nil
+            if !pendingOrder.contains(where: { $0.kind == .work }) { playedPendingTracks.removeAll() }
+            updateNowPlaying()
+        }
+    }
+
+    private func advancePending(_ selection: [PendingPlaybackItem]? = nil, queueName: String? = nil) {
+        guard pendingPreparation == nil, let context = modelContext else { return }
+        let candidates = selection ?? pendingItems
+        guard !candidates.isEmpty else { return }
+        pendingPreparation = Task {
+            defer { if !Task.isCancelled { pendingPreparation = nil } }
+            var failed: [String] = []
+            for item in candidates {
+                guard !Task.isCancelled else { return }
+                let started: Bool
+                if item.kind == .work {
+                    do {
+                        let all = try await PickQuickPlayback.queue(for: item.id, context: context)
+                        try Task.checkCancellation()
+                        guard pendingOrder.contains(where: { $0.id == item.id }) else { continue }
+                        let tracks = all.filter { !playedPendingTracks.contains($0.id) }
+                        if tracks.isEmpty, !all.isEmpty {
+                            startingPendingItem = true
+                            removePending(item)
+                            startingPendingItem = false
+                            continue
+                        }
+                        guard let first = tracks.first else { failed.append(item.title); continue }
+                        startingPendingItem = true
+                        started = play(track: first.track, cover: first.cover, subtitle: first.subtitle, queue: tracks, queueName: queueName)
+                        startingPendingItem = false
+                        if started, first.track.openListFile != nil { await remotePreparation?.value }
+                        guard !Task.isCancelled else { return }
+                        if started && isPlaying && currentTrack?.id == first.id {
+                            startingPendingItem = true
+                            removePending(item)
+                            startingPendingItem = false
+                            if !failed.isEmpty { error = "部分待播项目暂不可用，已保留：" + failed.joined(separator: "、") }
+                            return
+                        }
+                    } catch {
+                        if Task.isCancelled { return }
+                    }
+                } else if let track = laterItems.first(where: { $0.id == item.id }) {
+                    startingPendingItem = true
+                    started = play(track: track.track, cover: track.cover, subtitle: track.subtitle, queue: [track])
+                    startingPendingItem = false
+                    if started, track.track.openListFile != nil { await remotePreparation?.value }
+                    guard !Task.isCancelled else { return }
+                    if started && isPlaying && currentTrack?.id == track.id {
+                        if !failed.isEmpty { error = "部分待播项目暂不可用，已保留：" + failed.joined(separator: "、") }
+                        return
+                    }
+                }
+                failed.append(item.title)
+            }
+            if !failed.isEmpty { error = "待播项目暂不可用，已保留：" + failed.joined(separator: "、") }
+            if !isPlaying { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        }
+    }
+
+    func playPending(_ item: PendingPlaybackItem) { advancePending([item]) }
+
     @ObservationIgnored private var playingCollection: TrackCollection?
     @ObservationIgnored private var queueWorkID: UUID?
     /// 保留播放来源的成员身份，手动移出待听时不误删原作品/播放列表的队列成员。
@@ -45,12 +252,14 @@ final class PlaybackStore: NSObject {
         return detachedPreviousID.flatMap { id in queue.firstIndex { $0.id == id } }
     }
     private var nextQueueIndex: Int? {
-        if shufflesQueue { return shuffledQueueIndex(offset: 1) }
-        if let index = queueIndex { return index + 1 < queue.count ? index + 1 : nil }
-        return detachedNextID.flatMap { id in queue.firstIndex { $0.id == id } }
+        let waiting = Set(laterItems.map(\.id))
+        if shufflesQueue { return shuffledQueueIndex(offset: 1, excluding: waiting) }
+        if let index = queueIndex { return queue.indices.dropFirst(index + 1).first { !waiting.contains(queue[$0].id) } }
+        return detachedNextID.flatMap { id in queue.firstIndex { $0.id == id && !waiting.contains(id) } }
     }
     var canPlayPrevious: Bool { previousQueueIndex != nil }
-    var canPlayNext: Bool { nextQueueIndex != nil }
+    var canPlayNext: Bool { nextQueueIndex != nil || hasPendingItems }
+    var hasPendingItems: Bool { pendingOrder.contains { $0.kind == .work } || !laterItems.isEmpty }
     @ObservationIgnored private var placementWorkID: UUID?
     @ObservationIgnored private var placementData: Data?
     @ObservationIgnored private var placements: [String: PlayerArtworkPlacement] = [:]
@@ -66,6 +275,26 @@ final class PlaybackStore: NSObject {
 
     var artworkSourceRequest: HomeGreetingCatalog.Snapshot? {
         storedTrack?.work.map(HomeGreetingCatalog.Snapshot.init)
+    }
+
+    func playerLocalArtworkChoices() async -> [PlayerLocalArtworkChoice] {
+        guard let request = artworkSourceRequest else { return [] }
+        let loaded = await HomeGreetingCatalog.shared.load([request], includingPeople: false)
+        guard !Task.isCancelled, request == artworkSourceRequest,
+              let overview = loaded.sources.first?.overview,
+              let root = overview.mediaRoot else { return [] }
+        return await Task.detached(priority: .userInitiated) {
+            let prefix = root.standardizedFileURL.path + "/"
+            let urls = Set(overview.artwork + [overview.cover].compactMap { $0 })
+            return urls.compactMap { url -> PlayerLocalArtworkChoice? in
+                let path = url.standardizedFileURL.path
+                guard path.hasPrefix(prefix), !ArchiveAssets.isPrivateImage(url) else { return nil }
+                let relative = String(path.dropFirst(prefix.count))
+                guard let source = try? BackupArchive.safeURL(relative, in: root),
+                      (try? source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+                return PlayerLocalArtworkChoice(path: relative, url: source)
+            }.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        }.value
     }
 
     /// 使用角色原图，头像裁剪与播放器构图相互独立。
@@ -133,9 +362,11 @@ final class PlaybackStore: NSObject {
     private(set) var isPlaying = false
     // 与当前播放会话同寿命，退出播放器页面或暂停时保留。
     private(set) var sessionPlayerStyle: PlayerStyle?
+    private(set) var sessionFullScreenPlayerStyle: PlayerStyle?
 
     func selectPlayerStyle(_ style: PlayerStyle) {
         sessionPlayerStyle = style
+        if style != .normal { sessionFullScreenPlayerStyle = style }
     }
 
     private(set) var currentTime = 0.0 { didSet { refreshCurrentSubtitle() } }
@@ -148,6 +379,52 @@ final class PlaybackStore: NSObject {
     private(set) var shufflesQueue = false
     private var shuffledQueueIDs: [UUID] = []
     private(set) var subtitles = SRTDocument(text: "") { didSet { refreshCurrentSubtitle() } }
+    private static let simplifiedSubtitlesKey = "playback.simplifiedSubtitles"
+    private(set) var simplifiesSubtitles = UserDefaults.standard.bool(forKey: "playback.simplifiedSubtitles")
+    @ObservationIgnored private var originalSubtitles = SRTDocument(text: "")
+    @ObservationIgnored private var simplifiedSubtitles: SRTDocument?
+    @ObservationIgnored private var subtitleConversion: Task<Void, Never>?
+
+    func setSimplifiesSubtitles(_ enabled: Bool) {
+        guard simplifiesSubtitles != enabled else { return }
+        simplifiesSubtitles = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.simplifiedSubtitlesKey)
+        updateSubtitleDisplay()
+    }
+
+    private func setSubtitleSource(_ document: SRTDocument?) {
+        originalSubtitles = document ?? SRTDocument(text: "")
+        simplifiedSubtitles = nil
+        updateSubtitleDisplay()
+    }
+
+    private func updateSubtitleDisplay() {
+        subtitleConversion?.cancel()
+        subtitleConversion = nil
+        guard simplifiesSubtitles, !originalSubtitles.cues.isEmpty else {
+            subtitles = originalSubtitles
+            return
+        }
+        if let simplifiedSubtitles {
+            subtitles = simplifiedSubtitles
+            return
+        }
+        let source = originalSubtitles
+        subtitles = source
+        subtitleConversion = Task { [weak self] in
+            let worker = Task.detached(priority: .userInitiated) { try source.simplifiedChinese() }
+            let converted = await withTaskCancellationHandler {
+                try? await worker.value
+            } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, let self else { return }
+            self.subtitleConversion = nil
+            if let converted {
+                self.simplifiedSubtitles = converted
+                self.subtitles = converted
+            }
+        }
+    }
+
     private(set) var subtitleMessage: String? = "未找到字幕"
     private(set) var currentSubtitle: SubtitleCue?
     private func refreshCurrentSubtitle() {
@@ -183,7 +460,8 @@ final class PlaybackStore: NSObject {
     @ObservationIgnored private var nowPlaying: NowPlayingController?
     @ObservationIgnored private var lastNowPlayingUpdate = Date.distantPast
     @ObservationIgnored private var audioPlayer: EngineAudioPlayer?
-    @ObservationIgnored private var rateSelection = PlaybackRateSelection()
+    private var rateSelection = PlaybackRateSelection()
+    var isHoldingTemporaryDoubleSpeed: Bool { rateSelection.temporary == 2 }
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var subtitleTask: Task<Void, Never>?
@@ -191,6 +469,7 @@ final class PlaybackStore: NSObject {
     @ObservationIgnored private var subtitleFileVersion: MediaFileVersion?
     @ObservationIgnored private var subtitleRemoteFile: OpenListFile?
     @ObservationIgnored private var subtitleURL: URL?
+    private(set) var selectedSubtitleFile: URL?
     @ObservationIgnored private var subtitleRequestID = UUID()
 
     @ObservationIgnored private var modelContext: ModelContext?
@@ -198,6 +477,10 @@ final class PlaybackStore: NSObject {
     /// 冷恢复和暂停切轨只准备音频，实际播放或主动定位后才更新收听记录。
     @ObservationIgnored private var hasStartedCurrentTrack = false
     @ObservationIgnored private var storedTrack: Track?
+    var currentTrackForCollection: Track? {
+        guard let storedTrack, storedTrack.id == currentTrack?.id, WorkVisibility.allows(storedTrack) else { return nil }
+        return storedTrack
+    }
     @ObservationIgnored private var playbackCounter = PlaybackTimeCounter()
     @ObservationIgnored private var lastSaveTime = Date.distantPast
     @ObservationIgnored private var reportedSaveFailure = false
@@ -253,6 +536,7 @@ final class PlaybackStore: NSObject {
         let expectedStopRevision = stopRevision
         restorationMessage = nil
         defer { isRestoring = false }
+        restorePendingWorkCovers(context: context)
         let placeholders = restoreLaterMarkers(context: context)
         var restoredDetails: [UUID: PlaybackQueueItem] = [:]
         do {
@@ -281,12 +565,15 @@ final class PlaybackStore: NSObject {
     @discardableResult
     func play(track: Track, cover: URL?, subtitle: URL? = nil, queue newQueue: [PlaybackQueueItem]? = nil, mediaVersion: WorkMediaVersion? = nil,
               queueName: String? = nil) -> Bool {
+        if !startingPendingItem { pendingPreparation?.cancel(); pendingPreparation = nil }
         error = nil
         offersInventoryCheck = false
         guard WorkVisibility.allows(track) else { error = "这条音轨已隐藏，请先调整作品或文件夹显示设置。"; return false }
         if resumesByDefault, currentTrack?.id == track.id, audioPlayer != nil {
             // 同一音轨续播不重新准备音频；字幕被补回／替换时独立更新。
-            if let remote = OpenListFile.read(track.openListFile), subtitleTask == nil,
+            if selectedSubtitleFile != nil {
+                if subtitleTask == nil { Task { await refreshSubtitlesIfNeeded() } }
+            } else if let remote = OpenListFile.read(track.openListFile), subtitleTask == nil,
                remote != subtitleRemoteFile || subtitles.cues.isEmpty {
                 loadSubtitles(url: nil, trackID: track.id)
             } else if let subtitle, subtitleURL != subtitle || (subtitles.cues.isEmpty && subtitleTask == nil) {
@@ -341,11 +628,12 @@ final class PlaybackStore: NSObject {
             audioPlayer?.onFinished = nil
             audioPlayer?.onConfigurationChange = nil
             audioPlayer = nil
+            selectedSubtitleFile = nil
             self.storedTrack = nil
             currentTrack = nil
             currentTime = 0
             duration = 0
-            subtitles = SRTDocument(text: "")
+            setSubtitleSource(nil)
             subtitleMessage = "未找到字幕"
         }
         queue = queue.filter { WorkVisibility.allows($0.track) }
@@ -474,9 +762,12 @@ final class PlaybackStore: NSObject {
 
     /// 沿用开始播放后移出待听的规则；只准备音轨和播放失败均不移除。
     private func removeFromLater(_ track: Track) {
+        if pendingOrder.contains(where: { $0.kind == .work }) { playedPendingTracks.insert(track.id) }
+        guard track.laterPosition != nil else { return }
         do {
             try LaterListeningStore.remove(track)
             laterQueue.removeAll { $0.id == track.id }
+            savePending(orderedPending)
         } catch {
             self.error = "播放已开始，但未能更新稍后再听，请稍后重试。\n\(error.localizedDescription)"
         }
@@ -501,6 +792,7 @@ final class PlaybackStore: NSObject {
         }
         laterQueue.removeAll { $0.id == item.id }
         laterQueue.append(item)
+        savePending(orderedPending)
         if currentTrack == nil { queueTitle = "稍后再听" }
         updateNowPlaying()
         return true
@@ -515,6 +807,7 @@ final class PlaybackStore: NSObject {
             return false
         }
         laterQueue.removeAll { $0.id == id }
+        savePending(orderedPending)
         if !sourceQueueIDs.contains(id), currentTrack?.id != id {
             queue.removeAll { $0.id == id }
         }
@@ -605,12 +898,14 @@ final class PlaybackStore: NSObject {
             let message = isOnline ? "在线播放失败，播放已暂停。请检查 Mac 和网络连接后重试。" : "视频读取失败，播放已暂停。"
             self.error = message + "\n" + failure.localizedDescription
         }
+        if storedTrack?.id != track.id { selectedSubtitleFile = nil }
         storedTrack = track
         preparedMediaVersion = mediaVersion
         hasStartedCurrentTrack = startPlaying
         if sessionPlayerStyle == nil {
-            sessionPlayerStyle = UserDefaults.standard.string(forKey: PlaybackDefaultPreferences.playerStyleKey)
+            let initialStyle = UserDefaults.standard.string(forKey: PlaybackDefaultPreferences.playerStyleKey)
                 .flatMap(PlayerStyle.init(rawValue:)) ?? .normal
+            selectPlayerStyle(initialStyle)
         }
         currentTrack = PlayingTrack(id: track.id, workID: work.id,
             title: (track.relativePath as NSString).lastPathComponent.replacingOccurrences(of: "." + (track.relativePath as NSString).pathExtension, with: "", options: .backwards),
@@ -669,6 +964,30 @@ final class PlaybackStore: NSObject {
         return true
     }
 
+    func clearPlaybackQueue() throws {
+        if let modelContext {
+            try LaterListeningStore.clear(in: modelContext)
+        } else if !laterQueue.isEmpty {
+            throw LaterListeningError.unavailable
+        }
+
+        pendingPreparation?.cancel()
+        pendingPreparation = nil
+        remoteRequest = UUID()
+        remotePreparation?.cancel()
+        remotePreparation = nil
+        preparingTrackID = nil
+        isBuffering = false
+        laterQueue.removeAll()
+        savePending([])
+        playedPendingTracks.removeAll()
+        pendingWorkCovers.removeAll()
+        editQueue(expectedIDs: queue.map(\.id), orderedIDs: [])
+        detachedPreviousID = nil
+        detachedNextID = nil
+        sourceQueueIDs.removeAll()
+    }
+
     /// 只编辑当前快照；不改源列表、待听记录或正在播放的音频。
     @discardableResult func editQueue(expectedIDs: [UUID], orderedIDs: [UUID]) -> Bool {
         guard queue.map(\.id) == expectedIDs,
@@ -700,8 +1019,8 @@ final class PlaybackStore: NSObject {
     }
 
     func playNext() {
-        guard let index = nextQueueIndex else { return }
-        _ = selectQueueItem(at: index, startPlaying: isPlaying)
+        if let index = nextQueueIndex { _ = selectQueueItem(at: index, startPlaying: isPlaying) }
+        else { advancePending() }
     }
 
     @discardableResult
@@ -742,6 +1061,7 @@ final class PlaybackStore: NSObject {
     }
 
     func pause() {
+        if !startingPendingItem { pendingPreparation?.cancel(); pendingPreparation = nil }
         remoteRequest = UUID(); remotePreparation?.cancel(); remotePreparation = nil; preparingTrackID = nil
         isBuffering = false
         collectPlaybackTime()
@@ -763,9 +1083,10 @@ final class PlaybackStore: NSObject {
         if let modelContext { try modelContext.save() }
         audioPlayer?.stop(); audioPlayer = nil
         subtitleTask?.cancel(); subtitleTask = nil; subtitleURL = nil; subtitleRemoteFile = nil; subtitleRequestID = UUID()
+        selectedSubtitleFile = nil
         currentTrack = nil; storedTrack = nil
         currentTime = 0; duration = 0; hasStartedCurrentTrack = false
-        subtitles = SRTDocument(text: ""); subtitleMessage = message
+        setSubtitleSource(nil); subtitleMessage = message
         updateNowPlaying()
     }
 
@@ -810,6 +1131,7 @@ final class PlaybackStore: NSObject {
             }
             UserDefaults.standard.set(true, forKey: Self.explicitlyStoppedKey)
             sessionPlayerStyle = nil
+            sessionFullScreenPlayerStyle = nil
         } catch {
             self.error = "停止播放时未能保存收听位置，已暂停，请重试。\n\(error.localizedDescription)"
         }
@@ -818,6 +1140,7 @@ final class PlaybackStore: NSObject {
         stopPlayback()
         if let id = currentTrack?.workID { try releaseMedia(for: id) }
         queue.removeAll(); laterQueue.removeAll(); sourceQueueIDs.removeAll()
+        savePending([]); playedPendingTracks.removeAll(); pendingWorkCovers.removeAll()
         modelContext = nil
         updateNowPlaying()
     }
@@ -944,16 +1267,13 @@ final class PlaybackStore: NSObject {
         if order != shuffledQueueIDs { shuffledQueueIDs = order }
     }
 
-    private func shuffledQueueIndex(offset: Int) -> Int? {
+    private func shuffledQueueIndex(offset: Int, excluding: Set<UUID> = []) -> Int? {
         let position = shuffledQueueIDs.firstIndex { $0 == currentTrack?.id }
-        guard let position else {
-            guard offset > 0, let first = shuffledQueueIDs.first else { return nil }
-            return queue.firstIndex { $0.id == first }
-        }
-        var candidate = position + offset
+        guard position != nil || offset > 0 else { return nil }
+        var candidate = (position ?? -1) + offset
         while shuffledQueueIDs.indices.contains(candidate) {
             let id = shuffledQueueIDs[candidate]
-            if let index = queue.firstIndex(where: { $0.id == id }) { return index }
+            if !excluding.contains(id), let index = queue.firstIndex(where: { $0.id == id }) { return index }
             candidate += offset
         }
         return nil
@@ -1023,7 +1343,7 @@ final class PlaybackStore: NSObject {
             }
             queue = queue.map(updated); laterQueue = laterQueue.map(updated)
             preparedMediaVersion = version
-            if subtitlesChanged && (track.openListFile == nil || OpenListFile.read(track.openListFile) != subtitleRemoteFile || subtitles.cues.isEmpty) {
+            if subtitlesChanged && selectedSubtitleFile == nil && (track.openListFile == nil || OpenListFile.read(track.openListFile) != subtitleRemoteFile || subtitles.cues.isEmpty) {
                 loadSubtitles(url: subtitle, trackID: track.id)
             }
             if imageChanged { updateNowPlaying() }
@@ -1037,6 +1357,12 @@ final class PlaybackStore: NSObject {
         await refreshCurrentMediaIfNeeded()
         guard subtitleTask == nil, let track = storedTrack, let work = track.work else { return }
         let trackID = track.id
+        if let selectedSubtitleFile {
+            if let current = MediaFileVersion(selectedSubtitleFile),
+               current == subtitleFileVersion, !subtitles.cues.isEmpty { return }
+            loadSubtitles(url: selectedSubtitleFile, trackID: trackID)
+            return
+        }
         if let remote = OpenListFile.read(track.openListFile) {
             if remote == subtitleRemoteFile, !subtitles.cues.isEmpty { return }
             loadSubtitles(url: nil, trackID: trackID)
@@ -1052,7 +1378,7 @@ final class PlaybackStore: NSObject {
         do {
             let presentation = try await TrackStore.loadPresentation(for: work, context: modelContext, selectedTracks: [track])
             try Task.checkCancellation()
-            guard currentTrack?.id == trackID, stopRevision == stop, subtitleTask == nil else { return }
+            guard currentTrack?.id == trackID, stopRevision == stop, subtitleTask == nil, selectedSubtitleFile == nil else { return }
             let url = presentation.groups.flatMap(\.tracks).first { $0.id == trackID }?.subtitle
             loadSubtitles(url: url, trackID: trackID)
         } catch is CancellationError { }
@@ -1062,15 +1388,172 @@ final class PlaybackStore: NSObject {
         }
     }
 
+    struct CurrentWorkFiles {
+        let subtitles: [URL]
+        let documents: [URL]
+        let directory: String
+    }
+
+    func currentWorkFiles(trackID: UUID) async throws -> CurrentWorkFiles? {
+        guard let track = storedTrack, track.id == trackID, let work = track.work,
+              let context = modelContext ?? track.modelContext else { return nil }
+        let presentation = try await TrackStore.loadPresentation(for: work, context: context, selectedTracks: [track])
+        try Task.checkCancellation()
+        guard currentTrack?.id == trackID else { return nil }
+        let matched = presentation.groups.flatMap(\.tracks).compactMap(\.subtitle)
+        let subtitles = Set(presentation.subtitleFiles + matched + [selectedSubtitleFile].compactMap { $0 })
+            .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        let documents = WorkDocumentOrganization.read(work.documentOrganization)
+            .visible(presentation.documents, root: work.mediaDirectory, archived: presentation.archivedDocumentPaths)
+        return CurrentWorkFiles(subtitles: subtitles, documents: documents, directory: work.mediaDirectory)
+    }
+
+    nonisolated struct SubtitleEdit: Hashable, Sendable {
+        let requestID: UUID
+        let track: PlayingTrack
+        let version: MediaFileVersion
+        let cues: [SubtitleCue]
+        let usesStartTimeOnly: Bool
+        let startCueID: Int?
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.requestID == rhs.requestID }
+        func hash(into hasher: inout Hasher) { hasher.combine(requestID) }
+    }
+
+    var subtitleTimingTrack: PlayingTrack? {
+        guard let track = currentTrack, track.fileURL.isFileURL,
+              let storedTrack, storedTrack.id == track.id, storedTrack.openListFile == nil,
+              duration.isFinite, duration > 0 else { return nil }
+        return track
+    }
+
+    private var subtitleTimingTrackID: UUID?
+
+    func setSubtitleTimingTrack(_ id: UUID?) {
+        subtitleTimingTrackID = id == subtitleTimingTrack?.id ? id : nil
+    }
+
+    func subtitleTimingPosition(trackID: UUID) -> Int? {
+        guard subtitleTimingTrack?.id == trackID else { return nil }
+        let position = isPlaying ? audioPlayer?.currentTime ?? currentTime : currentTime
+        return SRTDocument.CueTiming.milliseconds(min(max(0, position), duration))
+    }
+
+    func saveNewSRT(for track: PlayingTrack, lines: [String], starts: [Int], end: Int) async throws {
+        guard let current = subtitleTimingTrack, current.id == track.id, current.fileURL == track.fileURL,
+              let limit = SRTDocument.CueTiming.milliseconds(duration), end <= limit else {
+            throw SRTDocument.EditError.sourceChanged
+        }
+        let audio = track.fileURL
+        let destination = audio.deletingPathExtension().appendingPathExtension("srt")
+        let data = try await Task.detached(priority: .userInitiated) {
+            try SRTDocument.makeSRT(lines: lines, starts: starts, end: end)
+        }.value
+        guard subtitleTimingTrack?.id == track.id, subtitleTimingTrack?.fileURL == audio else {
+            throw SRTDocument.EditError.sourceChanged
+        }
+        try await Task.detached(priority: .userInitiated) {
+            let opened = audio.startAccessingSecurityScopedResource()
+            defer { if opened { audio.stopAccessingSecurityScopedResource() } }
+            let coordinator = NSFileCoordinator()
+            var error: NSError?
+            var result: Result<Void, any Error>?
+            coordinator.coordinate(writingItemAt: destination, options: [], error: &error) { target in
+                result = Result {
+                    let temporary = target.deletingLastPathComponent().appendingPathComponent(".subtitle-" + UUID().uuidString)
+                    let files = FileManager.default
+                    try data.write(to: temporary, options: .withoutOverwriting)
+                    defer { try? files.removeItem(at: temporary) }
+                    try files.moveItem(at: temporary, to: target)
+                }
+            }
+            if let error { throw error }
+            guard let result else { throw SRTDocument.EditError.sourceChanged }
+            try result.get()
+        }.value
+        await selectSubtitleFile(destination, trackID: track.id)
+    }
+
+    var canEditSubtitles: Bool {
+        guard subtitleTimingTrack != nil, subtitleFileVersion != nil, let url = subtitleURL, url.isFileURL else {
+            return false
+        }
+        return SRTDocument.editableExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    func isCurrentSubtitleEdit(_ edit: SubtitleEdit) -> Bool {
+        subtitleTimingTrack?.id == edit.track.id && subtitleTimingTrack?.fileURL == edit.track.fileURL
+            && subtitleRequestID == edit.requestID && subtitleFileVersion == edit.version
+    }
+
+    func beginSubtitleEdit() -> SubtitleEdit? {
+        guard canEditSubtitles, let track = subtitleTimingTrack, let version = subtitleFileVersion, let url = subtitleURL else { return nil }
+        if isPlaying { pause() }
+        let index = originalSubtitles.readingIndex(at: currentTime, currentCueID: currentSubtitle?.id)
+        return SubtitleEdit(requestID: subtitleRequestID, track: track, version: version, cues: originalSubtitles.cues,
+                            usesStartTimeOnly: url.pathExtension.lowercased() == "lrc", startCueID: index.map { originalSubtitles.cues[$0].id })
+    }
+
+    func saveSubtitles(_ edit: SubtitleEdit, replacements: [Int: String],
+                      timings: [Int: SRTDocument.CueTiming], deletions: Set<Int>,
+                      insertions: [SRTDocument.CueInsertion]) async throws {
+        guard canEditSubtitles, edit.requestID == subtitleRequestID, let url = subtitleURL, edit.version == subtitleFileVersion else {
+            throw SRTDocument.EditError.sourceChanged
+        }
+        guard !replacements.isEmpty || !timings.isEmpty || !deletions.isEmpty || !insertions.isEmpty else { return }
+        let version = edit.version
+        let (document, writtenVersion) = try await Task.detached(priority: .userInitiated) {
+            let opened = url.startAccessingSecurityScopedResource()
+            defer { if opened { url.stopAccessingSecurityScopedResource() } }
+            let coordinator = NSFileCoordinator()
+            var error: NSError?
+            var result: Result<(SRTDocument, MediaFileVersion?), any Error>?
+            coordinator.coordinate(writingItemAt: url, options: [], error: &error) { location in
+                result = Result {
+                    guard MediaFileVersion(location) == version else { throw SRTDocument.EditError.sourceChanged }
+                    guard version.bytes <= 10 * 1024 * 1024 else { throw SRTDocument.EditError.unsupported }
+                    let (data, document) = try SRTDocument.applyingEdits(
+                        to: Data(contentsOf: location), format: url.pathExtension.lowercased(),
+                        originalCues: edit.cues, replacements: replacements, timings: timings,
+                        deletions: deletions, insertions: insertions
+                    )
+                    guard MediaFileVersion(location) == version else { throw SRTDocument.EditError.sourceChanged }
+                    try data.write(to: location, options: .atomic)
+                    return (document, MediaFileVersion(location))
+                }
+            }
+            if let error { throw error }
+            guard let result else { throw SRTDocument.EditError.sourceChanged }
+            return try result.get()
+        }.value
+        guard edit.requestID == subtitleRequestID else { return }
+        subtitleFileVersion = writtenVersion
+        subtitleMessage = document.cues.isEmpty ? "字幕暂无内容" : nil
+        setSubtitleSource(document)
+    }
+
+    func selectSubtitleFile(_ url: URL?, trackID: UUID) async {
+        guard currentTrack?.id == trackID, selectedSubtitleFile != url else { return }
+        if let url {
+            selectedSubtitleFile = url
+            loadSubtitles(url: url, trackID: trackID)
+        } else {
+            selectedSubtitleFile = nil
+            loadSubtitles(url: nil, trackID: trackID)
+            if subtitleTask == nil { await refreshSubtitlesIfNeeded() }
+        }
+    }
+
     private func loadSubtitles(url: URL?, trackID: UUID) {
+        let url = selectedSubtitleFile ?? url
         subtitleTask?.cancel()
         subtitleTask = nil
         subtitleURL = url
         subtitleFileVersion = nil
         let requestID = UUID()
         subtitleRequestID = requestID
-        subtitles = SRTDocument(text: "")
-        subtitleRemoteFile = storedTrack?.id == trackID ? OpenListFile.read(storedTrack?.openListFile) : nil
+        setSubtitleSource(nil)
+        subtitleRemoteFile = selectedSubtitleFile == nil && storedTrack?.id == trackID ? OpenListFile.read(storedTrack?.openListFile) : nil
         if let remote = subtitleRemoteFile {
             subtitleMessage = "正在读取字幕…"
             subtitleTask = Task { [weak self] in
@@ -1091,7 +1574,7 @@ final class PlaybackStore: NSObject {
                             if let work = track.work { MediaContentChanges.shared.publish(work, kinds: .subtitles) }
                         } catch { track.openListFile = previous }
                     }
-                    self.subtitles = document ?? SRTDocument(text: "")
+                    self.setSubtitleSource(document)
                     self.subtitleMessage = document == nil ? "未找到字幕" : (document?.cues.isEmpty == false ? nil : "字幕暂不可用")
                     self.subtitleTask = nil
                 } catch {
@@ -1114,9 +1597,9 @@ final class PlaybackStore: NSObject {
             } onCancel: { worker.cancel() }
             guard !Task.isCancelled, let self, self.currentTrack?.id == trackID,
                   self.subtitleRequestID == requestID else { return }
-            self.subtitles = loaded.0 ?? SRTDocument(text: "")
-            self.subtitleFileVersion = loaded.1
-            self.subtitleMessage = loaded.0?.cues.isEmpty == false ? nil : "字幕暂不可用"
+            self.setSubtitleSource(loaded.0)
+            self.subtitleFileVersion = loaded.0 == nil ? nil : loaded.1
+            self.subtitleMessage = loaded.0.map { $0.cues.isEmpty ? "字幕暂无内容" : nil } ?? "字幕暂不可用"
             self.subtitleTask = nil
         }
     }
@@ -1213,7 +1696,7 @@ final class PlaybackStore: NSObject {
         refreshSleepTimer()
         let stopAtEnd = stopsAtTrackEnd
         if stopAtEnd { cancelSleepTimer() }
-        let shouldAdvance = isPlaying && !stopAtEnd
+        let shouldAdvance = isPlaying && !stopAtEnd && (subtitleTimingTrackID == nil || subtitleTimingTrackID != currentTrack?.id)
         isPlaying = false
         currentTime = duration
         savePosition()
@@ -1221,8 +1704,11 @@ final class PlaybackStore: NSObject {
             _ = resume()
         } else if shouldAdvance, let index = nextQueueIndex {
             _ = selectQueueItem(at: index, startPlaying: true, fromBeginning: true)
-        } else if shouldAdvance, repeatsQueue, !queue.isEmpty {
-            _ = selectQueueItem(at: 0, startPlaying: true, fromBeginning: true)
+        } else if shouldAdvance, repeatsQueue, let first = currentQueueItems.first,
+                  let index = queue.firstIndex(where: { $0.id == first.id }) {
+            _ = selectQueueItem(at: index, startPlaying: true, fromBeginning: true)
+        } else if shouldAdvance, hasPendingItems {
+            advancePending()
         } else {
             current.pause()
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

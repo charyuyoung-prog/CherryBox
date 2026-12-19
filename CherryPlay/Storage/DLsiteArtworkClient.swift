@@ -50,6 +50,8 @@ extension DLsiteMetadataClient {
         let extensions = ["image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic"]
         guard let ext = extensions[response.mimeType?.lowercased() ?? ""] else { throw WorkArtworkUpdateError.format }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CherryDLsite-" + UUID().uuidString)
+        StorageStagingActivity.begin(directory)
+        defer { StorageStagingActivity.end(directory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("cover").appendingPathExtension(ext)

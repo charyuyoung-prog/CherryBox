@@ -36,20 +36,13 @@ struct WorkListEditor: View {
                             CollectionSelectionMark(selected: selectedCover == nil)
                         }.frame(minHeight: 44).contentShape(Rectangle())
                     }.accessibilityAddTraits(selectedCover == nil ? [.isSelected] : [])
-                    ForEach(works) { work in
-                        Button { selectedCover = work.id } label: {
-                            HStack(spacing: 10) {
-                                CollectionWorkLabel(title: work.displayTitle, cover: information[work.id]?.cover)
-                                CollectionSelectionMark(selected: selectedCover == work.id)
-                            }.frame(minHeight: 44).contentShape(Rectangle())
-                        }.accessibilityAddTraits(selectedCover == work.id ? [.isSelected] : [])
-                    }
+                    WorkCoverChoiceGrid(choices: works.map { .init(id: $0.id, title: $0.displayTitle, url: information[$0.id]?.cover) }, selected: $selectedCover)
                     if works.isEmpty { Text("添加成员后可选择来源封面。").font(.caption) }
                 } header: { Text("封面") } footer: { Text("名称、描述和封面统一在保存后生效，取消不更改。") }
                 if let error { Text(error).font(.caption).foregroundStyle(.red) }
             }
             .collectionManagementStyle(theme)
-            .navigationTitle("编辑收藏夹").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("编辑收藏夹")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -123,7 +116,7 @@ struct WorkListMembersEditor: View {
                 if let error { Text(error).foregroundStyle(.red) }
             }.environment(\.editMode, .constant(.active))
             .collectionManagementStyle(theme)
-            .navigationTitle("批量编辑作品").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("批量编辑作品")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -200,7 +193,7 @@ struct WorkListWorkPicker: View {
             }
             .collectionManagementStyle(theme)
             .searchable(text: $query, prompt: WorkPickerRow.searchPrompt)
-            .navigationTitle("添加作品").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("添加作品")
             .prepareWorkPickerRows(works: works, query: $query, matches: $matchingRows)
             .onAppear {
                 membership.connect { [list] in Set(list.items.compactMap { $0.work?.id }) }
@@ -257,7 +250,7 @@ struct ReviewExclusionList: View {
             }
         }
         .collectionManagementStyle(theme)
-        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+        .styledNavigationTitle(title)
         .prepareWorkPickerRows(works: works, query: $query, matches: $rows)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -316,7 +309,7 @@ private struct ReviewExclusionSelectionSheet: View {
             }
             .collectionManagementStyle(theme)
             .searchable(text: $query, prompt: WorkPickerRow.searchPrompt)
-            .navigationTitle(action + "作品").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle(action + "作品")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { PageActionSymbol(symbol: "xmark") }
@@ -335,8 +328,10 @@ private struct ReviewExclusionSelectionSheet: View {
 
 extension View {
     func prepareWorkPickerRows(works: [Work], query: Binding<String>,
-                               matches: Binding<[WorkPickerRow]?>, enabled: Bool = true) -> some View {
-        modifier(WorkPickerSearch(works: works, query: query, matches: matches, enabled: enabled))
+                               matches: Binding<[WorkPickerRow]?>, enabled: Bool = true,
+                               includesInfoFields: Bool = false) -> some View {
+        modifier(WorkPickerSearch(works: works, query: query, matches: matches, enabled: enabled,
+                                  includesInfoFields: includesInfoFields))
     }
 }
 
@@ -345,6 +340,7 @@ private struct WorkPickerSearch: ViewModifier {
     @Binding var query: String
     @Binding var matches: [WorkPickerRow]?
     let enabled: Bool
+    let includesInfoFields: Bool
     @State private var inputs = ObservedPreparation<[WorkPickerInput]>([])
     @State private var loadedInputs: [WorkPickerInput]?
     @State private var rows: [WorkPickerRow] = []
@@ -358,7 +354,7 @@ private struct WorkPickerSearch: ViewModifier {
             .onChange(of: query) { updateMatches() }
             .task(id: request) {
                 guard let request, request != loadedInputs, !request.isEmpty || works.isEmpty else { return }
-                guard let prepared = try? await WorkPickerRow.prepare(request),
+                guard let prepared = try? await WorkPickerRow.prepare(request, includesInfoFields: includesInfoFields),
                       !Task.isCancelled, inputs.value == request else { return }
                 rows = prepared
                 loadedInputs = request
@@ -398,10 +394,10 @@ nonisolated struct WorkPickerRow: Identifiable, Sendable {
     let cover: URL?
     let actors: String
     let circle: String
-    let statisticsFields: [String: String]
+    let infoFields: [String: String]
     private let roles: [String]
 
-    fileprivate init(input: WorkPickerInput, source: PickSource) {
+    fileprivate init(input: WorkPickerInput, source: PickSource, includesInfoFields: Bool) {
         id = input.source.id
         title = input.title
         let overview = source.overview
@@ -410,12 +406,7 @@ nonisolated struct WorkPickerRow: Identifiable, Sendable {
                               customCVAliases: source.customCVAliases).joined(separator: "、")
         let fields = overview.effectiveFields
         circle = fields["社团"] ?? fields["サークル"] ?? ""
-        statisticsFields = [
-            "购入价": fields["购入价"],
-            DLsiteMetadataDraft.officialPriceField: fields[DLsiteMetadataDraft.officialPriceField],
-            "购入时间": fields["购入时间"] ?? fields["购入日期"],
-            "发售日": fields["发售日"] ?? fields["发售日期"]
-        ].compactMapValues { $0 }
+        infoFields = includesInfoFields ? WorkInfoEditing.fields(overview) : [:]
         let roleFields = ["男主角", "男主", "角色姓名", "角色名", "角色"].compactMap { fields[$0] }
         let introduction = input.characters ?? overview.characters
         roles = roleFields + WorkIntroduction.characters(from: introduction).map(\.name)
@@ -428,13 +419,13 @@ nonisolated struct WorkPickerRow: Identifiable, Sendable {
             || roles.contains { $0.localizedStandardContains(needle) }
     }
 
-    @concurrent fileprivate static func prepare(_ inputs: [WorkPickerInput]) async throws -> [Self] {
+    @concurrent fileprivate static func prepare(_ inputs: [WorkPickerInput], includesInfoFields: Bool) async throws -> [Self] {
         let summaries = await HomeGreetingCatalog.shared.load(inputs.map(\.source), includingPeople: false)
         try Task.checkCancellation()
         let sources = Dictionary(uniqueKeysWithValues: summaries.sources.map { ($0.id, $0) })
         return try inputs.compactMap { input in
             try Task.checkCancellation()
-            return sources[input.source.id].map { Self(input: input, source: $0) }
+            return sources[input.source.id].map { Self(input: input, source: $0, includesInfoFields: includesInfoFields) }
         }
     }
 }

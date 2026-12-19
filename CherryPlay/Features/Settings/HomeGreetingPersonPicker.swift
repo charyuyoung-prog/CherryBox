@@ -56,10 +56,8 @@ struct HomeGreetingPersonPicker: View {
                 .frame(maxWidth: 640).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background { HomeAtmosphere() }
                 .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-                .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+                .styledNavigationTitle("选择问候人物")
                 .toolbar {
-                    ToolbarItem(placement: .principal) { Text("选择问候人物").font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(theme == .day ? theme.palette.primaryText : Color.primary) }
                     ToolbarItem(placement: .cancellationAction) {
                         Button { dismiss() } label: { PageActionSymbol(symbol: "xmark", nightColor: .primary).frame(width: 44, height: 44) }
                             .accessibilityLabel("取消")

@@ -10,7 +10,7 @@ struct HomeRankingOrderButton: View {
     @Binding var descending: Bool
     let title: String
     @Environment(\.appTheme) private var theme
-    @ScaledMetric(relativeTo: .title2) private var diameter: CGFloat = 28
+    @ScaledMetric(relativeTo: .headline) private var diameter: CGFloat = 24
     private var hitSize: CGFloat { max(44, diameter) }
     var body: some View {
         Button { descending.toggle() } label: {
@@ -33,6 +33,7 @@ struct HomeRankNumber: View {
     var body: some View {
         Text(String(position)).font(.system(.headline, design: .rounded)).monospacedDigit()
             .foregroundStyle(position == 1 ? theme.palette.accent : theme.palette.secondaryText)
+            .lineLimit(1).minimumScaleFactor(0.5)
             .frame(width: 22)
     }
 }
@@ -40,6 +41,7 @@ struct HomeRankNumber: View {
 /// 首页统一的玻璃边界；不改变其他页面的 ModuleCard。
 private struct HomeGlass: ViewModifier {
     @Environment(\.appTheme) private var theme
+    @Environment(\.usesNeutralPlayerControls) private var usesNeutralPlayerControls
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var radius: CGFloat
     var artwork = false
@@ -49,7 +51,14 @@ private struct HomeGlass: ViewModifier {
     private let nightTint = Color(red: 0.20, green: 0.22, blue: 0.42)
 
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26, *), theme == .day, translucentArtwork, !reduceTransparency {
+        if usesNeutralPlayerControls && !artwork && !translucentArtwork && !showsFlowers {
+            content.background { NeutralPlayerGlass(radius: radius) }
+        } else if #available(iOS 26, *), theme == .day, !artwork, !translucentArtwork, !reduceTransparency {
+            content.background {
+                DayReferenceGlass(radius: radius, softEdges: softEdges)
+                if showsFlowers { HomeFloralEtching(theme: theme).clipShape(RoundedRectangle(cornerRadius: radius)) }
+            }
+        } else if #available(iOS 26, *), theme == .day, translucentArtwork, !reduceTransparency {
             content.glassEffect(.clear.tint(theme.palette.surface.opacity(0.06)),
                                 in: RoundedRectangle(cornerRadius: radius))
         } else if #available(iOS 26, *), theme == .night, translucentArtwork, !reduceTransparency {
@@ -84,13 +93,13 @@ private struct HomeGlass: ViewModifier {
                     if reduceTransparency {
                         shape.fill(theme == .day ? theme.palette.surface : Color(red: 0.16, green: 0.19, blue: 0.30))
                     } else {
-                        shape.fill(.ultraThinMaterial)
+                        shape.fill(.ultraThinMaterial).opacity(theme == .day && !artwork ? 0.72 : 1)
                         shape.fill(theme == .day
-                                   ? (artwork ? Color(red: 0.92, green: 0.76, blue: 0.82).opacity(0.24) : theme.palette.surface.opacity(0.42))
+                                   ? (artwork ? Color(red: 0.92, green: 0.76, blue: 0.82).opacity(0.24) : theme.palette.surface.opacity(0.16))
                                    : nightTint.opacity(0.15))
                         shape.fill(LinearGradient(stops: [
-                            .init(color: theme == .day ? .white.opacity(artwork ? 0.10 : 0.20) : Color(red: 1, green: 0.87, blue: 0.64).opacity(0.055), location: 0),
-                            .init(color: .white.opacity(theme == .day ? (artwork ? 0.025 : 0.10) : 0), location: 0.42),
+                            .init(color: theme == .day ? .white.opacity(artwork ? 0.10 : 0.10) : Color(red: 1, green: 0.87, blue: 0.64).opacity(0.055), location: 0),
+                            .init(color: .white.opacity(theme == .day ? (artwork ? 0.025 : 0.04) : 0), location: 0.42),
                             .init(color: theme.palette.accent.opacity(theme == .day ? (artwork ? 0.06 : 0.025) : 0.025), location: 1)
                         ], startPoint: .topLeading, endPoint: .bottomTrailing))
                     }
@@ -225,12 +234,13 @@ struct HomeSection<Accessory: View, Content: View>: View {
     let title: String
     var showsFlowers = true
     var titleStyle: Font.TextStyle = .title2
+    var compactHeading = false
     private let sectionInset = HomeSectionMetrics.spacing
     @ViewBuilder let accessory: () -> Accessory
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: sectionInset) {
+        VStack(alignment: .leading, spacing: compactHeading ? 10 : sectionInset) {
             HStack(alignment: .top, spacing: 12) {
                 Text(title).font(.system(titleStyle, design: .rounded).weight(.bold)).italic().tracking(0.6)
                     .accessibilityAddTraits(.isHeader)
@@ -241,7 +251,8 @@ struct HomeSection<Accessory: View, Content: View>: View {
             }
             content()
         }
-        .padding(sectionInset)
+        .padding([.horizontal, .bottom], sectionInset)
+        .padding(.top, compactHeading ? 12 : sectionInset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .homeGlass(showsFlowers: showsFlowers)
     }

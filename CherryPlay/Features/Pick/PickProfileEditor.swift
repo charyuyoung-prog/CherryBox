@@ -48,7 +48,7 @@ struct PickProfileEditor: View {
             ? nil : PickProfileField(label: PickProfileField.occupationLabel, value: "")
         let editableFields = fields + [defaultOccupation].compactMap { $0 }
         return layout.displayFields(editableFields).map {
-            FieldDraft(label: $0.label, value: $0.value, isDefaultOccupation: $0 == defaultOccupation)
+            FieldDraft(label: $0.label, value: $0.value, isDefaultOccupation: $0.isOccupation)
         }
     }
     init(entry: PickEntry, profile: PickProfile?, works: [Work]) {
@@ -143,7 +143,7 @@ struct PickProfileEditor: View {
                 }.disabled(saving).font(.subheadline).padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 20)
                     .frame(maxWidth: 700).frame(maxWidth: .infinity)
             }.background { AppAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationTitle("编辑人物资料").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("编辑人物资料")
             .task {
                 guard entry.sources.isEmpty, let data = sourceArchive else { sourceReady = true; return }
                 let id = entry.id
@@ -223,7 +223,7 @@ struct PickProfileEditor: View {
     private func moveSection(_ source: PickProfileLayout.Section, to target: PickProfileLayout.Section) {
         guard !saving, let from = detailLayout.sections.firstIndex(of: source),
               let to = detailLayout.sections.firstIndex(of: target), from != to else { return }
-        withAnimation {
+        withAnimation(.easeInOut(duration: 0.18)) {
             detailLayout.sections.move(fromOffsets: IndexSet(integer: from), toOffset: from < to ? to + 1 : to)
         }
     }
@@ -237,23 +237,31 @@ struct PickProfileEditor: View {
     @ViewBuilder private func fieldRow(_ field: Binding<FieldDraft>) -> some View {
         if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 4) {
-                TextField("字段名", text: field.label).font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                fieldName(field).frame(minHeight: 44)
                 HStack(spacing: 8) {
                     TextField("内容", text: field.value, axis: .vertical).frame(minHeight: 44)
-                    deleteField(field.wrappedValue)
+                    if !field.wrappedValue.isDefaultOccupation { deleteField(field.wrappedValue) }
                 }
             }
         } else {
             HStack(alignment: .top, spacing: 8) {
-                TextField("字段名", text: field.label).font(.subheadline.weight(.semibold))
+                fieldName(field)
                     .frame(width: fieldNameWidth, alignment: .leading).frame(minHeight: 44)
                     .accessibilityLabel("资料名称")
                 TextField("内容", text: field.value, axis: .vertical).frame(minHeight: 44)
                     .accessibilityLabel("\(field.wrappedValue.label)的内容")
-                deleteField(field.wrappedValue)
+                if !field.wrappedValue.isDefaultOccupation { deleteField(field.wrappedValue) }
             }
         }
     }
+    @ViewBuilder private func fieldName(_ field: Binding<FieldDraft>) -> some View {
+        if field.wrappedValue.isDefaultOccupation {
+            Text(field.wrappedValue.label).font(.subheadline.weight(.semibold))
+        } else {
+            TextField("字段名", text: field.label).font(.subheadline.weight(.semibold))
+        }
+    }
+
     private func orderMenu(label: String, canMoveUp: Bool, canMoveDown: Bool, move: @escaping (Int) -> Void) -> some View {
         Menu {
             Button("上移", systemImage: "arrow.up") { move(-1) }.disabled(!canMoveUp)

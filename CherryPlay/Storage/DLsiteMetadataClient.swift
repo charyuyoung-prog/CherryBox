@@ -131,6 +131,135 @@ nonisolated struct DLsiteMetadataClient: Sendable {
         )
     }
 
+    /// 关注清单读取公开资料；译本只根据明确原作关系纠正社团，不修改Work。
+    /// 价格刷新沿用归档商品页面的站点，始终用当前关注版本的编号报价。
+    func fetchWatchPrice(code: String, productURL: String) async throws -> DLsiteWatchSnapshot {
+        guard Self.code(from: code) == code else { throw DLsiteMetadataError.invalidCode }
+        let page = URL(string: productURL)
+        let site = page.flatMap { url -> String? in
+            guard url.host == "www.dlsite.com", let site = url.path.split(separator: "/").first,
+                  site.range(of: "^[a-z-]{1,24}$", options: .regularExpression) != nil else { return nil }
+            return String(site)
+        } ?? "maniax"
+        let pricing = await fetchWatchPricing(code: code, site: site)
+        try Task.checkCancellation()
+        guard let price = pricing?.price?.value else { throw DLsiteMetadataError.priceUnavailable }
+        let original = pricing?.official_price?.value
+        let discount = DLsiteWatchValues.discount(price: price, original: original)
+        return DLsiteWatchSnapshot(code: code, title: code, creators: "", cover: nil,
+                                   price: price, originalPrice: original, discount: discount,
+                                   discountEndsAt: discount == nil ? nil : pricing?.end, checkedAt: .now)
+    }
+
+    func fetchWatch(_ input: String) async throws -> DLsiteWatchSnapshot {
+        guard let code = Self.code(from: input) else { throw DLsiteMetadataError.invalidCode }
+        let (product, _) = try await fetchProduct(code)
+        var circle = Self.clean(product.maker_name)
+        let translation = product.translation_info
+        let originalCode = translation?.original_workno.flatMap { Self.code(from: $0) }
+        let translated = translation?.is_original == false || translation?.parent_workno != nil || (originalCode != nil && originalCode != code)
+        if translated {
+            circle = nil
+            if let originalCode, originalCode != code {
+                do {
+                    let (original, _) = try await fetchProduct(originalCode)
+                    if original.translation_info?.is_original != false,
+                       original.translation_info?.parent_workno == nil,
+                       original.translation_info?.original_workno == nil || original.translation_info?.original_workno == originalCode {
+                        circle = Self.clean(original.maker_name)
+                    }
+                } catch { try Task.checkCancellation() }
+            }
+        }
+        let site = product.site_id.flatMap { $0.range(of: "^[a-z-]{1,24}$", options: .regularExpression) != nil ? $0 : nil } ?? "maniax"
+        // 子译本与译本主页面是同一语言版本的两种编号；不回退到其他语言的原作价格。
+        let parent = translation?.parent_workno.flatMap { Self.code(from: $0) }
+        let historyCode = parent ?? code
+        let suffix = parent == nil ? "" : "?translation=\(code)"
+        let productURL = URL(string: "https://www.dlsite.com/\(site)/work/=/product_id/\(historyCode).html\(suffix)")
+        let pricing = await fetchWatchPricing(code: code, site: site)
+        try Task.checkCancellation()
+        let price = pricing?.price?.value ?? product.price?.value
+        let original = pricing?.official_price?.value ?? product.official_price?.value
+        let discount = DLsiteWatchValues.discount(price: price, original: original)
+        return DLsiteWatchSnapshot(code: code, title: Self.clean(product.work_name) ?? code,
+            creators: Self.names(product.creaters?.voice_by ?? []).joined(separator: "、"),
+            cover: Self.cover(product.image_main?.url), price: price,
+            originalPrice: original, circle: circle, productURL: productURL,
+            language: DLsiteWatchValues.language(translation: product.translation_info?.lang, options: product.options),
+            discount: discount, discountEndsAt: discount == nil ? nil : pricing?.end, historyCode: historyCode,
+            checkedAt: Date())
+    }
+
+    /// 创作者提醒只读取公开文字，用官方署名核验候选，不创建档案或下载媒体。
+    func fetchCreatorWork(_ code: String) async throws -> DLsiteCreatorWork {
+        guard Self.code(from: code) == code else { throw DLsiteMetadataError.invalidCode }
+        let (product, _) = try await fetchProduct(code)
+        var circleID = product.circle_id
+        var circleName = Self.clean(product.maker_name)
+        if let originalCode = product.translation_info?.original_workno.flatMap({ Self.code(from: $0) }), originalCode != code {
+            let (original, _) = try await fetchProduct(originalCode)
+            guard original.translation_info?.is_original != false else { throw DLsiteMetadataError.invalidResponse }
+            circleID = original.circle_id; circleName = Self.clean(original.maker_name)
+        } else if product.translation_info?.is_original == false {
+            circleID = nil; circleName = nil
+        }
+        let site = product.site_id.flatMap { $0.range(of: "^[a-z-]{1,24}$", options: .regularExpression) != nil ? $0 : nil } ?? "maniax"
+        return .init(code: code, title: Self.clean(product.work_name) ?? code,
+            voices: Self.names(product.creaters?.voice_by ?? []), circleID: circleID,
+            release: Self.date(product.regist_date),
+            url: "https://www.dlsite.com/\(site)/work/=/product_id/\(code).html", cover: Self.cover(product.image_main?.url)?.absoluteString, circle: circleName)
+    }
+
+    /// 只读明确的语言版本列表；缺少该字段时报告不可用，不当作“没有更新”。
+    func fetchWatchEditions(_ input: String) async throws -> [DLsiteWatchEdition] {
+        try await fetchWatchEditionSource(input).editions
+    }
+
+    /// 同一次版本列表请求带回已有的CV资料，旧订阅不另加一次元数据请求。
+    func fetchWatchEditionSource(_ input: String) async throws -> (editions: [DLsiteWatchEdition], voices: [String], circle: String?) {
+        guard let code = Self.code(from: input) else { throw DLsiteMetadataError.invalidCode }
+        let (product, _) = try await fetchProduct(code)
+        guard let raw = product.language_editions?.values else {
+            throw DLsiteWatchEditingNetworkError.editionsUnavailable
+        }
+        var seen = Set<String>(), values: [DLsiteWatchEdition] = []
+        for item in raw {
+            guard let rawCode = item.workno, let code = Self.code(from: rawCode),
+                  let language = item.lang, !language.isEmpty else { throw DLsiteMetadataError.invalidResponse }
+            let value = DLsiteWatchEdition(code: code, language: language,
+                label: Self.clean(item.label) ?? DLsiteWatchValues.language(translation: language, options: nil) ?? language)
+            if seen.insert(value.key).inserted { values.append(value) }
+        }
+        var voices = Self.names(product.creaters?.voice_by ?? [])
+        var circle = Self.clean(product.maker_name)
+        if let originalCode = product.translation_info?.original_workno.flatMap({ Self.code(from: $0) }), originalCode != code {
+            circle = nil
+            do {
+                let (original, _) = try await fetchProduct(originalCode)
+                if original.translation_info?.is_original != false {
+                    circle = Self.clean(original.maker_name)
+                    if voices.isEmpty { voices = Self.names(original.creaters?.voice_by ?? []) }
+                }
+            } catch { try Task.checkCancellation() }
+        } else if product.translation_info?.is_original == false { circle = nil }
+        return (values, voices, circle)
+    }
+
+    private func fetchWatchPricing(code: String, site: String) async -> DLsiteWatchPricing? {
+        var components = URLComponents(string: "https://www.dlsite.com/\(site)/product/info/ajax")!
+        components.queryItems = [URLQueryItem(name: "product_id", value: code)]
+        guard let url = components.url else { return nil }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        guard let (data, response) = try? await session.data(for: request),
+              let http = response as? HTTPURLResponse, http.url?.scheme == "https",
+              http.url?.host == "www.dlsite.com", (200...299).contains(http.statusCode),
+              data.count <= 2 * 1_024 * 1_024 else { return nil }
+        return (try? JSONDecoder().decode([String: DLsiteWatchPricing].self, from: data))?[code]
+    }
+
     private static func linkedTranslationPage(from input: String, code: String) -> URL? {
         guard let url = URL(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
@@ -230,6 +359,7 @@ nonisolated struct DLsiteMetadataClient: Sendable {
 
 nonisolated enum DLsiteMetadataError: LocalizedError {
     case invalidCode, invalidResponse, noMetadata, mismatchedCode
+    case priceUnavailable
     case httpStatus(Int)
 
     var errorDescription: String? {
@@ -238,6 +368,7 @@ nonisolated enum DLsiteMetadataError: LocalizedError {
         case .invalidResponse: "返回内容不是可识别的作品资料，请稍后重试。"
         case .noMetadata: "暂未取得该作品的公开资料，可稍后重试或继续手动填写。"
         case .mismatchedCode: "返回资料与输入的作品编号不符，未自动填入。"
+        case .priceUnavailable: "本次未取得有效价格，已保留上次结果。"
         case .httpStatus(let status): "DLsite 暂时无法提供资料（HTTP \(status)），请稍后重试。"
         }
     }
@@ -248,13 +379,19 @@ private nonisolated struct DLsiteProductResponse: Decodable {
     let product_id: String?
     let work_name: String?
     let maker_name: String?
+    let circle_id: String?
     let regist_date: String?
     let creaters: DLsiteCreators?
     let image_main: DLsiteImage?
     let site_id: String?
+    let options: String?
+    let price: DLsiteWatchAmount?
+    let official_price: DLsiteWatchAmount?
     let translation_info: DLsiteTranslationInfo?
+    let language_editions: DLsiteEditionList?
 }
 private nonisolated struct DLsiteTranslationInfo: Decodable {
+    let lang: String?
     let parent_workno: String?
     let original_workno: String?
     let is_original: Bool?
@@ -266,3 +403,21 @@ private nonisolated struct DLsiteCreators: Decodable {
 }
 private nonisolated struct DLsiteCreator: Decodable { let name: String? }
 private nonisolated struct DLsiteImage: Decodable { let url: String? }
+
+private nonisolated struct DLsiteLanguageEdition: Decodable {
+    let workno: String?
+    let lang: String?
+    let label: String?
+}
+nonisolated enum DLsiteWatchEditingNetworkError: LocalizedError {
+    case editionsUnavailable
+    var errorDescription: String? { "来源暂未提供语言版本列表，旧记录已保留。" }
+}
+
+/// 版本字段偶尔不可用时，不让它破坏基础作品／价格采集。
+private nonisolated struct DLsiteEditionList: Decodable {
+    let values: [DLsiteLanguageEdition]?
+    init(from decoder: Decoder) throws {
+        values = try? decoder.singleValueContainer().decode([DLsiteLanguageEdition].self)
+    }
+}

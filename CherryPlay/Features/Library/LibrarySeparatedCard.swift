@@ -11,6 +11,7 @@ struct LibrarySeparatedCard: View {
     var compact = false
     var statistics: [String] = []
     var spendingLine: SingleLineNumber?
+    var usesSingleLineTitle = false
     @Environment(\.appTheme) private var theme
 
     var body: some View {
@@ -24,9 +25,9 @@ struct LibrarySeparatedCard: View {
                         Image(systemName: "pin.fill").font(.caption2)
                             .foregroundStyle(theme.palette.accent).accessibilityHidden(true)
                     }
-                    Text(title).workNamePrivacy(applies: titleIsWorkName).font(.system(compact ? .caption : .subheadline, design: .serif).weight(.semibold))
+                    Text(title).workNamePrivacy(applies: titleIsWorkName).font(.system(compact || usesSingleLineTitle ? .caption : .subheadline, design: .serif).weight(.semibold))
                         .foregroundStyle(theme.palette.primaryText)
-                        .lineLimit(2).truncationMode(.tail)
+                        .lineLimit(usesSingleLineTitle ? 1 : 2).truncationMode(.tail)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)

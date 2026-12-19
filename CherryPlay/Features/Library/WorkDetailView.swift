@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import QuickLook
+import UIKit
 
 struct WorkDetailView: View {
     @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
@@ -19,15 +20,15 @@ struct WorkDetailView: View {
     // 同一详情页只由一个 sheet 呈现管理页面，菜单不再充当呈现控制器。
     @State private var destination: DetailDestination?
     private enum DetailDestination: Identifiable {
-        case openList, rescan, associateFolder, panel(WorkDetailPanel), files, mergeMetadata, order, addToList, documents, playlist, track(PresentedTrack)
+        case openList, rescan, manualListening, associateFolder, panel(WorkDetailPanel), files, order, addToList, documents, playlist, track(PresentedTrack)
         var id: String {
             switch self {
             case .openList: "openList"
             case .rescan: "rescan"
+            case .manualListening: "manualListening"
             case .associateFolder: "associateFolder"
             case .panel(let panel): "panel:" + panel.id
             case .files: "files"
-            case .mergeMetadata: "mergeMetadata"
             case .order: "order"
             case .addToList: "addToList"
             case .documents: "documents"
@@ -39,6 +40,12 @@ struct WorkDetailView: View {
     @State private var section = DetailSection.audio
     private enum DetailSection: String, CaseIterable { case audio = "音频", documents = "文档", related = "相关" }
     @State private var actionError: String?
+    @State private var showingDetailMenu = false
+    @State private var pendingDetailMenuAction: DetailMenuAction?
+    private enum DetailMenuAction {
+        case open(DetailDestination), toggleVisibility, confirmTrash
+    }
+    @AppStorage("work.documents.sortByName") private var sortsDocumentsByName = false
     @State private var documentFilter = "全部"
     @State private var showingDocumentFilter = false
     @State private var showingAudioOptions = false
@@ -89,15 +96,10 @@ struct WorkDetailView: View {
             } else { ProgressView("正在整理作品…") }
         }
         .foregroundStyle(theme.palette.primaryText)
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
+        .styledNavigationTitle("Story", serif: true)
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text("Story").font(.system(.title2, design: .serif).weight(.semibold))
-                    .foregroundStyle(theme == .day ? theme.palette.primaryText : Color.primary)
-            }
             ToolbarItem(placement: .topBarTrailing) {
                 detailMenu
             }
@@ -151,26 +153,29 @@ struct WorkDetailView: View {
                 LibraryNavigationStack {
                     if let connection = try? OpenListConnectionStore.load() {
                         OpenListBrowserView(connection: connection, path: Array((OpenListSource.read(work.openListSource)?.folder ?? []).dropLast()), targetWork: work,
-                            onAssociated: { _ in self.destination = nil; refresh += 1 }, selectedFolder: OpenListSource.read(work.openListSource)?.folder)
+                            onAssociated: { _ in self.destination = nil; refresh += 1 }, selectedFolder: OpenListSource.read(work.openListSource)?.folder,
+                            opensAtSavedParent: true)
                     } else { OpenListConnectionView(targetWork: work) { _ in self.destination = nil; refresh += 1 } }
                 }
             case .rescan:
                 LibraryNavigationStack {
                     LibraryInventoryView(targetWork: work, presentedAsSheet: true)
                 }
+            case .manualListening:
+                WorkManualListeningSheet(work: work)
+                    .presentationDetents([.medium, .large])
             case .associateFolder:
                 LibraryNavigationStack {
                     WorkFolderAssociationSheet(work: work) { refresh += 1 }
                 }
             case .panel(let panel):
                 if let content {
-                    WorkDetailSheet(work: work, panel: panel, overview: content.overview) { createdRole = $0 }
+                    WorkDetailSheet(work: work, panel: panel, overview: content.overview,
+                                    onRoleCreated: { createdRole = $0 }, onTrashAfterMerge: { trashAfterMerge = true })
                         .presentationDetents(panel == .information ? [.medium, .large] : [.large])
                 }
             case .files:
                 WorkResourcesSheet(work: work) { refresh += 1 }
-            case .mergeMetadata:
-                WorkMetadataMergeSheet(sourceID: work.id) { trashAfterMerge = true }
             case .order:
                 if let content {
                     WorkTrackOrderEditor(work: work, content: content, grouped: groupTracks) { ids in
@@ -190,29 +195,55 @@ struct WorkDetailView: View {
     }
 
     private var detailMenu: some View {
-                Menu {
-                    Button("作品资料", systemImage: "info.circle") { destination = .panel(.information) }
-                    Button("添加到收藏夹", systemImage: "folder.badge.plus") { destination = .addToList }
-                    Divider()
-                    Button("资料编辑", systemImage: "pencil") { destination = .panel(.management) }
-                    Button("资源管理", systemImage: "folder") { destination = .files }
-                    Button("归并作品", systemImage: "arrow.triangle.merge") { destination = .mergeMetadata }
-                    Button(work.isHidden ? "取消隐藏" : "隐藏作品", systemImage: work.isHidden ? "eye" : "eye.slash") {
-                        do {
-                            try LibraryStore.setHidden(!work.isHidden, for: work, in: modelContext)
-                            player.applyVisibility()
-                        } catch { actionError = error.localizedDescription }
-                    }
-                    Button("移入回收站", systemImage: "trash", role: .destructive) { confirmsTrash = true }
-                } label: {
-                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
-                }.menuOrder(.fixed).accessibilityLabel("作品详情菜单").disabled(content == nil)
+        Button {
+            showingDetailMenu = true
+        } label: {
+            Image(systemName: "ellipsis").frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain).accessibilityLabel("作品详情菜单").disabled(content == nil)
+        .popover(isPresented: $showingDetailMenu, attachmentAnchor: .point(.bottom), arrowEdge: .top) {
+            CompactOptionPopover(rowCount: 6, dividerCount: 1, width: 180) {
+                CompactOptionRow(title: "作品资料", symbol: "info.circle") { chooseDetailMenuAction(.open(.panel(.information))) }
+                CompactOptionRow(title: "添加到收藏夹", symbol: "folder.badge.plus") { chooseDetailMenuAction(.open(.addToList)) }
+                CompactOptionDivider()
+                CompactOptionRow(title: "资料编辑", symbol: "pencil") { chooseDetailMenuAction(.open(.panel(.management))) }
+                CompactOptionRow(title: "资源管理", symbol: "folder") { chooseDetailMenuAction(.open(.files)) }
+                CompactOptionRow(title: work.isHidden ? "取消隐藏" : "隐藏作品", symbol: work.isHidden ? "eye" : "eye.slash") {
+                    chooseDetailMenuAction(.toggleVisibility)
+                }
+                CompactOptionRow(title: "移入回收站", symbol: "trash") {
+                    chooseDetailMenuAction(.confirmTrash)
+                }.foregroundStyle(.red)
+            }
+            .onDisappear(perform: runDetailMenuAction)
+        }
+    }
+
+    private func chooseDetailMenuAction(_ action: DetailMenuAction) {
+        pendingDetailMenuAction = action
+        showingDetailMenu = false
+    }
+
+    private func runDetailMenuAction() {
+        guard !showingDetailMenu, let action = pendingDetailMenuAction else { return }
+        pendingDetailMenuAction = nil
+        switch action {
+        case .open(let target):
+            destination = target
+        case .toggleVisibility:
+            do {
+                try LibraryStore.setHidden(!work.isHidden, for: work, in: modelContext)
+                player.applyVisibility()
+            } catch { actionError = error.localizedDescription }
+        case .confirmTrash:
+            confirmsTrash = true
+        }
     }
 
     @ViewBuilder private func detailContent(_ content: WorkPresentation, documents: [URL]) -> some View {
         switch section {
         case .audio: audio(WorkVisibility.presentation(content, for: work, availableOnly: true))
-        case .documents: WorkDocumentRows(documents: documents, filter: documentFilter, titleSize: itemTitleSize)
+        case .documents: WorkDocumentRows(documents: documents, filter: documentFilter, titleSize: itemTitleSize, sortsByName: sortsDocumentsByName)
         case .related: WorkDetailPeople(work: work, overview: content.overview, preparedPeople: relatedPeople)
         }
     }
@@ -241,18 +272,7 @@ struct WorkDetailView: View {
     }
 
     private func metadataTags(_ title: String, values: [String], color: Color) -> some View {
-        PickTagLayout(spacing: 6) {
-            ForEach(values.isEmpty ? ["未填写"] : values, id: \.self) { value in
-                Text(value).font(.caption.weight(.medium)).foregroundStyle(color)
-                    .accessibilityLabel("\(title)：\(value)")
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(color.opacity(theme == .day ? 0.12 : 0.18), in: Capsule())
-                    .overlay {
-                        if theme == .night { Capsule().strokeBorder(color.opacity(0.22), lineWidth: 0.5) }
-                    }
-            }
-        }.frame(maxWidth: .infinity, alignment: .leading)
+        WorkDetailMetadataTags(title: title, values: values, color: color)
     }
 
     @ViewBuilder private func audio(_ content: WorkPresentation) -> some View {
@@ -261,8 +281,10 @@ struct WorkDetailView: View {
                 Text(work.audioCount == 0 ? "暂无音频" : "暂无显示的音频").font(.subheadline).foregroundStyle(theme.palette.secondaryText)
             }
         } else if groupTracks {
-            ForEach(content.groups) { group in
-                WorkDetailCard(title: group.path.isEmpty ? "音频" : group.title, contentSpacing: 6, inset: 12) { tracks(group.tracks) }
+            VStack(spacing: 12) {
+                ForEach(content.groups) { group in
+                    WorkDetailCard(title: group.path.isEmpty ? "音频" : group.title, contentSpacing: 6, inset: 12) { tracks(group.tracks) }
+                }
             }
         } else { WorkDetailCard(title: "音频", contentSpacing: 6, inset: 12) { tracks(orderedTracks(content)) } }
     }
@@ -319,19 +341,8 @@ struct WorkDetailView: View {
 
     /// 只在可见、已加入清单且媒体存在的音轨中选择；失效记录回退到首轨。
     private var audioStart: (track: PresentedTrack, resumes: Bool)? {
-        guard let content, !work.isHidden else { return nil }
-        let records = Dictionary(uniqueKeysWithValues: work.tracks.map { ($0.id, $0) })
-        let excluded = WorkAudioManagementStore.excludedPaths(for: work)
-        let playable = orderedTracks(content).filter {
-            guard let record = records[$0.id] else { return false }
-            return $0.isAvailable && WorkVisibility.allows(record) && !excluded.contains($0.relativePath)
-        }
-        if resumePlayback, let latest = playable.filter({ records[$0.id]?.lastListenedAt != nil }).max(by: {
-            let left = records[$0.id]!.lastListenedAt!
-            let right = records[$1.id]!.lastListenedAt!
-            return left == right ? $0.id.uuidString < $1.id.uuidString : left < right
-        }) { return (latest, true) }
-        return playable.first.map { ($0, false) }
+        guard let content else { return nil }
+        return WorkQuickListening.start(in: content, for: work, resume: resumePlayback)
     }
 
     private var sourceMenu: some View {
@@ -340,10 +351,9 @@ struct WorkDetailView: View {
                     if work.openListSource != nil {
                         Button { changeSource(true) } label: { Label("OpenList", systemImage: work.usesOpenList ? "checkmark" : "network") }
                     }
-                    if work.openListSource != nil {
-                        Button("更新在线目录", systemImage: "arrow.clockwise") { destination = .rescan }
+                    if work.openListSource == nil {
+                        Button("关联在线目录", systemImage: "link") { destination = .openList }
                     }
-                    Button(work.openListSource == nil ? "关联在线目录" : "更换在线目录", systemImage: "link") { destination = .openList }
                 } label: {
                     if let content { audioSummary(content) }
                 }.accessibilityIdentifier("work.audio.source")
@@ -354,7 +364,7 @@ struct WorkDetailView: View {
         VStack(alignment: .leading, spacing: 6) {
             detailCategories
             if section == .audio, content != nil {
-                RosterControlsRow(keepsSingleLine: true) {
+                RosterControlsRow {
                     sourceMenu
                 } tools: {
                     audioTools
@@ -362,14 +372,18 @@ struct WorkDetailView: View {
                 if showingAudioOptions { audioOptions }
             } else if section == .documents {
                 RosterControlsRow {
-                    Text("\(documentCount) 个文档").font(.caption).foregroundStyle(theme.palette.secondaryText).modifier(RosterSummaryFrame())
+                    Button { sortsDocumentsByName.toggle() } label: {
+                        Text("\(documentCount) 个文档 · \(sortsDocumentsByName ? "按文件名" : "按文件类型")")
+                            .font(.caption).foregroundStyle(theme.palette.secondaryText).modifier(RosterSummaryFrame())
+                    }
+                    .accessibilityHint("切换文档排序")
                 } tools: {
                     HStack(spacing: 0) {
                         Button { showingDocumentFilter = true } label: {
                             RosterToolIcon(symbol: "line.3.horizontal.decrease", subdued: true)
                         }.accessibilityLabel("筛选文档类型")
                             .popover(isPresented: $showingDocumentFilter) {
-                                CompactOptionPopover(rowCount: 4, width: 128) {
+                                CompactOptionPopover(rowCount: 4, width: 148) {
                                     ForEach(["全部", "图片", "PDF", "TXT"], id: \.self) { kind in
                                         CompactOptionRow(title: kind, selected: documentFilter == kind) {
                                             documentFilter = kind; showingDocumentFilter = false
@@ -393,9 +407,10 @@ struct WorkDetailView: View {
         let total = canShowTotal ? " · " + WorkPresentation.timeLabel(totalSeconds) + (incomplete ? "+" : "") : ""
         return HStack(spacing: 6) {
             Text("\(work.usesOpenList ? "OpenList" : "本地") · \(visible.trackCount) 轨\(total)")
+                .fixedSize(horizontal: false, vertical: true)
             Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
         }.font(.caption).foregroundStyle(theme.palette.secondaryText)
-            .fixedSize(horizontal: true, vertical: false).modifier(RosterSummaryFrame())
+            .modifier(RosterSummaryFrame())
     }
 
     private var audioTools: some View {
@@ -430,6 +445,7 @@ struct WorkDetailView: View {
                 .disabled(content?.trackCount == 0 || work.isHidden)
             CompactOptionDivider()
             CompactOptionRow(title: "匹配历史记录", symbol: "arrow.triangle.2.circlepath") { openAudioOption(.rescan) }
+            CompactOptionRow(title: "补录收听时长", symbol: "clock") { openAudioOption(.manualListening) }
             CompactOptionRow(title: "重新关联文件夹", symbol: "folder.badge.plus") {
                 openAudioOption(work.usesOpenList ? .openList : .associateFolder)
             }
@@ -469,13 +485,7 @@ struct WorkDetailView: View {
     }
 
     private func orderedTracks(_ content: WorkPresentation) -> [PresentedTrack] {
-        let positions = Dictionary(uniqueKeysWithValues: work.tracks.map { ($0.id, $0.defaultOrder) })
-        return content.groups.flatMap(\.tracks).sorted {
-            let left = positions[$0.id] ?? 0, right = positions[$1.id] ?? 0
-            if left != right { return left < right }
-            if $0.relativePath != $1.relativePath { return $0.relativePath < $1.relativePath }
-            return $0.id.uuidString < $1.id.uuidString
-        }
+        WorkQuickListening.orderedTracks(content, for: work)
     }
 
     private func visibleDocuments(in content: WorkPresentation) -> [URL] {
@@ -489,55 +499,222 @@ private struct WorkDocumentRows: View {
     let documents: [URL]
     let filter: String
     let titleSize: CGFloat
+    let sortsByName: Bool
     @Environment(\.appTheme) private var theme
     @State private var previewDocument: URL?
     @State private var previewDocuments: [URL] = []
+    private struct TextReaderRequest: Identifiable {
+        let id: URL
+        let documents: [URL]
+    }
+    @State private var textReader: TextReaderRequest?
 
     var body: some View {
-        WorkDetailCard(title: nil, contentSpacing: 6, inset: 12) {
+        VStack(spacing: 20) {
             if documents.isEmpty {
-                Text("暂无\(filter == "全部" ? "文档" : filter)").font(.subheadline).foregroundStyle(theme.palette.secondaryText)
+                WorkDetailCard(title: nil, contentSpacing: 6, inset: 12) {
+                    Text("暂无\(filter == "全部" ? "文档" : filter)")
+                        .font(.subheadline).foregroundStyle(theme.palette.secondaryText)
+                }
+            } else if sortsByName {
+                let sorted = documents.sorted {
+                    $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+                }
+                group(sorted, title: nil)
             } else {
-                LazyVStack(spacing: 0) {
-                    ForEach(documents, id: \.self) { url in
-                        let kind = WorkDocumentOrganization.kind(url)
-                        Button {
-                            previewDocuments = filter == "全部"
-                                ? documents.filter { WorkDocumentOrganization.kind($0) == kind } : documents
-                            previewDocument = url
-                        } label: {
-                            HStack(alignment: .top, spacing: 4) {
-                                if kind == "图片" {
-                                    LocalArtwork(url: url).frame(width: 32, height: 44).clipShape(RoundedRectangle(cornerRadius: 6))
-                                        .frame(width: 44, height: 44)
-                                } else {
-                                    Image(systemName: kind == "PDF" ? "doc.richtext" : "doc.text")
-                                        .font(.system(size: 14)).frame(width: 44, height: 44)
-                                }
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(url.lastPathComponent).font(.system(size: titleSize, weight: .medium))
-                                        .lineLimit(1).truncationMode(.tail)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    Text(kind).font(.caption2).foregroundStyle(theme.palette.secondaryText)
-                                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
-                                Image(systemName: "chevron.right").font(.caption2).frame(width: 44, height: 44)
-                            }.contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityLabel(url.lastPathComponent)
-                        if url != documents.last { Divider().overlay(theme.palette.border.opacity(0.4)) }
-                    }
+                let groups = Dictionary(grouping: documents, by: WorkDocumentOrganization.kind)
+                ForEach(["图片", "PDF", "TXT"], id: \.self) { kind in
+                    if let files = groups[kind] { group(files, title: kind) }
                 }
             }
         }
         .quickLookPreview($previewDocument, in: previewDocuments)
+        .sheet(item: $textReader) { request in
+            WorkTextDocumentReader(documents: request.documents, initial: request.id)
+        }
+    }
+
+    private func group(_ files: [URL], title: String?) -> some View {
+        WorkDetailCard(title: title, contentSpacing: 6, inset: 12) {
+            LazyVStack(spacing: 0) {
+                ForEach(files, id: \.self) { url in
+                    let kind = WorkDocumentOrganization.kind(url)
+                    Button {
+                        if kind == "TXT" {
+                            textReader = TextReaderRequest(id: url, documents: files.filter {
+                                WorkDocumentOrganization.kind($0) == "TXT"
+                            })
+                        } else {
+                            previewDocuments = files.filter { WorkDocumentOrganization.kind($0) != "TXT" }
+                            previewDocument = url
+                        }
+                    } label: {
+                        WorkDetailFileRow(title: url.lastPathComponent, subtitle: kind,
+                                          icon: kind == "PDF" ? "doc.richtext" : "doc.text",
+                                          thumbnail: kind == "图片" ? url : nil,
+                                          trailingIcon: "chevron.right", titleSize: titleSize)
+                    }.buttonStyle(.plain).accessibilityLabel(url.lastPathComponent)
+                    if url != files.last { Divider().overlay(theme.palette.border.opacity(0.4)) }
+                }
+            }
+        }
+    }
+}
+
+private struct WorkTextDocumentReader: View {
+    let documents: [URL]
+    @State private var selection: URL
+    @State private var showingFiles = false
+    @AppStorage("work.documents.readerFontSize") private var fontSize = 18
+    @Environment(\.dismiss) private var dismiss
+
+    init(documents: [URL], initial: URL) {
+        self.documents = documents
+        _selection = State(initialValue: initial)
+    }
+
+    var body: some View {
+        LibraryNavigationStack {
+            TabView(selection: $selection) {
+                ForEach(documents, id: \.self) { url in
+                    WorkTextDocumentPage(url: url, fontSize: fontSize, isSelected: selection == url).tag(url)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .background { AppAtmosphere() }
+            .styledNavigationTitle(selection.lastPathComponent)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { fontSize = max(16, fontSize - 2) } label: { Image(systemName: "textformat.size.smaller") }
+                        .accessibilityLabel("缩小字号").disabled(fontSize <= 16)
+                    Button { fontSize = min(24, fontSize + 2) } label: { Image(systemName: "textformat.size.larger") }
+                        .accessibilityLabel("放大字号").disabled(fontSize >= 24)
+                    Button { showingFiles = true } label: { Image(systemName: "list.bullet") }
+                        .accessibilityLabel("文件列表")
+                }
+            }
+            .sheet(isPresented: $showingFiles) {
+                LibraryNavigationStack {
+                    List(documents, id: \.self) { url in
+                        Button {
+                            selection = url
+                            showingFiles = false
+                        } label: {
+                            HStack {
+                                Text(url.lastPathComponent)
+                                Spacer(minLength: 8)
+                                if url == selection { Image(systemName: "checkmark") }
+                            }
+                        }
+                        .accessibilityAddTraits(url == selection ? .isSelected : [])
+                    }
+                    .scrollContentBackground(.hidden)
+                    .background { AppAtmosphere() }
+                    .styledNavigationTitle("文件列表")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("关闭") { showingFiles = false } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct WorkTextDocumentPage: View {
+    let url: URL
+    let fontSize: Int
+    let isSelected: Bool
+    @Environment(\.appTheme) private var theme
+    @State private var text: String?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let text {
+                WorkSelectableText(text: text, fontSize: CGFloat(fontSize), color: UIColor(theme.palette.primaryText))
+            } else if failed {
+                ContentUnavailableView("未能读取文档", systemImage: "doc.text")
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: isSelected) {
+            guard isSelected, text == nil, !failed else { return }
+            let worker = Task.detached(priority: .utility) {
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+                    return String(data: data, encoding: .utf16)
+                }
+                return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .shiftJIS)
+            }
+            let result = await withTaskCancellationHandler {
+                try? await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            text = result
+            failed = result == nil
+        }
+    }
+}
+
+private struct WorkSelectableText: UIViewRepresentable {
+    let text: String
+    let fontSize: CGFloat
+    let color: UIColor
+
+    final class Coordinator {
+        var text: String?
+        var fontSize: CGFloat?
+        var color: UIColor?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView(usingTextLayoutManager: false)
+        view.layoutManager.allowsNonContiguousLayout = true
+        view.isEditable = false
+        view.isSelectable = true
+        view.backgroundColor = .clear
+        view.textContainerInset = UIEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+        view.textContainer.lineFragmentPadding = 0
+        view.alwaysBounceVertical = true
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        let coordinator = context.coordinator
+        let textChanged = coordinator.text != text
+        guard textChanged || coordinator.fontSize != fontSize || coordinator.color != color else { return }
+        coordinator.text = text
+        coordinator.fontSize = fontSize
+        coordinator.color = color
+        let font = UIFont.systemFont(ofSize: fontSize)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 6
+        let storage = view.textStorage
+        storage.beginEditing()
+        if textChanged { storage.mutableString.setString(text) }
+        storage.setAttributes([.font: font, .foregroundColor: color, .paragraphStyle: paragraph],
+                              range: NSRange(location: 0, length: storage.length))
+        storage.endEditing()
     }
 }
 
 struct TrackContentElementsButton: View {
     @Binding var isOn: Bool
+    var enlarged = false
+    var hitWidth: CGFloat? = nil
 
     var body: some View {
         Button { isOn.toggle() } label: {
-            RosterToolIcon(symbol: isOn ? "text.bubble.fill" : "text.bubble", active: isOn, subdued: true)
+            RosterToolIcon(symbol: isOn ? "text.bubble.fill" : "text.bubble", active: isOn, subdued: true, enlarged: enlarged, hitWidth: hitWidth)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("内容要素")

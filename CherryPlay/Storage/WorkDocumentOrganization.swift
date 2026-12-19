@@ -137,3 +137,51 @@ nonisolated struct WorkDocumentOrganization: Codable, Sendable {
         }
     }
 }
+
+extension WorkDocumentStore {
+    static func removeArchivedImages(_ paths: Set<String>, from work: Work, expectedArchive: Data?,
+                                     context: ModelContext) throws {
+        guard !paths.isEmpty, !work.isDeleted, work.trashedAt == nil,
+              work.overviewArchive == expectedArchive,
+              var archive = WorkMetadataArchive.read(expectedArchive),
+              paths.isSubset(of: Set(archive.documentImages?.keys.map { $0 } ?? [])) else {
+            throw WorkMetadataUpdateError.stale
+        }
+
+        let legacyPaths = paths.subtracting(Set(archive.dlsiteDocumentImagePaths ?? []))
+        archive.documentImages = archive.documentImages?.filter { !paths.contains($0.key) }
+        archive.dlsiteDocumentImagePaths?.removeAll { paths.contains($0) }
+        archive.dlsiteDescription?.localImages?.removeAll { $0.localImagePath.map(paths.contains) == true }
+        if var description = archive.dlsiteDescription {
+            for index in description.sections.indices {
+                description.sections[index].elements.removeAll {
+                    $0.kind == .image && $0.localImagePath.map(paths.contains) == true
+                }
+            }
+            archive.dlsiteDescription = description
+        }
+
+        let previousOrganization = work.documentOrganization
+        var organization = WorkDocumentOrganization.read(previousOrganization)
+        if let previousOrganization {
+            organization = try JSONDecoder().decode(WorkDocumentOrganization.self, from: previousOrganization)
+        }
+        organization.order.removeAll { paths.contains($0) }
+        // 旧版图片可能仍由源目录或旧索引提供。保留显式隐藏记录以免重新出现。
+        organization.excluded = Set(organization.excluded).subtracting(paths).union(legacyPaths).sorted()
+        guard organization.valid else { throw BackupError.invalid }
+        let encodedArchive = try archive.encoded()
+        let encodedOrganization = try JSONEncoder().encode(organization)
+        work.overviewArchive = encodedArchive
+        work.documentOrganization = encodedOrganization
+        do {
+            try context.save()
+            MediaContentChanges.shared.publish(work, kinds: .artwork)
+        } catch {
+            work.overviewArchive = expectedArchive
+            work.documentOrganization = previousOrganization
+            throw error
+        }
+        // 文件的最终清理由全局引用检查统一处理。
+    }
+}

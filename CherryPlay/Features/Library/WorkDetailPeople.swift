@@ -70,7 +70,7 @@ struct WorkDetailPeople: View {
                         }
                     }.padding(20)
                 }.background { AppAtmosphere() }.foregroundStyle(theme.palette.primaryText)
-                    .navigationTitle("选择关联角色").navigationBarTitleDisplayMode(.inline)
+                    .styledNavigationTitle("选择关联角色")
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { selectingCharacter = false } } }
             }
         }

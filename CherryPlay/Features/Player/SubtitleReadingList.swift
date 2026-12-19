@@ -53,6 +53,10 @@ struct SubtitleLineLayout {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var usesThemeColorsForSubtitleGlow = false
+}
+
 extension AppTheme {
     var subtitleGlowColor: Color { self == .day ? .white : palette.primaryText }
     var subtitleOuterGlowColor: Color {
@@ -62,7 +66,7 @@ extension AppTheme {
     var subtitleForeground: Color {
         self == .day ? Color(.sRGB, red: 78.0 / 255, green: 50.0 / 255, blue: 62.0 / 255, opacity: 1) : palette.primaryText
     }
-    var subtitleTextOpacity: Double { 0.9025 }
+    var subtitleTextOpacity: Double { self == .day ? 0.95 : 0.925 }
     var subtitleGlowOpacity: Double { self == .day ? 1 : 0.55 }
     var subtitleGlowRadius: CGFloat { self == .day ? 5 : 10 }
 }
@@ -91,18 +95,21 @@ struct SubtitleReadingList: UIViewRepresentable {
     var usesSoftSubtitleGlow = false
     var stabilizesBrowseOpacity = false
     var inactiveTextOpacityScale: Double = 1
+    var tracksBrowseFocus = false
     var keepsReadingMaskWhileBrowsing = false
+    var usesThemeColorsForSubtitleGlow = false
     var subtitleGlowScale: Float = 1
+    var usesLightInk = false
     var extendsSingleWindowPastBottom = false
     var singleCaptionBottomY: CGFloat? = nil
     var singleCaptionPadding: CGFloat = 30
     private var singleWindowHeight: CGFloat { min(size.height, max(72, fontSize * 4)) }
-    private var trailingInset: CGFloat { inline ? leadingInset : 8 }
+    private var trailingInset: CGFloat { inline || tracksBrowseFocus ? leadingInset : 8 }
     private var cueSpacing: CGFloat { singleCaption ? 0 : (inline ? 24 : 28) }
     let followsPlayback: Bool
     let reduceMotion: Bool
     let theme: AppTheme
-    let onBrowse: () -> Void
+    let onBrowse: (SubtitleCue, CGFloat) -> Void
     let onSelect: (SubtitleCue) -> Void
     let onToggleControls: () -> Void
 
@@ -114,6 +121,8 @@ struct SubtitleReadingList: UIViewRepresentable {
         table.clipsToBounds = true
         table.separatorStyle = .none
         table.showsVerticalScrollIndicator = false
+        table.delaysContentTouches = false
+        table.isDirectionalLockEnabled = true
         table.contentInsetAdjustmentBehavior = .never
         // 播放器已处理安全区。避免横屏时系统再次缩窄cell，造成实际换行比测量更多而截字。
         table.insetsContentViewsToSafeArea = false
@@ -264,7 +273,7 @@ struct SubtitleReadingList: UIViewRepresentable {
         private var wasFollowing = true
         private var browsing = false
         private var activeIDAtBrowseStart: Int?
-        private var isBrowsingWithFixedOpacity: Bool { input.stabilizesBrowseOpacity && !input.singleCaption && browsing }
+        private var isBrowsingWithFixedOpacity: Bool { input.stabilizesBrowseOpacity && !input.tracksBrowseFocus && !input.singleCaption && browsing }
         private var highlightedID: Int? { isBrowsingWithFixedOpacity ? activeIDAtBrowseStart : input.activeID }
         private weak var scrollingTable: UITableView?
         private var cueScroll: CueScroll?
@@ -289,7 +298,7 @@ struct SubtitleReadingList: UIViewRepresentable {
             let targetChanged = lastReadingIndex != next.readingIndex
             let previousHighlight = highlightedID
             let stylingChanged = input.theme != next.theme || input.usesSoftSubtitleGlow != next.usesSoftSubtitleGlow
-                || input.subtitleGlowScale != next.subtitleGlowScale
+                || input.subtitleGlowScale != next.subtitleGlowScale || input.usesLightInk != next.usesLightInk
             if next.singleCaption && next.followsPlayback && positioned && !geometryChanged && !next.reduceMotion,
                (!browsing || resumed || forced), (input.activeID != next.activeID || resumed) {
                 let fade = CATransition()
@@ -439,7 +448,7 @@ struct SubtitleReadingList: UIViewRepresentable {
         private func configure(_ cell: SubtitleReadingCell, row: Int, animated: Bool) {
             let cue = input.cues[row]
             let theme = input.theme
-            let color = UIColor(theme.subtitleForeground)
+            let color = UIColor(input.usesLightInk ? DaytimePlayerColors.primary : theme.subtitleForeground)
             let layer = cell.caption.layer
             if !animated {
                 layer.removeAnimation(forKey: "subtitleHighlight")
@@ -458,16 +467,13 @@ struct SubtitleReadingList: UIViewRepresentable {
             if theme == .day {
                 let bloomText = NSMutableAttributedString(attributedString: captions[row])
                 let range = NSRange(location: 0, length: bloomText.length)
-                bloomText.addAttribute(.foregroundColor, value: UIColor(theme.subtitleOuterGlowColor), range: range)
-                if !input.usesSoftSubtitleGlow {
-                    bloomText.addAttributes([.strokeColor: UIColor.white, .strokeWidth: -8], range: range)
-                }
+                bloomText.addAttribute(.foregroundColor, value: UIColor.white, range: range)
                 cell.bloom.attributedText = bloomText
                 cell.bloom.textAlignment = input.alignment
             } else {
                 cell.bloom.attributedText = nil
             }
-            cell.bloom.layer.shadowColor = UIColor(input.theme.subtitleOuterGlowColor).cgColor
+            cell.bloom.layer.shadowColor = UIColor(theme == .day ? .white : theme.subtitleOuterGlowColor).cgColor
             cell.bloom.layer.shadowRadius = 10
             cell.bloom.layer.shadowOpacity = 1
             cell.leadingInset = input.leadingInset
@@ -484,7 +490,7 @@ struct SubtitleReadingList: UIViewRepresentable {
         private func updateGlow(_ cell: SubtitleReadingCell, highlighted: Bool, animated: Bool) {
             let theme = input.theme
             let layer = cell.caption.layer
-            let dayGlowStrength = min(1, (input.usesSoftSubtitleGlow ? 0.25 : 1) * input.subtitleGlowScale)
+            let dayGlowStrength: Float = input.usesThemeColorsForSubtitleGlow ? 0.62 : 0.775
             let bloomOpacity: Float = theme == .day && highlighted ? dayGlowStrength : 0
             if animated && cell.bloom.layer.opacity != bloomOpacity {
                 let fade = CABasicAnimation(keyPath: "opacity")
@@ -500,7 +506,7 @@ struct SubtitleReadingList: UIViewRepresentable {
             let glowStrength = theme == .day ? Float(theme.subtitleGlowOpacity) * dayGlowStrength
                 : min(1, (input.usesSoftSubtitleGlow ? 0.40 : Float(theme.subtitleGlowOpacity)) * input.subtitleGlowScale)
             let glowOpacity = highlighted ? glowStrength : 0
-            layer.shadowColor = UIColor(theme.subtitleGlowColor).cgColor
+            layer.shadowColor = UIColor(theme == .day ? .white : theme.subtitleGlowColor).cgColor
             layer.shadowRadius = theme.subtitleGlowRadius
             if !animated && layer.shadowOpacity != glowOpacity {
                 layer.removeAnimation(forKey: "subtitleGlow")
@@ -533,7 +539,9 @@ struct SubtitleReadingList: UIViewRepresentable {
         private func updateDistanceFade(_ table: UITableView, incomingCell: SubtitleReadingCell? = nil,
                                         incomingRow: Int? = nil, animated: Bool = false) {
             var focusRow = input.readingIndex ?? 0
-            if !input.stabilizesBrowseOpacity, (browsing || !input.followsPlayback), textHeights.indices.contains(focusRow) {
+            if input.tracksBrowseFocus, browsing {
+                focusRow = browseFocus(in: table)?.row ?? focusRow
+            } else if !input.stabilizesBrowseOpacity, (browsing || !input.followsPlayback), textHeights.indices.contains(focusRow) {
                 let rect = table.rectForRow(at: IndexPath(row: focusRow, section: 0))
                 if !rect.intersects(table.bounds) {
                     let y = table.contentOffset.y + input.size.height * input.anchor
@@ -593,8 +601,9 @@ struct SubtitleReadingList: UIViewRepresentable {
         }
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             if let table = scrollView as? UITableView {
+                if browsing && (table.isDragging || table.isDecelerating) { reportBrowseTime(in: table) }
                 updateVisibleSegments(table, animated: cueScroll != nil && !input.reduceMotion)
-                if !input.stabilizesBrowseOpacity { updateDistanceFade(table) }
+                if !input.stabilizesBrowseOpacity || (input.tracksBrowseFocus && browsing) { updateDistanceFade(table) }
                 CATransaction.begin(); CATransaction.setDisableActions(true)
                 edgeMask.frame = table.bounds
                 sideMask.frame = edgeMask.bounds
@@ -653,12 +662,27 @@ struct SubtitleReadingList: UIViewRepresentable {
                     cell.contentView.layer.removeAnimation(forKey: "subtitleOpacity")
                 }
                 updateVisibleSegments(table)
-                if isBrowsingWithFixedOpacity {
+                if isBrowsingWithFixedOpacity || input.tracksBrowseFocus {
                     updateDistanceFade(table)
                     updateMask(table)
                 }
             }
-            input.onBrowse()
+            if let table = scrollView as? UITableView { reportBrowseTime(in: table) }
+        }
+
+        private func browseFocus(in table: UITableView) -> (row: Int, center: CGFloat)? {
+            guard !input.cues.isEmpty else { return nil }
+            let center = input.singleCaption ? displayedSingleWindow(table).center : input.size.height * input.anchor
+            let y = table.contentOffset.y + center
+            if let row = table.indexPathForRow(at: CGPoint(x: 1, y: y))?.row, input.cues.indices.contains(row) {
+                return (row, center)
+            }
+            let firstRow = table.rectForRow(at: IndexPath(row: 0, section: 0))
+            return (y < firstRow.minY ? 0 : input.cues.count - 1, center)
+        }
+
+        private func reportBrowseTime(in table: UITableView) {
+            if let focus = browseFocus(in: table) { input.onBrowse(input.cues[focus.row], focus.center) }
         }
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             guard input.singleCaption && !decelerate, let table = scrollView as? UITableView else { return }
@@ -681,6 +705,7 @@ struct SubtitleReadingList: UIViewRepresentable {
             guard input.singleCaption && browsing, let table = scrollView as? UITableView else { return }
             frozenSingleWindow = nil
             updateMask(table)
+            reportBrowseTime(in: table)
         }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let table = gestureRecognizer.view as? UITableView else { return true }
@@ -806,5 +831,6 @@ private final class SubtitleReadingCell: UITableViewCell {
         bloom.bounds = caption.bounds
         bloom.layer.anchorPoint = caption.layer.anchorPoint
         bloom.layer.position = caption.layer.position
+
     }
 }

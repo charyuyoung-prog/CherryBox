@@ -4,6 +4,84 @@ import SwiftData
 /// 导入和库存更新保存音轨元数据；日常展示只读取数据库中的身份、时长与顺序。
 @MainActor
 enum TrackStore {
+    /// 仅在用户选择本地缺失相关筛选时检查，读取纯值快照，不改媒体或档案。
+    static func localAudioMatches(in works: [Work], missingOnly: Bool) async throws -> Set<UUID> {
+        let snapshot = works.compactMap { work -> LocalAudioSnapshot? in
+            guard !work.isDeleted, missingOnly || work.openListSource == nil else { return nil }
+            return LocalAudioSnapshot(id: work.id, directory: work.mediaDirectory, archive: work.overviewArchive,
+                                      excluded: work.excludedAudioPaths, audioCount: work.audioCount,
+                                      tracks: work.localTracks.map { (id: $0.id, path: $0.relativePath) })
+        }
+        let worker = Task.detached(priority: .utility) {
+            var matches: Set<UUID> = []
+            for work in snapshot {
+                try Task.checkCancellation()
+                let availability = try work.availability()
+                if missingOnly ? availability.missing : !availability.available { matches.insert(work.id) }
+            }
+            return matches
+        }
+        return try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+    }
+
+    private nonisolated struct LocalAudioSnapshot: Sendable {
+        let id: UUID
+        let directory: String
+        let archive: Data?
+        let excluded: Data?
+        let audioCount: Int
+        let tracks: [(id: UUID, path: String)]
+
+        func availability() throws -> (available: Bool, missing: Bool) {
+            let scope = WorkMetadataArchive.read(archive)
+            let hidden = Set(excluded.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? [])
+            let mappings = scope?.audioFilePaths ?? [:]
+            let inventory = scope?.mediaAudioDurations
+            let recorded = tracks.filter { !hidden.contains($0.path) }
+            guard !directory.isEmpty, let root = try? WorkFiles.url(for: directory) else {
+                return (false, !recorded.isEmpty || audioCount > 0)
+            }
+            var available = false, missing = false
+            var represented: Set<String> = []
+            for track in tracks {
+                try Task.checkCancellation()
+                let url = try? WorkFiles.audioFileURL(path: track.path, id: track.id, mappings: mappings, in: root)
+                let relativePath = url.flatMap { $0.path.hasPrefix(root.path + "/") ? String($0.path.dropFirst(root.path.count + 1)) : nil }
+                let source = mappings[track.path] ?? relativePath ?? track.path
+                if !source.isEmpty { represented.insert(source) }
+                guard inventory == nil || inventory?[source] != nil else { continue }
+                if let url, Self.isAudioFile(url) { available = true }
+                else if !hidden.contains(track.path) { missing = true }
+            }
+            let indexedAudio = (inventory.map { Array($0.keys) } ?? scope?.mediaFiles ?? []).filter {
+                WorkFiles.playableExtensions.contains(($0 as NSString).pathExtension.lowercased())
+                    && WorkPresentation.includesMedia($0, singleFile: scope?.singleMediaFile)
+            }
+            for path in indexedAudio where !represented.contains(path) {
+                try Task.checkCancellation()
+                if let url = try? WorkFiles.sourceFileURL(for: path, in: root), Self.isAudioFile(url) {
+                    available = true
+                } else if !hidden.contains(path) {
+                    missing = true
+                }
+            }
+            if tracks.isEmpty, indexedAudio.isEmpty, inventory == nil {
+                let usage = try? WorkMediaUsage.scan(root: root, directOnly: scope?.directMediaOnly == true)
+                let count = usage?.files.filter {
+                    $0.isPlayableTrack && WorkPresentation.includesMedia($0.path, singleFile: scope?.singleMediaFile)
+                }.count ?? 0
+                available = count > 0
+                missing = count < audioCount
+            }
+            return (available, missing)
+        }
+
+        private static func isAudioFile(_ url: URL) -> Bool {
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return false }
+            return values.isRegularFile == true && values.isSymbolicLink != true
+        }
+    }
+
     static func loadPresentation(for work: Work, context: ModelContext, includingRemoved: Bool = false,
                                  selectedTracks: [Track]? = nil, readsCurrentFiles: Bool = false,
                                  archiveOnly: Bool = false) async throws -> WorkPresentation {

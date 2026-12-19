@@ -66,6 +66,8 @@ import SwiftData
         // 导入已有原生流程会在同卷暂存一份；预留两倍空间，整批完整后再接入。
         if let capacity, total > max(0, capacity - 100 * 1024 * 1024) / 2 { throw CocoaError(.fileWriteOutOfSpace) }
         let stage = cache.appendingPathComponent("OpenListSelection-" + UUID().uuidString)
+        StorageStagingActivity.begin(stage)
+        defer { StorageStagingActivity.end(stage) }
         try manager.createDirectory(at: stage, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: stage) }
         for (index, file) in files.enumerated() {

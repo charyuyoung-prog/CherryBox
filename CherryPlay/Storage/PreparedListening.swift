@@ -9,12 +9,13 @@ import SwiftData
     }
     private let state = ObservedPreparation([UUID: Value]())
     var values: [UUID: Value] { state.value }
-    func connect(_ works: [Work]) {
+    var preparationCount: Int { state.preparationCount }
+    func connect(_ works: [Work], range: RosterDateRange = RosterDateRange()) {
         state.connect {
             var values: [UUID: Value] = [:]
             for work in works where !work.isDeleted {
-                let history = WorkListeningStore.history(work, includesDays: false)
-                values[work.id] = Value(seconds: history.seconds, lastListened: history.lastListened)
+                let history = WorkListeningStore.history(work, includesDays: range.isActive)
+                values[work.id] = Value(seconds: range.isActive ? range.seconds(in: history.days) : history.seconds, lastListened: history.lastListened)
             }
             return values
         }

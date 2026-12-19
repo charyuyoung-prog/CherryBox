@@ -118,7 +118,7 @@ struct WorkTrackOrderEditor: View {
                 .font(.subheadline).textCase(nil)
                 .background { AppAtmosphere() }
                 .foregroundStyle(theme.palette.primaryText)
-                .navigationTitle("编辑清单与顺序").navigationBarTitleDisplayMode(.inline)
+                .styledNavigationTitle("编辑清单与顺序")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {

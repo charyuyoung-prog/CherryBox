@@ -28,13 +28,18 @@ struct RecentPlaybackView: View {
     private var tracks: [Track]
     @AppStorage(BrowsePageSettings.key) private var itemsPerPage = 12
     @Environment(\.modelContext) private var context
+    @Environment(LibraryNavigation.self) private var navigation
     @Environment(\.appTheme) private var theme
+    @Environment(\.usesPlayerPanelGlass) private var usesPlayerPanelGlass
     @Environment(PlaybackStore.self) private var player
     @AppStorage("collections.recentSection") private var section: RecentPlaybackSection = .works
     @AppStorage("collections.recentProgress") private var progress: RecentPlaybackProgress = .all
     @AppStorage("collections.recentDescending") private var descending = true
+    @State private var searchIndex = ObservedPreparation([UUID: String]())
     @State private var information: [UUID: LibraryWorkInfo] = [:]
     @State private var destinationTrack: Track?
+    @State private var trackOptionsID: UUID?
+    @State private var pendingDestinationTrack: Track?
     @State private var message: String?
     @State private var feedback: String?
     @State private var working = false
@@ -42,18 +47,25 @@ struct RecentPlaybackView: View {
     @State private var showingSort = false
     @State private var showingFilters = false
 
+    private struct SearchInput: Equatable {
+        let section: RecentPlaybackSection
+        let ids: [UUID]
+        let enabled: Bool
+    }
+
     @State private var currentPage = 1
     var body: some View {
         let recent = RecentPlaybackRecords(tracks: tracks)
         let recentTracks = recent.tracks
         let recentWorks = recent.works
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matchingTracks = recentTracks.filter {
-            matchesProgress([$0]) && (query.isEmpty || $0.relativePath.localizedStandardContains(query)
-                || ($0.work?.displayTitle.localizedStandardContains(query) ?? false))
+            matchesProgress([$0]) && (needle.isEmpty || $0.relativePath.localizedStandardContains(needle)
+                || searchIndex.value[$0.id]?.localizedStandardContains(needle) == true)
         }
         let matchingWorks = recentWorks.filter {
             (progress == .all || matchesProgress(WorkVisibility.visibleTracks(in: $0)))
-                && (query.isEmpty || $0.displayTitle.localizedStandardContains(query))
+                && (needle.isEmpty || searchIndex.value[$0.id]?.localizedStandardContains(needle) == true)
         }
         let visibleTracks = descending ? matchingTracks : Array(matchingTracks.reversed())
         let visibleWorks = descending ? matchingWorks : Array(matchingWorks.reversed())
@@ -103,14 +115,7 @@ struct RecentPlaybackView: View {
                             CollectionMediaCard(cover: track.work.flatMap { information[$0.id]?.cover },
                                                 trackID: track.id, play: { play(track) }) {
                                 CollectionTrackLabel(track: track, showsArtwork: false)
-                                Menu {
-                                    Button("添加到播放列表", systemImage: "music.note.list") { destinationTrack = track }
-                                    Button("添加到稍后再听", systemImage: "text.badge.plus") { enqueue(track) }
-                                    if let work = track.work {
-                                        NavigationLink(value: LibraryRoute.work(work.id)) { Label("前往作品", systemImage: "square.stack") }
-                                    }
-                                } label: { RosterToolIcon(symbol: "ellipsis", subdued: true) }
-                                    .disabled(working).accessibilityLabel("音轨选项")
+                                trackOptions(track)
                             }.disabled(working)
                         }
                     }
@@ -119,6 +124,12 @@ struct RecentPlaybackView: View {
             }
         }
         .browsePageTransition(page: currentPage, returnToTop: onPageChange)
+        .prepareObserved(searchIndex, input: SearchInput(section: section,
+            ids: needle.isEmpty ? [] : (section == .works ? recentWorks.map(\.id) : recentTracks.map(\.id)), enabled: !needle.isEmpty)) { [recentWorks, recentTracks, section, enabled = !needle.isEmpty] in
+            guard enabled else { return [:] }
+            return section == .works ? CollectionSearch.index(works: recentWorks)
+                : CollectionSearch.index(works: [], tracks: recentTracks)
+        }
         .onChange(of: section) { currentPage = 1 }
         .onChange(of: itemsPerPage) { currentPage = 1 }
         .onChange(of: query) { currentPage = 1 }
@@ -132,7 +143,10 @@ struct RecentPlaybackView: View {
             guard !Task.isCancelled else { return }
             information = loaded.information
         }
-        .sheet(item: $destinationTrack) { TrackDestinationPicker(track: $0) }
+        .sheet(item: $destinationTrack) { track in
+            TrackDestinationPicker(track: track)
+                .modifier(PlayerSheetBackground(enabled: usesPlayerPanelGlass))
+        }
         .alert("最近播放", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("好", role: .cancel) { message = nil }
         } message: { Text(message ?? "") }
@@ -140,6 +154,45 @@ struct RecentPlaybackView: View {
         .task(id: feedback) {
             guard feedback != nil else { return }
             do { try await Task.sleep(for: .seconds(2)); feedback = nil } catch { }
+        }
+    }
+
+    private func trackOptions(_ track: Track) -> some View {
+        let presented = Binding(
+            get: { trackOptionsID == track.id },
+            set: { visible in
+                if visible { trackOptionsID = track.id }
+                else if trackOptionsID == track.id { trackOptionsID = nil }
+            }
+        ).transaction(playerPopupTransaction)
+        return Button { presented.wrappedValue = true } label: {
+            RosterToolIcon(symbol: "ellipsis", subdued: true)
+        }
+        .buttonStyle(.plain)
+        .disabled(working)
+        .accessibilityLabel("音轨选项")
+        .popover(isPresented: presented, arrowEdge: .top) {
+            CompactOptionPopover(rowCount: track.work == nil ? 2 : 3, width: 180) {
+                CompactOptionRow(title: "添加到播放列表", symbol: "music.note.list") {
+                    pendingDestinationTrack = track
+                    presented.wrappedValue = false
+                }
+                CompactOptionRow(title: "添加到稍后再听", symbol: "text.badge.plus") {
+                    presented.wrappedValue = false
+                    enqueue(track)
+                }
+                if let work = track.work {
+                    CompactOptionRow(title: "前往作品", symbol: "square.stack") {
+                        presented.wrappedValue = false
+                        navigation.path.append(.work(work.id))
+                    }
+                }
+            }
+            .onDisappear {
+                guard pendingDestinationTrack?.id == track.id else { return }
+                destinationTrack = pendingDestinationTrack
+                pendingDestinationTrack = nil
+            }
         }
     }
 

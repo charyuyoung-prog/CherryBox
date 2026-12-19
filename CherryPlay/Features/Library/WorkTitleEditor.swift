@@ -93,13 +93,8 @@ struct WorkTitleEditor: View {
                 if isManualCreation { HomeAtmosphere() } else { AppAtmosphere() }
             }.foregroundStyle(theme.palette.primaryText)
             .tint(theme.palette.accent)
-            .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle(onCreated == nil ? "编辑作品名称" : (audioURLs.isEmpty ? "手动建档" : "从音频建立作品"))
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Text(onCreated == nil ? "编辑作品名称" : (audioURLs.isEmpty ? "手动建档" : "从音频建立作品"))
-                        .font(isManualCreation ? .system(size: 20, weight: .semibold) : .headline)
-                        .foregroundStyle(isManualCreation && theme != .day ? Color.primary : theme.palette.primaryText)
-                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button { focusedField = nil; dismiss() } label: {
                         if isManualCreation { toolbarIcon("xmark") } else { Text("取消") }
@@ -467,13 +462,9 @@ private struct ManualWorkCVPicker: View {
             .font(.system(size: 16, weight: .regular))
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("手动建档")
             .onAppear { if !loaded { draft = selection; loaded = true } }
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Text("手动建档").font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(theme == .day ? theme.palette.primaryText : Color.primary)
-                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button { focusedField = nil; dismiss() } label: { toolbarIcon("xmark") }
                         .accessibilityLabel("取消").accessibilityIdentifier("workdraft.cv.cancel")

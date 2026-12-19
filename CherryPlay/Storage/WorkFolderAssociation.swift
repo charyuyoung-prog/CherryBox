@@ -256,7 +256,7 @@ import AVFoundation
             }
         }
     }
-    static func apply(_ checked: Checked, work: Work, context: ModelContext, recordMode: TrackRecordInheritance = .add, recordTitle: String? = nil, beforeUpdating: (() throws -> Void)? = nil) async throws -> String? {
+    static func apply(_ checked: Checked, work: Work, context: ModelContext, recordMode: TrackRecordInheritance = .add, recordTitle: String? = nil, preservesArchivedArtwork: Bool = false, beforeUpdating: (() throws -> Void)? = nil) async throws -> String? {
         let preview = checked.preview
         guard Set(checked.mappings.keys) == Set(preview.rows.map(\.path)),
               !preview.rematchingTrack || checked.files.count == 1,
@@ -291,9 +291,12 @@ import AVFoundation
                 let change = try ScanFolderStore.shared.choose(preview.source, selecting: false)
                 binding = change.selection.binding("")
             }
-            let refreshed = try WorkSourceRefresh.prepare(owner: preview.input.id, directory: binding,
-                archive: WorkMetadataArchive.read(preview.input.archive) ?? WorkMetadataArchive(WorkOverview()),
-                source: preview.sourceOverview, files: preview.files.map(\.path))
+            var archive = WorkMetadataArchive.read(preview.input.archive) ?? WorkMetadataArchive(WorkOverview())
+            if preservesArchivedArtwork, archive.legacyImageDirectory == nil, BackupManifest.mediaPath(preview.input.directory) {
+                archive.legacyImageDirectory = preview.input.directory
+            }
+            let refreshed = try WorkSourceRefresh.prepare(owner: preview.input.id, directory: binding, archive: archive,
+                source: preview.sourceOverview, files: preview.files.map(\.path), preservesArchivedArtwork: preservesArchivedArtwork)
             return (binding, refreshed)
         }
         let prepared = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })

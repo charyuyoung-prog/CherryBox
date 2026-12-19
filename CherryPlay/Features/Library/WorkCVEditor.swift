@@ -122,9 +122,8 @@ private struct WorkContributorEditor: View {
             .textCase(nil).listSectionSpacing(16)
             .scrollContentBackground(.hidden).background { AppAtmosphere() }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("管理" + label)
             .toolbar {
-                ToolbarItem(placement: .principal) { Text("管理" + label).font(.headline).foregroundStyle(theme.palette.primaryText) }
                 ToolbarItem(placement: .cancellationAction) {
                     Button { task?.cancel(); dismiss() } label: { PageActionSymbol(symbol: "xmark") }.accessibilityLabel("取消")
                 }
@@ -226,8 +225,7 @@ struct ContributorNamePicker: View {
                 }
             }
             .scrollContentBackground(.hidden).background { AppAtmosphere() }.tint(theme.palette.accent)
-            .navigationTitle(choosesExisting ? "选择已有" + label : (name.isEmpty ? "补充" + label : "修改名称"))
-            .navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle(choosesExisting ? "选择已有" + label : (name.isEmpty ? "补充" + label : "修改名称"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { PageActionSymbol(symbol: "xmark") }.accessibilityLabel("取消")

@@ -11,7 +11,7 @@ nonisolated enum WorkSourceRefresh {
     }
 
     static func prepare(owner: UUID, directory: String, archive original: WorkMetadataArchive,
-                        source: WorkOverview, files: [String]) throws -> Prepared {
+                        source: WorkOverview, files: [String], preservesArchivedArtwork: Bool = false) throws -> Prepared {
         try Task.checkCancellation()
         let previous = WorkSalesIdentity.resolve(fields: original.fields.merging(original.userFields ?? [:]) { _, edited in edited }, platform: nil)
         let current = WorkSalesIdentity.resolve(fields: source.fields, platform: nil)
@@ -29,6 +29,7 @@ nonisolated enum WorkSourceRefresh {
         let incoming = WorkMetadataArchive(source)
         archive.trackTags = incoming.trackTags
         archive.isUserUpdate = true
+        if preservesArchivedArtwork { return Prepared(archive: archive, created: []) }
         // 重新关联／主动重读明确采用新来源图片；个人名片的自定义照片不在此处修改。
         archive.coverImage = nil
         archive.roleImages = nil

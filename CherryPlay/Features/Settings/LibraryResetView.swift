@@ -42,11 +42,8 @@ struct LibraryResetView: View {
             .frame(maxWidth: .infinity).playbackContentPadding()
         }
         .background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline).navigationBarBackButtonHidden()
+        .styledNavigationTitle("格式化资料库").navigationBarBackButtonHidden()
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text("格式化资料库").font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.palette.primaryText)
-            }
             ToolbarItem(placement: .topBarLeading) {
                 Button { dismiss() } label: {
                     PageActionSymbol(symbol: "chevron.left", nightColor: theme.palette.primaryText)

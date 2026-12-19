@@ -3,7 +3,8 @@ import SwiftData
 
 struct WorkStatisticsBatchEditor: View {
     private enum Field: String, CaseIterable, Identifiable {
-        case circle = "社团", cv = "CV", price = "购入价", officialPrice = "DLsite原价", purchased = "购入日期", released = "发售日期"
+        case circle = "社团", cv = "CV", price = "购入价", officialPrice = "DLsite原价"
+        case purchased = "购入日期", released = "发售日期", custom = "自定义项目"
 
         var id: Self { self }
         var key: String { self == .officialPrice ? DLsiteMetadataDraft.officialPriceField : WorkInfoEditing.key(rawValue) }
@@ -16,11 +17,11 @@ struct WorkStatisticsBatchEditor: View {
             }
         }
 
-        func currentValue(in row: WorkPickerRow) -> String {
+        func currentValue(in row: WorkPickerRow, key: String) -> String {
             switch self {
             case .circle: row.circle
             case .cv: row.actors
-            default: row.statisticsFields[key] ?? ""
+            default: row.infoFields[key] ?? ""
             }
         }
     }
@@ -35,6 +36,7 @@ struct WorkStatisticsBatchEditor: View {
     @Environment(\.modelContext) private var context
     @State private var field: Field = .circle
     @State private var text = ""
+    @State private var customName = ""
     @State private var onlyMissing = false
     @State private var date = Date.now
     @State private var replaceExisting = false
@@ -62,13 +64,24 @@ struct WorkStatisticsBatchEditor: View {
         works
     }
 
+    private var fieldKey: String {
+        field == .custom ? WorkInfoEditing.key(customName) : field.key
+    }
+
     private var visibleRows: [WorkPickerRow]? {
         guard onlyMissing else { return matches }
-        return matches?.filter { field.currentValue(in: $0).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let key = fieldKey
+        return matches?.filter { field.currentValue(in: $0, key: key).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     private var value: String {
         field.isDate ? ListeningHistory.key(date) : text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canSave: Bool {
+        guard saving == nil else { return false }
+        if membershipName != nil { return selected != initialMemberIDs }
+        return !selected.isEmpty && !value.isEmpty && !fieldKey.isEmpty
     }
 
     var body: some View {
@@ -76,6 +89,19 @@ struct WorkStatisticsBatchEditor: View {
         return List {
             editor
             Section {
+                HStack(spacing: 12) {
+                    Text("已选 \(selected.count) 部")
+                        .foregroundStyle(theme.palette.secondaryText)
+                    Spacer(minLength: 0)
+                    Button("全选") { selected.formUnion((rows ?? []).map(\.id)) }
+                        .buttonStyle(.bordered).clipShape(Capsule())
+                        .accessibilityLabel("全选当前结果")
+                        .disabled(rows?.isEmpty != false)
+                    Button("清空") { selected.removeAll() }
+                        .buttonStyle(.bordered).clipShape(Capsule())
+                        .accessibilityLabel("清空所选作品")
+                        .disabled(selected.isEmpty)
+                }
                 if rows == nil { ProgressView() }
                 else if rows?.isEmpty == true { Text(onlyMissing && query.isEmpty ? "没有未填写的作品" : "没有匹配的作品") }
                 ForEach((rows ?? []).movingToFront { selected.contains($0.id) }) { row in
@@ -83,25 +109,23 @@ struct WorkStatisticsBatchEditor: View {
                 }
             } header: {
                 HStack {
-                    Text("已选 \(selected.count) 部")
+                    Text("作品")
                     Spacer(minLength: 0)
-                    Toggle("仅未填写", isOn: $onlyMissing)
-                        .fixedSize()
-                        .accessibilityLabel("仅显示未填写")
-                    Button("全选") { selected.formUnion((rows ?? []).map(\.id)) }
-                        .buttonStyle(.bordered).clipShape(Capsule())
-                        .disabled(rows?.isEmpty != false)
-                    Button("清空") { selected.removeAll() }
-                        .buttonStyle(.bordered).clipShape(Capsule())
-                        .disabled(selected.isEmpty)
+                    Button { onlyMissing.toggle() } label: {
+                        Label("仅未填写", systemImage: "line.3.horizontal.decrease.circle")
+                    }
+                    .buttonStyle(.bordered).clipShape(Capsule())
+                    .foregroundStyle(onlyMissing ? theme.palette.accent : theme.palette.primaryText)
+                    .accessibilityAddTraits(onlyMissing ? .isSelected : [])
                 }
+                .textCase(nil)
             }
         }
         .collectionManagementStyle(theme)
         .contentMargins(.top, 12, for: .scrollContent)
         .searchable(text: $query, prompt: WorkPickerRow.searchPrompt)
-        .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-        .prepareWorkPickerRows(works: candidates, query: $query, matches: $matches)
+        .styledNavigationTitle(title)
+        .prepareWorkPickerRows(works: candidates, query: $query, matches: $matches, includesInfoFields: contributorKind == nil)
         .toolbar {
             if contributorKind != nil {
                 ToolbarItem(placement: .cancellationAction) {
@@ -112,7 +136,7 @@ struct WorkStatisticsBatchEditor: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button { save() } label: { PageActionSymbol(symbol: "checkmark") }
                     .accessibilityLabel("保存")
-                    .disabled((membershipName == nil ? selected.isEmpty || value.isEmpty : selected == initialMemberIDs) || saving != nil)
+                    .disabled(!canSave)
             }
         }
         .disabled(saving != nil)
@@ -121,6 +145,9 @@ struct WorkStatisticsBatchEditor: View {
             date = .now
             replaceExisting = false
             if onlyMissing { selected.removeAll() }
+        }
+        .onChange(of: fieldKey) {
+            if field == .custom && onlyMissing { selected.removeAll() }
         }
         .onChange(of: onlyMissing) { _, enabled in
             if enabled && membershipName == nil { selected.removeAll() }
@@ -150,10 +177,14 @@ struct WorkStatisticsBatchEditor: View {
                         ForEach(Field.allCases) { field in Text(field.rawValue).tag(field) }
                     }
                 }
+                if field == .custom {
+                    TextField("项目名称", text: $customName)
+                        .autocorrectionDisabled()
+                }
                 if field.isDate {
                     DatePicker(field.rawValue, selection: $date, displayedComponents: .date)
                 } else {
-                    TextField(field == .officialPrice ? "金额（pt）" : field.rawValue, text: $text)
+                    TextField(field == .officialPrice ? "金额（pt）" : field == .custom ? "填写内容" : field.rawValue, text: $text)
                         .keyboardType(field == .officialPrice ? .numberPad : field == .price ? .decimalPad : .default)
                         .autocorrectionDisabled()
                 }
@@ -180,7 +211,7 @@ struct WorkStatisticsBatchEditor: View {
     }
 
     private func workRow(_ row: WorkPickerRow) -> some View {
-        let current = field.currentValue(in: row)
+        let current = field.currentValue(in: row, key: fieldKey)
         let checked = selected.contains(row.id)
         return Button {
             if !selected.insert(row.id).inserted { selected.remove(row.id) }
@@ -203,6 +234,7 @@ struct WorkStatisticsBatchEditor: View {
         }
         let selectedIDs = selected
         let target = field
+        let key = fieldKey
         let newValue = value
         let overwrite = replaceExisting
         saving = Task { @MainActor in
@@ -220,7 +252,7 @@ struct WorkStatisticsBatchEditor: View {
                     try ContributorRenameStore.applyBatch(plan, context: context)
                     updated = plan.changes.count
                 } else {
-                    updated = try await WorkInfoEditing.saveStatisticsBatch(key: target.key, value: newValue,
+                    updated = try await WorkInfoEditing.saveStatisticsBatch(key: key, value: newValue,
                                                                            replaceExisting: overwrite, inputs: inputs, in: context)
                 }
                 selected.removeAll()

@@ -18,38 +18,55 @@ nonisolated struct ListeningReviewData: Sendable {
         var days: [String: Double] = [:]
         var trackRanking: [TrackLeader] = []
 
-        init(_ source: Source, onlyDays: Set<String>? = nil) {
+        init(_ source: Source, onlyDays: Set<String>? = nil, includeHistory: Bool = false,
+             comparisonDays: Set<String> = []) {
+            let totalDays = onlyDays.map { $0.union(comparisonDays) }
             let record = WorkListeningRecord.read(source.restoredListening)
-            cumulative = record?.history.seconds ?? 0
-            days = record?.history.days ?? [:]
-            if let onlyDays { days = days.filter { onlyDays.contains($0.key) } }
+            let history = record?.history
+            cumulative = history?.seconds ?? 0
+            days = history?.days ?? [:]
+            var manualTrackSeconds: [UUID: [String: Double]] = [:]
+            for entry in record?.manualEntries ?? [] {
+                guard let id = entry.trackID, let day = entry.day, onlyDays?.contains(day) ?? true else { continue }
+                manualTrackSeconds[id, default: [:]][day, default: 0] += entry.trackSeconds
+            }
+            if let totalDays, !includeHistory { days = days.filter { totalDays.contains($0.key) } }
             for track in source.tracks {
                 let baseline = track.id.flatMap { record?.counters[$0.uuidString] }
                 cumulative += max(0, (track.cumulative.isFinite ? max(0, track.cumulative) : 0) - (baseline?.seconds ?? 0))
-                var trackSeconds = 0.0
-                for day in ListeningHistory.decode(track.days) where day.seconds.isFinite && day.seconds > 0 && (onlyDays?.contains(day.day) ?? true) {
+                var trackDays = track.id.flatMap { manualTrackSeconds[$0] } ?? [:]
+                for day in ListeningHistory.decode(track.days) where day.seconds.isFinite && day.seconds > 0 {
+                    let inPeriod = onlyDays?.contains(day.day) ?? true
+                    guard inPeriod || includeHistory || comparisonDays.contains(day.day) else { continue }
                     let seconds = max(0, day.seconds - (baseline?.days[day.day] ?? 0))
                     days[day.day, default: 0] += seconds
                     // 音轨自己的真实按日记录不扣作品总计的恢复基线。
-                    trackSeconds += day.seconds
+                    if inPeriod { trackDays[day.day, default: 0] += day.seconds }
                 }
+                let trackSeconds = trackDays.values.reduce(0) { $0 + max(0, $1) }
                 if let id = track.id, trackSeconds.isFinite, trackSeconds > 0 {
                     trackRanking = ListeningReviewData.rankTracks(trackRanking + [
                         TrackLeader(workID: source.id, trackID: id, seconds: trackSeconds)
                     ])
                 }
             }
+            if let record {
+                let result = record.applyingManual(to: WorkListeningHistory(seconds: cumulative, days: days))
+                cumulative = result.seconds
+                days = result.days.filter { includeHistory || (totalDays?.contains($0.key) ?? true) }
+            }
         }
     }
     /// 在调用方的 context 内冻结值，不把 SwiftData 对象传给计算任务。
-    nonisolated static func monthlySources(in context: ModelContext, excluding excluded: Set<UUID>, including included: Set<UUID>? = nil) throws -> [Source] {
+    nonisolated static func monthlySources(in context: ModelContext, excluding excluded: Set<UUID>, including included: Set<UUID>? = nil, includeHistory: Bool = false) throws -> [Source] {
         let query = FetchDescriptor<Work>(predicate: #Predicate { !$0.isHidden && $0.trashedAt == nil })
         return try context.fetch(query).compactMap { work in
             try Task.checkCancellation()
             guard !excluded.contains(work.id), included?.contains(work.id) ?? true else { return nil }
+            let manualTrackIDs = Set((WorkListeningRecord.read(work.restoredListening)?.manualEntries ?? []).compactMap(\.trackID))
             let tracks = WorkVisibility.visibleTracks(in: work).compactMap { track -> TrackSource? in
-                guard let days = track.listeningDays else { return nil }
-                return TrackSource(cumulative: 0, days: days, id: track.id)
+                guard track.listeningDays != nil || manualTrackIDs.contains(track.id) || (includeHistory && track.playbackSeconds > 0) else { return nil }
+                return TrackSource(cumulative: includeHistory ? track.playbackSeconds : 0, days: track.listeningDays, id: track.id)
             }
             guard !tracks.isEmpty || work.restoredListening != nil else { return nil }
             return Source(id: work.id, tracks: tracks, restoredListening: work.restoredListening)
@@ -68,24 +85,56 @@ nonisolated struct ListeningReviewData: Sendable {
         }.prefix(3))
     }
 
-    /// 月报只保留所选日期的汇总和第一名，不创建全历史回顾对象。
-    @concurrent static func monthlyOverview(
-        sources: [Source], days: Set<String>, excluding excluded: Set<UUID>
-    ) async throws -> (totals: [String: Double], winners: [String: UUID], works: [UUID: Double], workDays: [UUID: Set<String>], tracks: [TrackLeader]) {
+    struct MonthlyWork: Sendable {
+        var seconds = 0.0
+        var days: Set<String> = []
+    }
+
+    struct SummaryTotals: Sendable {
         var totals: [String: Double] = [:]
-        var leaders: [String: (id: UUID, seconds: Double)] = [:]
-        var workTotals: [UUID: Double] = [:]
+        var comparisonSeconds = 0.0
+        var winners: [String: UUID] = [:]
+        var works: [UUID: Double] = [:]
         var workDays: [UUID: Set<String>] = [:]
-        var trackRanking: [TrackLeader] = []
+        var tracks: [TrackLeader] = []
+        var monthlyWorks: [String: [UUID: MonthlyWork]] = [:]
+        var firstWorkDays: [UUID: String] = [:]
+        var listenedWorks: Set<UUID> = []
+        var cumulativeSecondsByWork: [UUID: Double] = [:]
+    }
+
+    @concurrent static func monthlyOverview(
+        sources: [Source], days: Set<String>, excluding excluded: Set<UUID>, includeHistory: Bool = false,
+        comparisonDays: Set<String> = []
+    ) async throws -> SummaryTotals {
+        var result = SummaryTotals()
+        var leaders: [String: (id: UUID, seconds: Double)] = [:]
         var visited = Set<UUID>()
         for source in sources where !excluded.contains(source.id) && visited.insert(source.id).inserted {
             try Task.checkCancellation()
-            let work = WorkTotal(source, onlyDays: days)
-            trackRanking = rankTracks(trackRanking + work.trackRanking)
+            let work = WorkTotal(source, onlyDays: days, includeHistory: includeHistory, comparisonDays: comparisonDays)
+            result.tracks = rankTracks(result.tracks + work.trackRanking)
+            if includeHistory, work.cumulative.isFinite, work.cumulative > 0 {
+                result.listenedWorks.insert(source.id)
+                result.cumulativeSecondsByWork[source.id] = work.cumulative
+            }
             for (day, seconds) in work.days where seconds.isFinite && seconds > 0 {
-                totals[day, default: 0] += seconds
-                workTotals[source.id, default: 0] += seconds
-                workDays[source.id, default: []].insert(day)
+                if comparisonDays.contains(day) { result.comparisonSeconds += seconds }
+                if includeHistory {
+                    result.listenedWorks.insert(source.id)
+                    if day < (result.firstWorkDays[source.id] ?? "9999") {
+                        result.firstWorkDays[source.id] = day
+                    }
+                }
+                guard days.contains(day) else { continue }
+                if includeHistory {
+                    let month = String(day.prefix(7))
+                    result.monthlyWorks[month, default: [:]][source.id, default: MonthlyWork()].seconds += seconds
+                    result.monthlyWorks[month, default: [:]][source.id, default: MonthlyWork()].days.insert(day)
+                }
+                result.totals[day, default: 0] += seconds
+                result.works[source.id, default: 0] += seconds
+                result.workDays[source.id, default: []].insert(day)
                 if let current = leaders[day],
                    current.seconds > seconds || (current.seconds == seconds && current.id.uuidString < source.id.uuidString) {
                     continue
@@ -93,7 +142,8 @@ nonisolated struct ListeningReviewData: Sendable {
                 leaders[day] = (source.id, seconds)
             }
         }
-        return (totals, leaders.mapValues(\.id), workTotals, workDays, trackRanking)
+        result.winners = leaders.mapValues(\.id)
+        return result
     }
 
     let revision = UUID()
@@ -134,15 +184,29 @@ nonisolated struct ListeningReviewData: Sendable {
         }
     }
 
-    @concurrent func secondsByWork(on day: Date) async -> [UUID: Double] {
-        let key = ListeningHistory.key(day)
-        guard dailyTotals[key, default: 0] > 0 else { return [:] }
-        return works.reduce(into: [:]) { result, entry in
-            if let seconds = entry.value.days[key], seconds > 0 {
-                result[entry.key] = seconds
+    struct CalendarRank: Sendable {
+        let workID: UUID
+        let seconds: Double
+    }
+
+    /// 在已有逐作品汇总上一次建立按日排序的索引，日期切换只查当天的结果。
+    @concurrent func calendarRanks() async throws -> [String: [CalendarRank]] {
+        var rankings: [String: [CalendarRank]] = [:]
+        for (id, work) in works {
+            try Task.checkCancellation()
+            for (day, seconds) in work.days where seconds.isFinite && seconds > 0 && dates[day] != nil {
+                rankings[day, default: []].append(CalendarRank(workID: id, seconds: seconds))
             }
         }
+        for day in Array(rankings.keys) {
+            try Task.checkCancellation()
+            rankings[day]?.sort {
+                $0.seconds == $1.seconds ? $0.workID.uuidString < $1.workID.uuidString : $0.seconds > $1.seconds
+            }
+        }
+        return rankings
     }
+
 }
 
 /// 首页与回顾共用逐作品汇总；仅保留最近一次请求的作品，不积累历史范围。

@@ -112,7 +112,7 @@ struct PickTagLibraryView: View {
                 }
                 return PreparedTags(entries: current, options: options, counts: counts)
             }
-            .navigationTitle("管理标签库").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("管理标签库")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("新增标签", systemImage: "plus") { creating = true }
@@ -176,7 +176,7 @@ private struct PickTagLibraryOrderEditor: View {
             .environment(\.editMode, .constant(.active))
             .scrollContentBackground(.hidden).background { AppAtmosphere() }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationTitle("\(categoryTexts.title(category))标签排序").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("\(categoryTexts.title(category))标签排序")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -242,7 +242,7 @@ struct PickTagLibraryEditor: View {
             }
             .background { AppAtmosphere() }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent).buttonStyle(.plain)
-            .navigationTitle(tag == nil ? "新增标签" : "编辑标签").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle(tag == nil ? "新增标签" : "编辑标签")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -339,7 +339,7 @@ struct PickTagCategoryEditor: View {
             }
             .background { AppAtmosphere() }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationTitle("编辑分类").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("编辑分类")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { PageActionSymbol(symbol: "xmark") }

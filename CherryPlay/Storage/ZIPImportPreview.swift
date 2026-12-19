@@ -12,7 +12,7 @@ nonisolated struct ZIPImportPreview: Sendable {
     static func automaticCode(_ overview: WorkOverview, names: [String]) -> String? {
         guard !overview.hasSourceMetadataDocument, overview.codeFromFilename == true,
               let code = WorkSalesIdentity.resolve(fields: overview.fields, platform: nil)?.code,
-              names.contains(where: { WorkSalesIdentity.resolve(fields: ["车牌": $0], platform: nil)?.code == code }) else { return nil }
+              names.contains(where: { filenameCodes($0) == [code] }) else { return nil }
         return code
     }
     var hasCompleteMetadata: Bool {

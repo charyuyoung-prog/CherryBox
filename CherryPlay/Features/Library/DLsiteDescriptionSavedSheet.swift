@@ -55,7 +55,7 @@ struct DLsiteDescriptionSavedSheet: View {
                 guard !Task.isCancelled else { return }
                 imageURLs = loaded.0; roleNames = loaded.1
             }.scrollDismissesKeyboard(.interactively).background { AppAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-                .navigationTitle("归档采集内容").navigationBarTitleDisplayMode(.inline)
+                .styledNavigationTitle("归档采集内容")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) { Button("归档") { save() }.disabled(translating || !draft.sections.contains(where: { $0.destination != nil })) }

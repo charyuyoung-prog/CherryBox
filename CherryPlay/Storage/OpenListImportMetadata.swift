@@ -7,13 +7,15 @@ nonisolated struct OpenListImportMetadata: Sendable {
     var overview: WorkOverview
     var archive: Data { get throws { try WorkMetadataArchive(overview).encoded() } }
     var identity: WorkSalesIdentity? { WorkSalesIdentity.resolve(fields: overview.fields, platform: nil) }
-    func cleanup() { try? FileManager.default.removeItem(at: container) }
+    func cleanup() { StorageStagingActivity.discard(container) }
 
     static func read(client: OpenListClient, source: OpenListSource, files: [OpenListEntry]) async throws -> Self {
         let cache = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         let container = cache.appendingPathComponent("OpenListMetadata-" + UUID().uuidString, isDirectory: true)
         let directory = container.appendingPathComponent("work", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        StorageStagingActivity.begin(container)
+        do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        catch { StorageStagingActivity.end(container); throw error }
         do {
             let documents = files.filter { WorkPresentation.isMetadataDocument(URL(fileURLWithPath: $0.name)) }
                 .sorted { left, right in
@@ -28,7 +30,7 @@ nonisolated struct OpenListImportMetadata: Sendable {
             }
             let overview = try await parse(directory: directory, source: source, files: files)
             return Self(container: container, directory: directory, overview: overview)
-        } catch { try? FileManager.default.removeItem(at: container); throw error }
+        } catch { StorageStagingActivity.discard(container); throw error }
     }
 
     /// 图片失败不阻断音轨建档；返回未同步的相对路径和原因供结束页统一核对。

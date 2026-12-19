@@ -2,6 +2,8 @@ import SwiftUI
 
 /// 与首页一致的静态氛围光，为玻璃提供粉、酒红与暖金色的透射背景。
 struct AppAtmosphere: View {
+    static let nightVioletBloom = Color(red: 0.32, green: 0.30, blue: 0.55)
+
     @Environment(\.appTheme) private var theme
 
     var body: some View {
@@ -21,7 +23,7 @@ struct AppAtmosphere: View {
                                    startPoint: .top, endPoint: .bottom)
                     RadialGradient(colors: [Color(red: 0.28, green: 0.30, blue: 0.48).opacity(0.16), .clear],
                                    center: UnitPoint(x: 1.05, y: 0.4), startRadius: 0, endRadius: radius)
-                    RadialGradient(colors: [Color(red: 0.32, green: 0.30, blue: 0.55).opacity(0.24), .clear],
+                    RadialGradient(colors: [Self.nightVioletBloom.opacity(0.24), .clear],
                                    center: UnitPoint(x: -0.1, y: 0.45), startRadius: 0, endRadius: radius)
                     VioletNightBackground.subtleOverlay
                 }

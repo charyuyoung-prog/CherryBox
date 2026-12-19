@@ -10,6 +10,7 @@ struct CompactOptionPopover<Content: View>: View {
     var fitsHost = false
     @ViewBuilder let content: () -> Content
     @Environment(\.appTheme) private var theme
+    @Environment(\.usesNeutralPlayerControls) private var usesNeutralPlayerControls
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 44
@@ -22,7 +23,7 @@ struct CompactOptionPopover<Content: View>: View {
                height: fitsHost ? nil : min(max(minimumHeight, CGFloat(rowCount) * rowHeight + CGFloat(dividerCount) * 11 + 12),
                                             verticalSizeClass == .compact ? 230 : 420))
         .font(font)
-        .foregroundStyle(theme.palette.primaryText)
+        .foregroundStyle(usesNeutralPlayerControls ? DaytimePlayerColors.coverPrimaryInk : theme.palette.primaryText)
         .buttonStyle(.plain)
         .presentationCompactAdaptation(.popover)
     }
@@ -56,4 +57,16 @@ struct CompactOptionRow: View {
 
 struct CompactOptionDivider: View {
     var body: some View { Divider().padding(.vertical, 5) }
+}
+
+extension View {
+    /// 让弹窗过渡附着于透明锚点，工具栏图标由自己的按钮绘制。
+    func compactOptionPopoverAnchor<Content: View>(isPresented: Binding<Bool>,
+                                                    @ViewBuilder content: @escaping () -> Content) -> some View {
+        background {
+            Color.clear
+                .allowsHitTesting(false)
+                .popover(isPresented: isPresented, attachmentAnchor: .point(.bottom), arrowEdge: .top, content: content)
+        }
+    }
 }

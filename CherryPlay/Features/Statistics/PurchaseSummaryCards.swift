@@ -72,3 +72,30 @@ private struct StatisticsMetricCard: View {
             .accessibilityElement(children: .combine)
     }
 }
+
+/// 收听及消费回顾使用一致的三行指标卡。
+struct ReviewDetailMetricCard: View {
+    let title: String
+    let value: String
+    let detail: String
+    @Environment(\.appTheme) private var theme
+
+    init(_ title: String, value: String, detail: String) {
+        self.title = title
+        self.value = value
+        self.detail = detail
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.caption).foregroundStyle(theme.palette.secondaryText)
+            Text(value).font(.system(.title2, design: .rounded).weight(.semibold)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.65)
+            Text(detail).font(.caption2).foregroundStyle(theme.palette.secondaryText)
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .homeGlass(radius: 16)
+        .accessibilityElement(children: .combine)
+    }
+}

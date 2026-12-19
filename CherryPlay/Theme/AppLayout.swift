@@ -14,6 +14,7 @@ nonisolated enum AppLayout {
     static let browserRowSpacing: CGFloat = 16
     static let browserToolDiameter: CGFloat = 40
     static let browserToolHitSize: CGFloat = 52
+    static let browserToolHitWidth: CGFloat = 48
     static var browserToolInset: CGFloat { (browserToolHitSize - browserToolDiameter) / 2 }
     static var browserControlsSpacing: CGFloat { browserRowSpacing - browserToolInset }
     static var browserSecondarySpacing: CGFloat { browserRowSpacing - secondaryCategoryInset }

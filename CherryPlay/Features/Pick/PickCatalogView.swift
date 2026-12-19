@@ -15,6 +15,11 @@ struct PickCatalogView: View {
     var onQuickPlay: (([UUID]) -> Void)? = nil
     var query = ""
     var rosterMode: LibraryDisplayMode? = nil
+    var dateRange = RosterDateRange()
+    var onDateFilter: (() -> Void)? = nil
+    var workInformation: [UUID: LibraryWorkInfo] = [:]
+    var workScopeIDs: Set<UUID>? = nil
+    var roleCVFilter: String? = nil
     var favoritesOnly = false
     var favoriteFilter: Binding<Bool>? = nil
     var rosterTags: Binding<[PickTagCategory: Set<String>]> = .constant([:])
@@ -60,13 +65,28 @@ struct PickCatalogView: View {
         let seconds = sort == .listening ? preparedListening.values.mapValues(\.seconds) : [:]
         let imported = sort == .imported ? Dictionary(works.map { ($0.id, $0.importedAt) }, uniquingKeysWith: { first, _ in first }) : [:]
         let listened = sort == .lastListened ? preparedListening.values.compactMapValues(\.lastListened) : [:]
-        return Dictionary(visibleEntries.map { ($0.id, PickRosterBrowsing.metric(workIDs: $0.workIDs, prices: prices, seconds: seconds,
+        return Dictionary(visibleEntries.map { ($0.id, PickRosterBrowsing.metric(workIDs: periodWorkIDs($0), prices: prices, seconds: seconds,
             imported: imported, listened: listened)) }, uniquingKeysWith: { first, _ in first })
+    }
+    private func periodWorkIDs(_ entry: PickEntry) -> [UUID] {
+        var ids = workScopeIDs.map { scope in entry.workIDs.filter { scope.contains($0) } } ?? entry.workIDs
+        if let cv = roleCVFilter, !entry.sources.isEmpty {
+            let creditedIDs = Set(entry.sources.filter { WorkCV.split($0.actor).contains(cv) }.map(\.id))
+            ids = ids.filter { creditedIDs.contains($0) }
+        }
+        guard dateRange.isActive else { return ids }
+        if rosterSort.wrappedValue == .listening {
+            return ids.filter { (preparedListening.values[$0]?.seconds ?? 0) > 0 }
+        }
+        if rosterSort.wrappedValue == .price {
+            return ids.filter { dateRange.matches(workInformation[$0]?.purchased) }
+        }
+        return ids
     }
     private func filteredEntries(from visibleEntries: [PickEntry], metrics: [String: PickRosterMetric]) -> [PickEntry] {
         let entries = tag.map { PickTags.matching(visibleEntries, tag: $0) } ?? visibleEntries
         let matching = entries.filter {
-            PickRosterBrowsing.matches($0, query: query, selections: rosterTags.wrappedValue, favoritesOnly: favoritesOnly)
+            (!dateRange.isActive || !periodWorkIDs($0).isEmpty) && PickRosterBrowsing.matches($0, query: query, selections: rosterTags.wrappedValue, favoritesOnly: favoritesOnly)
         }
         guard rosterMode != nil else { return matching }
         let sort = rosterSort.wrappedValue
@@ -76,7 +96,14 @@ struct PickCatalogView: View {
     var body: some View {
         // 同一次构建只合并人物、汇总指标和排序一次；下一次数据更新仍实时计算。
         let visibleEntries = self.visibleEntries
-        let scopedEntries = audioMatchingWorkIDs.map { ids in visibleEntries.filter { !ids.isDisjoint(with: $0.workIDs) } } ?? visibleEntries
+        let scopeEntries = workScopeIDs.map { ids in visibleEntries.filter { !ids.isDisjoint(with: $0.workIDs) } } ?? visibleEntries
+        let creditedEntries = roleCVFilter.map { cv in scopeEntries.filter { entry in
+            if entry.sources.isEmpty { return entry.creditedActors.contains(cv) }
+            return entry.sources.contains { source in
+                (workScopeIDs?.contains(source.id) ?? true) && WorkCV.split(source.actor).contains(cv)
+            }
+        } } ?? scopeEntries
+        let scopedEntries = audioMatchingWorkIDs.map { ids in creditedEntries.filter { !ids.isDisjoint(with: $0.workIDs) } } ?? creditedEntries
         let needsMetrics = rosterMode != nil && rosterSort.wrappedValue.requiresMetrics
         let metrics = needsMetrics ? metrics(for: scopedEntries) : [:]
         let filtered = filteredEntries(from: scopedEntries, metrics: metrics)
@@ -89,7 +116,7 @@ struct PickCatalogView: View {
                 PickRosterControls(entries: scopedEntries, selections: rosterTags, sort: rosterSort,
                     descending: rosterDescending, randomSeed: randomSeed, count: loading ? nil : filtered.count,
                     favoritesOnly: favoritesOnly, toggleFavorites: favoriteFilter.map { binding in { binding.wrappedValue.toggle() } },
-                    query: query, audioFilter: audioFilter)
+                    query: query, audioFilter: audioFilter, dateRange: dateRange, onDateFilter: onDateFilter)
                     .zIndex(1)
             }
 
@@ -132,10 +159,13 @@ struct PickCatalogView: View {
         .onChange(of: audioFilter) { currentPage = 1 }
         .onChange(of: rosterTags.wrappedValue) { currentPage = 1 }
         .onChange(of: rosterSort.wrappedValue) { currentPage = 1 }
+        .onChange(of: dateRange) { currentPage = 1 }
+        .onChange(of: workScopeIDs) { currentPage = 1 }
         .onChange(of: rosterDescending.wrappedValue) { currentPage = 1 }
         .onChange(of: randomSeed.wrappedValue) { currentPage = 1 }
         .onChange(of: filtered.map(\.id)) { currentPage = min(currentPage, page.count) }
-        .prepareListening(preparedListening, works: rosterSort.wrappedValue == .listening || rosterSort.wrappedValue == .lastListened ? works : [])
+        .prepareListening(preparedListening, works: rosterSort.wrappedValue == .listening || rosterSort.wrappedValue == .lastListened ? works : [],
+                          range: rosterSort.wrappedValue == .listening ? dateRange : RosterDateRange())
         .preparePeople(sharedPeople == nil ? preparedPeople : nil, automatic: entries, sources: sources, profiles: profiles)
         .task(id: sourceRequest) {
             guard preparedCatalog == nil else { return }
@@ -197,12 +227,12 @@ struct PickCatalogView: View {
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
         .highPriorityGesture(
-            LongPressGesture().onEnded { [workIDs = entry.workIDs] _ in onQuickPlay?(workIDs) },
+            LongPressGesture().onEnded { [workIDs = periodWorkIDs(entry)] _ in onQuickPlay?(workScopeIDs.map { scope in workIDs.filter { scope.contains($0) } } ?? workIDs) },
             including: onQuickPlay == nil ? .none : .all
         )
         .accessibilityActions {
             if let onQuickPlay {
-                Button("快速播放") { [workIDs = entry.workIDs] in onQuickPlay(workIDs) }
+                Button("快速播放") { [workIDs = periodWorkIDs(entry)] in onQuickPlay(workScopeIDs.map { scope in workIDs.filter { scope.contains($0) } } ?? workIDs) }
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -248,8 +278,20 @@ struct PickCatalogView: View {
         let request = FetchDescriptor<Work>(
             predicate: #Predicate { workIDs.contains($0.id) && !$0.isHidden && $0.trashedAt == nil },
             sortBy: [SortDescriptor(\Work.importedAt, order: .reverse), SortDescriptor(\Work.id)])
-        return try context.fetch(request).filter { !$0.isDeleted }
-            .map { WorkChoice(id: $0.id, title: $0.displayTitle) }
+        let prepared = try context.fetch(request).filter { !$0.isDeleted }.map { work in
+            var overview = WorkOverview()
+            if let archive = WorkMetadataArchive.read(work.overviewArchive) {
+                overview.fields = archive.fields
+                overview.userFields = archive.userFields
+            }
+            return (choice: WorkChoice(id: work.id, title: work.displayTitle),
+                    released: LibraryWorkInfo.releaseDate(in: overview), imported: work.importedAt)
+        }
+        return prepared.sorted {
+            if $0.released != $1.released { return ($0.released ?? .distantFuture) < ($1.released ?? .distantFuture) }
+            if $0.imported != $1.imported { return $0.imported < $1.imported }
+            return $0.choice.id.uuidString < $1.choice.id.uuidString
+        }.map(\.choice)
     }
 
     static func play(_ workID: UUID, resumes: Bool, player: PlaybackStore, context: ModelContext) async -> String? {

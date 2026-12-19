@@ -161,6 +161,18 @@ nonisolated enum ListeningHistory {
         return hoursMinutes(seconds)
     }
 
+    /// 回顾页面统一使用 h／min，老页面继续使用原来的紧凑时长。
+    static func reviewDuration(_ seconds: Double, compact: Bool = false) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "0min" }
+        let minutes = Int(min(seconds / 60, Double(Int.max / 2)))
+        guard minutes > 0 else { return "<1min" }
+        let hours = minutes / 60
+        if compact, hours >= 10_000 { return ReviewNumber.compact(Decimal(minutes) / 60) + "h" }
+        if hours == 0 { return "\(minutes)min" }
+        if minutes % 60 == 0 { return "\(hours)h" }
+        return "\(hours)h \(minutes % 60)min"
+    }
+
     static func hoursMinutes(_ seconds: Double, compact: Bool = false) -> String {
         let minutes = seconds.isFinite && seconds > 0 ? Int(min(seconds / 60, Double(Int.max / 2))) : 0
         let hours = minutes / 60

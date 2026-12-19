@@ -80,12 +80,14 @@ extension View {
 private struct PrepareListening: ViewModifier {
     let state: PreparedListening
     let works: [Work]
+    let range: RosterDateRange
+    private struct Input: Equatable { let ids: [UUID]; let range: RosterDateRange }
     func body(content: Content) -> some View {
-        content.task(id: works.map(\.id)) { state.connect(works) }.onDisappear { state.disconnect() }
+        content.task(id: Input(ids: works.map(\.id), range: range)) { state.connect(works, range: range) }.onDisappear { state.disconnect() }
     }
 }
 extension View {
-    func prepareListening(_ state: PreparedListening, works: [Work]) -> some View {
-        modifier(PrepareListening(state: state, works: works))
+    func prepareListening(_ state: PreparedListening, works: [Work], range: RosterDateRange = RosterDateRange()) -> some View {
+        modifier(PrepareListening(state: state, works: works, range: range))
     }
 }

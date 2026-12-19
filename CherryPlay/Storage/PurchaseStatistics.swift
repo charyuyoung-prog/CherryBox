@@ -159,11 +159,13 @@ nonisolated enum PurchaseStatistics {
             return date >= interval.start && date < interval.end
         }
     }
-    static func ranking(_ records: [PurchaseRecord], category: LibraryCategory, sort: PurchaseSort, descending: Bool = true) -> [PurchaseRank] {
+    static func ranking(_ records: [PurchaseRecord], category: LibraryCategory, sort: PurchaseSort, descending: Bool = true,
+                        workTitles: [UUID: String] = [:]) -> [PurchaseRank] {
         var groups: [String: PurchaseRank] = [:]
         for record in unique(records) {
-            for name in record.info.names(for: category) {
-                let key = name.precomposedStringWithCanonicalMapping
+            let names = category == .works ? [workTitles[record.id] ?? "未命名作品"] : record.info.names(for: category)
+            for name in names {
+                let key = category == .works ? record.id.uuidString : name.precomposedStringWithCanonicalMapping
                 if groups[key] == nil { groups[key] = PurchaseRank(id: key, name: name, records: []) }
                 if groups[key]?.records.contains(where: { $0.id == record.id }) == false {
                     groups[key]?.records.append(record)

@@ -62,7 +62,7 @@ struct WorkLegacyCVSheet: View {
                 }
             }
             .tint(theme.palette.accent)
-            .navigationTitle("核对旧人物 CV").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("核对旧人物 CV")
             .onChange(of: recordID) { oldName = ""; assignment = nil }
             .onChange(of: oldName) { assignment = nil }
             .toolbar {

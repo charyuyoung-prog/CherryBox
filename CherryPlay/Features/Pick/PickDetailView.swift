@@ -11,6 +11,7 @@ struct PickDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var preparedPeople = PreparedPeople()
     @State private var preparedListening = PreparedListening()
+    @State private var preparedMonthlyListening = PreparedListening()
     @State private var preparedWorks = PreparedRelatedWorks()
     @State private var confirmsTrash = false
     @Environment(\.showPlayer) private var showPlayer
@@ -26,8 +27,10 @@ struct PickDetailView: View {
     @State private var automaticEntries: [PickEntry] = []
     @State private var information: [UUID: LibraryWorkInfo] = [:]
     @State private var unreadable = 0
-    @State private var purchases: [PurchaseRecord] = []
     @State private var favoriteError: String?
+    @State private var showingProfileMenu = false
+    @State private var pendingProfileMenuAction: ProfileMenuAction?
+    @State private var showingMergeRecords = false
     @State private var editing = false
     @State private var editingTags = false
     @State private var editingPhoto = false
@@ -38,6 +41,10 @@ struct PickDetailView: View {
     @State private var panel: Panel = .introduction
 
     private enum Panel { case works, introduction }
+
+    private enum ProfileMenuAction {
+        case editProfile, editPhoto, editTags, merge, mergeRecords, confirmTrash
+    }
 
     private var profile: PickProfile? { profiles.first { $0.catalogID == entry.id } }
     private var selected: [Work] { preparedWorks.works }
@@ -92,10 +99,13 @@ struct PickDetailView: View {
         }
         .safeAreaInset(edge: .bottom) { if showsMiniPlayer { MiniPlayerView { showPlayer() } } }
         .background { AppAtmosphere() }.foregroundStyle(theme.palette.primaryText)
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+        .styledNavigationTitle("Profile", serif: true)
         .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar { profileToolbar }
+        .navigationDestination(isPresented: $showingMergeRecords) { [targetID = entry.id] in
+            PickMergeRecordsView(targetID: targetID)
+        }
     }
 
     var body: some View {
@@ -122,7 +132,7 @@ struct PickDetailView: View {
                 ScrollView {
                     relatedWorkList(person).padding(20).frame(maxWidth: 750).frame(maxWidth: .infinity)
                 }.background { AppAtmosphere() }.foregroundStyle(theme.palette.primaryText)
-                    .navigationTitle("选择相关作品").navigationBarTitleDisplayMode(.inline)
+                    .styledNavigationTitle("选择相关作品")
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { choosingRelatedWork = false } } }
             }
         }
@@ -134,48 +144,61 @@ struct PickDetailView: View {
             await loadSources()
         }
         .prepareListening(preparedListening, works: selected)
+        .prepareListening(preparedMonthlyListening, works: selected, range: currentMonth)
         .prepareRelatedWorks(preparedWorks, entry: entry, works: works, profiles: profiles)
         .preparePeople(preparedPeople, automatic: automaticEntries.isEmpty ? [entry] : automaticEntries, sources: sources, profiles: profiles)
 
     }
 
     @ToolbarContentBuilder private var profileToolbar: some ToolbarContent {
-            ToolbarItem(placement: .principal) {
-                Text("Profile").font(.system(.title2, design: .serif).weight(.semibold))
-                    .foregroundStyle(theme == .day ? theme.palette.primaryText : Color.primary)
-                    .foregroundStyle(theme.palette.primaryText)
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                showingProfileMenu = true
+            } label: {
+                Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44)
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("编辑人物资料", systemImage: "pencil") { editing = true }
-                    Button("更换人物照片", systemImage: "photo") { editingPhoto = true }
-                    Button("标签管理", systemImage: "tag") { editingTags = true }
-                    Button("归并到已有名片", systemImage: "person.2") { merging = true }
-                    if profiles.contains(where: { $0.mergedIntoCatalogID == entry.id }) {
-                        NavigationLink { [targetID = entry.id] in PickMergeRecordsView(targetID: targetID) } label: { Label("归并记录", systemImage: "doc.text") }
+            .buttonStyle(.plain).accessibilityLabel("人物名片选项")
+            .popover(isPresented: $showingProfileMenu, attachmentAnchor: .point(.bottom), arrowEdge: .top) {
+                let hasMergeRecords = profiles.contains { $0.mergedIntoCatalogID == entry.id }
+                CompactOptionPopover(rowCount: hasMergeRecords ? 6 : 5, width: 190) {
+                    CompactOptionRow(title: "编辑人物资料", symbol: "pencil") { chooseProfileMenuAction(.editProfile) }
+                    CompactOptionRow(title: "更换人物照片", symbol: "photo") { chooseProfileMenuAction(.editPhoto) }
+                    CompactOptionRow(title: "标签管理", symbol: "tag") { chooseProfileMenuAction(.editTags) }
+                    CompactOptionRow(title: "归并到已有名片", symbol: "person.2") { chooseProfileMenuAction(.merge) }
+                    if hasMergeRecords {
+                        CompactOptionRow(title: "归并记录", symbol: "doc.text") { chooseProfileMenuAction(.mergeRecords) }
                     }
-                    Button("移入角色回收站", systemImage: "trash", role: .destructive) { confirmsTrash = true }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .frame(minWidth: 44, minHeight: 44)
-                }.accessibilityLabel("人物名片选项")
+                    CompactOptionRow(title: "移入角色回收站", symbol: "trash") { chooseProfileMenuAction(.confirmTrash) }
+                        .foregroundStyle(.red)
+                }
+                .onDisappear(perform: runProfileMenuAction)
             }
+        }
+    }
+
+    private func chooseProfileMenuAction(_ action: ProfileMenuAction) {
+        pendingProfileMenuAction = action
+        showingProfileMenu = false
+    }
+
+    private func runProfileMenuAction() {
+        guard !showingProfileMenu, let action = pendingProfileMenuAction else { return }
+        pendingProfileMenuAction = nil
+        switch action {
+        case .editProfile: editing = true
+        case .editPhoto: editingPhoto = true
+        case .editTags: editingTags = true
+        case .merge: merging = true
+        case .mergeRecords: showingMergeRecords = true
+        case .confirmTrash: confirmsTrash = true
+        }
     }
 
     private func loadSources() async {
         let loaded = await HomeGreetingCatalog.shared.load(HomeGreetingCatalog.Snapshot.unique(selected), includingInformation: true)
         guard !Task.isCancelled else { return }
-        let worker = Task.detached(priority: .userInitiated) {
-            loaded.sources.compactMap { source -> PurchaseRecord? in
-                guard !Task.isCancelled else { return nil }
-                return PurchaseRecord(id: source.id, overview: source.overview, customCV: source.customCV,
-                    customCVAliases: source.customCVAliases, preparedInformation: loaded.information[source.id])
-            }
-        }
-        let records = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-        guard !Task.isCancelled else { return }
         sources = loaded.sources; information = loaded.information; unreadable = loaded.unreadableSources
-        purchases = records; automaticEntries = loaded.automatic
+        automaticEntries = loaded.automatic
     }
 
     private func introductionPanel(_ person: PickEntry) -> some View {
@@ -344,18 +367,20 @@ struct PickDetailView: View {
         .accessibilityValue(person.isFavorite ? "已添加" : "未添加")
     }
 
+    private var currentMonth: RosterDateRange {
+        let parts = ListeningHistory.calendar.dateComponents([.year, .month], from: .now)
+        return .init(year: parts.year, month: parts.month)
+    }
+
     private var statisticsCard: some View {
-        let ids = Set(selected.map(\.id))
-        let prices = purchases.filter { ids.contains($0.id) }.compactMap(\.price)
-        let loaded = !sources.isEmpty || selected.isEmpty
         let seconds = preparedListening.values.values.reduce(0) { $0 + $1.seconds }
+        let monthlySeconds = preparedMonthlyListening.values.values.reduce(0) { $0 + $1.seconds }
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: typeSize.isAccessibilitySize ? 1 : 2), alignment: .leading, spacing: 16) {
             metric("累计收听") {
                 Text(ListeningHistory.hoursMinutes(seconds)).fixedSize(horizontal: false, vertical: true)
             }
-            metric("累计消费") {
-                purchaseUnit.amountLine(loaded && !prices.isEmpty ? prices.reduce(Decimal.zero, +) : nil,
-                                        missing: loaded ? "未填写" : "—")
+            metric("本月收听") {
+                Text(ListeningHistory.hoursMinutes(monthlySeconds)).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

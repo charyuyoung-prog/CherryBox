@@ -48,17 +48,19 @@ enum PickTrashStore {
              item.customName, item.customActor, item.customFields, item.customIntroduction, item.customTags,
              item.customPhoto, item.silhouette, item.mergedIntoCatalogID)
         }
-        let archives = ([profile] + children).map { ($0, $0.archivedEntryData, $0.detailLayout) }
+        let archives = ([profile] + children).map { ($0, $0.archivedEntryData, $0.detailLayout, $0.pickedListeningCategory) }
         for item in [profile] + children {
             item.permanentlyDeleted = true; item.trashedAt = nil; item.trashName = nil
             item.isFavorite = false; item.sourceWorkID = nil; item.customName = nil; item.customActor = nil
             item.customFields = nil; item.customIntroduction = nil; item.customTags = nil
             item.customPhoto = nil; item.silhouette = nil; item.mergedIntoCatalogID = nil
-            item.archivedEntryData = nil; item.detailLayout = nil
+            item.archivedEntryData = nil; item.detailLayout = nil; item.pickedListeningCategory = nil
         }
         do { try context.save() }
         catch {
-            for (item, archive, layout) in archives { item.archivedEntryData = archive; item.detailLayout = layout }
+            for (item, archive, layout, category) in archives {
+                item.archivedEntryData = archive; item.detailLayout = layout; item.pickedListeningCategory = category
+            }
             for change in changes {
                 let item = change.0
                 item.permanentlyDeleted = change.1; item.trashedAt = change.2; item.trashName = change.3

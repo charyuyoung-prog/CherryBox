@@ -38,6 +38,7 @@ nonisolated struct BackupPickProfile: Codable, Sendable {
     var excludedWorkIDs: Data? = nil
     var catalogID: String
     var isFavorite: Bool? = nil
+    var pickedListeningCategory: String? = nil
     var automaticIdentityName: String? = nil
     var sourceWorkID: UUID?
     var customName: String?
@@ -59,6 +60,7 @@ nonisolated struct BackupWork: Codable, Sendable {
     var officialTitle: String
     var customTitle: String
     var customSynopsis: String? = nil
+    var pickedListeningCategory: String? = nil
     var customCharacters: String? = nil
     var excludedAudioPaths: Data? = nil
     var documentOrganization: Data? = nil
@@ -150,6 +152,10 @@ nonisolated struct BackupPreferences: Codable, Sendable {
         PlaybackDefaultPreferences.playerStyleKey: PlayerStyle.allCases.map(\.rawValue),
         PlaybackDefaultPreferences.subtitleModeKey: [""] + PlaybackSubtitlePreference.allCases.map(\.rawValue),
         "library.displayMode": ["compact", "grid", "list"],
+        "roster.works.displayMode": ["compact", "grid", "list"],
+        "roster.characters.displayMode": ["compact", "grid", "list"],
+        "roster.cv.displayMode": ["compact", "grid", "list"],
+        "roster.circles.displayMode": ["compact", "grid", "list"],
         "library.sort": ["imported", "listened", "title", "released", "purchased"],
         "collections.kind": ["works", "pick", "tracks", "recent"],
         "collections.displayMode": ["compact", "grid", "list"],
@@ -182,6 +188,8 @@ nonisolated struct BackupPreferences: Codable, Sendable {
         strings[HomeModulePreferences.hiddenKey] = HomeModulePreferences.validEncoded(hidden) ? hidden : ""
         let order = defaults.string(forKey: HomeModulePreferences.key) ?? ""
         strings[HomeModulePreferences.key] = HomeModulePreferences.validEncoded(order) ? order : ""
+        let frequent = defaults.string(forKey: HomeFrequentWorksPreferences.key) ?? ""
+        strings[HomeFrequentWorksPreferences.key] = HomeFrequentWorksPreferences.validEncoded(frequent) ? frequent : ""
         let covers = defaults.string(forKey: CategoryCoverPreferences.key) ?? ""
         strings[CategoryCoverPreferences.key] = CategoryCoverPreferences.valid(covers) ? covers : ""
         return Self(booleans: Dictionary(uniqueKeysWithValues: booleanDefaults.map { key, value in
@@ -210,6 +218,7 @@ nonisolated struct BackupPreferences: Codable, Sendable {
                   || ($0.key == HomeGreetingPreferences.key || $0.key == HomeGreetingPreferences.landscapeKey) && HomeGreetingPreferences.validEncoded($0.value)
                   || $0.key == HomeModulePreferences.hiddenKey && HomeModulePreferences.validEncoded($0.value)
                   || $0.key == HomeModulePreferences.key && HomeModulePreferences.validEncoded($0.value)
+                  || $0.key == HomeFrequentWorksPreferences.key && HomeFrequentWorksPreferences.validEncoded($0.value)
                   || $0.key == CategoryCoverPreferences.key && CategoryCoverPreferences.valid($0.value) }) else { throw BackupError.invalid }
     }
     @MainActor func restoreMissing(in defaults: UserDefaults = .standard) {
@@ -236,6 +245,7 @@ nonisolated struct BackupManifest: Codable, Sendable {
     var pickProfiles: [BackupPickProfile]? = nil
     var greetingImages: [BackupGreetingImage]? = nil
     var archiveImages: [BackupArchiveImage]? = nil
+    var omitsImages: Bool? = nil
     var archivesPersonEntries: Bool? = nil
     var singleWorkExport: UUID? = nil
     var tagLibrary: Data? = nil
@@ -246,6 +256,60 @@ nonisolated struct BackupManifest: Codable, Sendable {
         files.map { BackupPayload(archivePath: $0.archivePath, size: $0.size, sha256: $0.sha256) }
         + (greetingImages ?? []).map { BackupPayload(archivePath: $0.archivePath, size: $0.size, sha256: $0.sha256) }
         + (archiveImages ?? []).map { BackupPayload(archivePath: $0.archivePath, size: $0.size, sha256: $0.sha256) }
+    }
+
+    /// 只改导出快照，去除指向本包不携带的图片文件的引用。
+    mutating func omitImageContent() throws {
+        omitsImages = true
+        files = []
+        archiveImages = []
+        greetingImages = []
+        func isImage(_ path: String) -> Bool {
+            ArchiveAssets.imageExtensions.contains((path as NSString).pathExtension.lowercased())
+        }
+        for index in works.indices {
+            if var archive = WorkMetadataArchive.read(works[index].overviewArchive) {
+                archive.coverImage = nil
+                archive.roleImages = nil
+                archive.documentImages = nil
+                archive.imagePaths = nil
+                archive.defaultCoverPath = nil
+                archive.legacyImageDirectory = nil
+                archive.coverFollowingRoleIDs = nil
+                archive.coverSelectionFrozen = nil
+                archive.mediaFiles?.removeAll(where: isImage)
+                archive.dlsiteDescription = archive.dlsiteDescription?.textOnly
+                works[index].overviewArchive = try archive.encoded()
+            }
+            if let data = works[index].documentOrganization {
+                var organization = WorkDocumentOrganization.read(data)
+                organization.order.removeAll(where: isImage)
+                organization.excluded.removeAll(where: isImage)
+                works[index].documentOrganization = try Self.encoder().encode(organization)
+            }
+            works[index].playerArtworkPlacements = nil
+        }
+        if var profiles = pickProfiles {
+            for index in profiles.indices {
+                if PickBuiltinPhoto.read(profiles[index].customPhoto) == nil { profiles[index].customPhoto = nil }
+                if var entry = DetachedPickArchive.read(profiles[index].archivedEntryData) {
+                    entry.coverAsset = nil
+                    entry.sourceImagePath = nil
+                    profiles[index].archivedEntryData = try Self.encoder().encode(entry)
+                }
+            }
+            pickProfiles = profiles
+        }
+        for key in [HomeGreetingPreferences.key, HomeGreetingPreferences.landscapeKey] {
+            guard let value = preferences.strings[key], !value.isEmpty else { continue }
+            var settings = HomeGreetingPreferences.read(value)
+            for index in settings.entries.indices { settings.entries[index].image = nil }
+            if var alternate = settings.alternate {
+                for index in alternate.entries.indices { alternate.entries[index].image = nil }
+                settings.alternate = alternate
+            }
+            preferences.strings[key] = try settings.encoded()
+        }
     }
 
     func adoptedImagePaths() throws -> Set<String> {
@@ -336,7 +400,7 @@ nonisolated struct BackupManifest: Codable, Sendable {
                   profile.silhouette.map({ PickSilhouette(rawValue: $0) != nil }) ?? true else { throw BackupError.invalid }
             if profile.catalogID.hasPrefix("manual:"), UUID(uuidString: String(profile.catalogID.dropFirst(7))) == nil { throw BackupError.invalid }
             if profile.permanentlyDeleted == true {
-                guard profile.trashedAt == nil, profile.isFavorite != true, profile.sourceWorkID == nil,
+                guard profile.trashedAt == nil, profile.isFavorite != true, profile.pickedListeningCategory == nil, profile.sourceWorkID == nil,
                       profile.customName == nil, profile.customActor == nil, profile.customFields == nil,
                       profile.customIntroduction == nil, profile.customTags == nil, profile.customPhoto == nil,
                       profile.silhouette == nil, profile.archivedEntryData == nil, profile.detailLayout == nil else { throw BackupError.invalid }
@@ -376,6 +440,9 @@ nonisolated struct BackupManifest: Codable, Sendable {
             guard workIDs.contains(file.workID), Self.safePath(file.path), file.size >= 0,
                   file.sha256.count == 64, file.sha256.allSatisfy({ "0123456789abcdef".contains($0) }),
                   paths.insert(Self.canonical(file.archivePath)).inserted else { throw BackupError.unsafePath }
+        }
+        if omitsImages == true {
+            guard isLightweight, payloads.isEmpty else { throw BackupError.invalid }
         }
         let expectedImages = Set(HomeGreetingPreferences.allEntries(in: preferences.strings).compactMap { $0.image?.filename })
         let images = greetingImages ?? []

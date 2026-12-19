@@ -100,9 +100,8 @@ struct WorkCharacterManager: View {
             .font(.subheadline).textCase(nil).listSectionSpacing(16)
             .scrollContentBackground(.hidden).background { AppAtmosphere() }
             .tint(theme.palette.accent).foregroundStyle(theme.palette.primaryText)
-            .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("管理角色")
             .toolbar {
-                ToolbarItem(placement: .principal) { Text("管理角色").font(.headline).foregroundStyle(theme.palette.primaryText) }
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { saveTask?.cancel(); dismiss() } }
             }
             .prepareObserved(preparedIndex, input: PreparationInput(automatic: automaticEntries,
@@ -209,7 +208,7 @@ struct WorkCharacterManager: View {
             .font(.subheadline).textCase(nil).listSectionSpacing(16)
             .scrollContentBackground(.hidden).background { AppAtmosphere() }
             .tint(theme.palette.accent).foregroundStyle(theme.palette.primaryText)
-            .navigationTitle("关联已有角色").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("关联已有角色")
             .searchable(text: $query, prompt: "作品名、角色名、CV 名、社团名")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

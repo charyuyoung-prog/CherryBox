@@ -5,16 +5,20 @@ struct CroppedArtwork: View {
     let url: URL?
     var maximumPixels = 1200
     var crop: ArtworkCrop?
+    private var onArtworkResolved: (() -> Void)?
     @State private var thumbnail: DecodedArtworkThumbnail?
     @State private var loadedInput: ArtworkLoadInput?
     @State private var finished = false
     @Environment(\.appTheme) private var theme
-    init(url: URL?, maximumPixels: Int = 1200, crop: ArtworkCrop? = nil) {
+    init(url: URL?, maximumPixels: Int = 1200, crop: ArtworkCrop? = nil,
+         onArtworkResolved: (() -> Void)? = nil) {
         self.url = url; self.maximumPixels = maximumPixels; self.crop = crop
+        self.onArtworkResolved = onArtworkResolved
     }
     // 兼容测试／已有调用；不在此入口刷新文件属性。
     init(request: ArtworkThumbnailRequest?) {
         url = request?.url; maximumPixels = request?.maximumPixels ?? 1200; crop = request?.crop
+        onArtworkResolved = nil
     }
     var body: some View {
         let input = ArtworkLoadInput(url: url, pixels: maximumPixels, crop: crop)
@@ -28,7 +32,11 @@ struct CroppedArtwork: View {
                     Text("图片暂时无法显示").font(.caption).foregroundStyle(theme.palette.secondaryText)
                 } else { ProgressView() }
             }.frame(width: geometry.size.width, height: geometry.size.height).artworkPrivacy().clipped()
-        }.task(id: input) {
+        }
+        .onChange(of: loadedInput == input && finished, initial: true) { _, resolved in
+            if resolved { onArtworkResolved?() }
+        }
+        .task(id: input) {
             guard let request = await input.request(), !Task.isCancelled else {
                 if !Task.isCancelled { thumbnail = nil; loadedInput = input; finished = true }
                 return

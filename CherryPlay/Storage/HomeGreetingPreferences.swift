@@ -1,6 +1,6 @@
 import Foundation
 
-/// 独立于经典题头的人物问候设置；只保存人物身份与用户填写的文字。
+/// 独立于经典题头的人物问候设置；保存人物身份、用户文案及可选的计时日期。
 nonisolated struct HomeGreetingPreferences: Codable, Equatable, Sendable {
     static let styleLimit = 8
     static let messageLimit = 50
@@ -27,7 +27,8 @@ nonisolated struct HomeGreetingPreferences: Codable, Equatable, Sendable {
                 entry.position = entry.position ?? (group.layout == .horizontal ? .right : .bottom)
                 if merged.contains(where: { $0.personID == entry.personID && $0.message == entry.message
                     && $0.image == entry.image && $0.fontSize == entry.fontSize && $0.position == entry.position
-                    && $0.resolvedAlignment == entry.resolvedAlignment }) { continue }
+                    && $0.resolvedAlignment == entry.resolvedAlignment
+                    && $0.resizesDialogue == entry.resizesDialogue && $0.counter == entry.counter }) { continue }
                 if merged.contains(where: { $0.id == entry.id }) {
                     entry.styleID = entry.personID + ".legacy.\(merged.count)"
                 }
@@ -51,10 +52,40 @@ nonisolated struct HomeGreetingPreferences: Codable, Equatable, Sendable {
         var title: String { self == .horizontal ? "竖版" : "横版" }
     }
     enum Position: String, Codable, CaseIterable, Identifiable, Sendable {
-        case top, bottom, left, right
+        case top, bottom, left, right, center
+        case topLeft, topRight, bottomLeft, bottomRight
+
+        enum Horizontal: String, CaseIterable, Sendable { case left = "左", center = "中", right = "右" }
+        enum Vertical: String, CaseIterable, Sendable { case top = "上", center = "中", bottom = "下" }
+
         var id: String { rawValue }
-        var title: String {
-            switch self { case .top: "上方"; case .bottom: "下方"; case .left: "左侧"; case .right: "右侧" }
+        var horizontal: Horizontal {
+            switch self {
+            case .left, .topLeft, .bottomLeft: .left
+            case .right, .topRight, .bottomRight: .right
+            case .top, .center, .bottom: .center
+            }
+        }
+        var vertical: Vertical {
+            switch self {
+            case .top, .topLeft, .topRight: .top
+            case .bottom, .bottomLeft, .bottomRight: .bottom
+            case .left, .center, .right: .center
+            }
+        }
+
+        init(horizontal: Horizontal, vertical: Vertical) {
+            self = switch (horizontal, vertical) {
+            case (.left, .top): .topLeft
+            case (.center, .top): .top
+            case (.right, .top): .topRight
+            case (.left, .center): .left
+            case (.center, .center): .center
+            case (.right, .center): .right
+            case (.left, .bottom): .bottomLeft
+            case (.center, .bottom): .bottom
+            case (.right, .bottom): .bottomRight
+            }
         }
     }
     enum TextAlignment: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -68,6 +99,61 @@ nonisolated struct HomeGreetingPreferences: Codable, Equatable, Sendable {
         }
     }
     enum Source: String, Codable, Sendable { case fixed, random }
+    enum ContentMode: String, Codable, CaseIterable, Sendable {
+        case dialogue, countUp, countDown
+
+        var title: String {
+            switch self {
+            case .dialogue: "对白"
+            case .countUp: "正计时"
+            case .countDown: "倒计时"
+            }
+        }
+
+        var defaultMessage: String {
+            switch self {
+            case .dialogue: ""
+            case .countUp: "喜欢你已经{天数}天"
+            case .countDown: "距离新作发售还有{天数}天"
+            }
+        }
+    }
+    struct DayCounter: Codable, Equatable, Sendable {
+        static let placeholder = "{天数}"
+        var mode: ContentMode
+        var day: DateComponents
+
+        static var calendar: Calendar { Calendar(identifier: .gregorian) }
+
+        init(mode: ContentMode, date: Date) {
+            self.mode = mode
+            day = Self.calendar.dateComponents([.year, .month, .day], from: date)
+        }
+
+        var date: Date? { Self.calendar.date(from: day) }
+        var valid: Bool {
+            mode != .dialogue && day.year != nil && day.month != nil && day.day != nil
+                && day.isValidDate(in: Self.calendar)
+        }
+
+        func dayCount(at now: Date) -> Int? {
+            let calendar = Self.calendar
+            guard let date = calendar.date(from: day) else { return nil }
+            let elapsed = calendar.dateComponents([.day], from: calendar.startOfDay(for: date),
+                                                  to: calendar.startOfDay(for: now)).day ?? 0
+            return max(0, mode == .countUp ? elapsed : -elapsed)
+        }
+
+        static func formattedDays(_ days: Int) -> String {
+            let digits = String(min(max(0, days), 9999))
+            return (digits.count == 1 ? "0" : "") + digits + (days > 9999 ? "+" : "")
+        }
+
+        func render(_ message: String, at now: Date) -> String {
+            guard let days = dayCount(at: now) else { return message }
+            return message.replacingOccurrences(of: Self.placeholder, with: Self.formattedDays(days))
+        }
+    }
     struct Entry: Codable, Equatable, Identifiable, Sendable {
         var personID: String
         var message: String
@@ -81,6 +167,13 @@ nonisolated struct HomeGreetingPreferences: Codable, Equatable, Sendable {
         /// 可选字段兼容已有样式；旧配置不改写就保持左对齐。
         var alignment: TextAlignment? = nil
         var resolvedAlignment: TextAlignment { alignment ?? .left }
+        var adaptiveDialogueSize: Bool? = nil
+        var resizesDialogue: Bool { adaptiveDialogueSize == true }
+        var counter: DayCounter? = nil
+        var contentMode: ContentMode { counter?.mode ?? .dialogue }
+        func displayMessage(at date: Date = .now) -> String {
+            counter?.render(message, at: date) ?? message
+        }
     }
     struct Arrangement: Codable, Equatable, Sendable {
         var layout: Layout
@@ -121,6 +214,7 @@ nonisolated struct HomeGreetingPreferences: Codable, Equatable, Sendable {
         && entries.allSatisfy { !$0.personID.isEmpty && $0.personID.count <= 8192
             && !$0.personID.contains(where: { $0.isNewline }) && $0.message.count <= 1000
             && ($0.image?.valid ?? true)
+            && ($0.counter == nil || ($0.counter?.valid == true && $0.message.contains(DayCounter.placeholder)))
             && Self.fontSizeRange.contains($0.resolvedFontSize) }
     }
     static func read(_ value: String) -> Self {

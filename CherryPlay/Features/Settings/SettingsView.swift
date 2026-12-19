@@ -3,12 +3,20 @@ import SwiftData
 import UIKit
 
 struct SettingsView: View {
+    private enum Page: String, CaseIterable {
+        case appearance = "外观与隐私"
+        case playback = "播放与统计"
+        case library = "资料管理"
+    }
+
+    @State private var page: Page = .appearance
     @Binding var selectedAppearance: AppAppearance
     let onImported: (Work) -> Void
     @Environment(\.appTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.modelContext) private var modelContext
     @Environment(PlaybackStore.self) private var player
+    @AppStorage(ContentView.floatingToolsKey) private var showsFloatingTools = false
     @AppStorage(PlaybackStore.resumePlaybackKey) private var resumePlayback = true
     @AppStorage(PlaybackStore.speakerProtectionKey) private var muteDeviceSpeaker = true
     @AppStorage(NowPlayingController.artworkPrivacyKey) private var lockScreenArtworkPrivacy = true
@@ -24,8 +32,8 @@ struct SettingsView: View {
     @AppStorage(LibraryAudioFilter.defaultHideWithoutAudioKey) private var defaultHideWithoutAudio = false
     @AppStorage(LibraryAudioFilter.selectionKey) private var libraryAudioFilter: LibraryAudioFilter = .all
     @State private var showingFileImporter = false
-    @State private var cleaningImageCopies = false
-    @State private var imageCleanupMessage: String?
+    @State private var cleaningStorage = false
+    @State private var storageCleanupReport: String?
     @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     @AppStorage(WorkNamePrivacy.key) private var hideWorkNames = false
     @AppStorage(ArtworkPrivacy.key) private var hideShelfArtwork = false
@@ -33,7 +41,7 @@ struct SettingsView: View {
     private var artworkPrivacyMode: ArtworkPrivacyMode { .saved(savedArtworkPrivacyMode) }
     @State private var artworkPrivacyExpanded = false
     @ScaledMetric(relativeTo: .footnote) private var appearanceFontSize = 14.0
-    @ScaledMetric(relativeTo: .footnote) private var headingToSectionSpacing = 32.0
+    @ScaledMetric(relativeTo: .footnote) private var headingToSectionSpacing = 16.0
     @ScaledMetric(relativeTo: .body) private var settingRowHeight = 52.0
     @ScaledMetric(relativeTo: .body) private var settingIconWidth = 18.0
     @ScaledMetric(relativeTo: .body) private var appearanceControlWidth = 156.0
@@ -49,188 +57,257 @@ struct SettingsView: View {
                 .navigationTitle("")
                 .toolbar(.hidden, for: .navigationBar)
                 .toolbarBackground(.hidden, for: .navigationBar)
-                .alert("清理图片副本", isPresented: Binding(get: { imageCleanupMessage != nil }, set: { if !$0 { imageCleanupMessage = nil } })) {
-                    Button("好", role: .cancel) { imageCleanupMessage = nil }
+                .alert("清理结果", isPresented: Binding(get: { storageCleanupReport != nil }, set: { if !$0 { storageCleanupReport = nil } })) {
+                    Button("完成", role: .cancel) { storageCleanupReport = nil }
                 } message: {
-                    Text(imageCleanupMessage ?? "")
+                    Text(storageCleanupReport ?? "")
                 }
                 .onChange(of: hideWorkNames) { player.updateNowPlaying() }
-                .onChange(of: showWorkCodes) { player.updateNowPlaying() }
                 .workImportFlow(isPresented: $showingFileImporter, onImported: onImported)
         }
     }
 
     private var settingsContent: some View {
-        ZStack {
-            HomeAtmosphere()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: sectionSpacing) {
-                    heading
-                        // 保留标题原位置，仅调整标题布局下沿至首组说明区域的间距。
-                        .padding(.bottom, headingToSectionSpacing - sectionSpacing)
-                    settingsSection("外观与显示", symbol: "paintpalette") {
-                        HStack(spacing: 8) {
-                            settingsLabel("外观", symbol: "circle.lefthalf.filled").fixedSize()
-                            Spacer(minLength: 8)
-                            appearancePicker
-                        }
-                        .frame(minHeight: settingRowHeight)
-                        Divider()
-                        HStack(spacing: 8) {
-                            settingsLabel("列表数量", symbol: "square.grid.2x2")
-                            Spacer(minLength: 8)
-                            pageSizePicker
-                        }
-                        .frame(minHeight: settingRowHeight)
-                        Divider()
-                        HStack(spacing: 8) {
-                            settingsLabel("作品标题", symbol: "number")
-                            Spacer(minLength: 8)
-                            workTitlePicker
-                        }
-                        .frame(minHeight: settingRowHeight)
-                        .accessibilityHint("没有 RJ 或 BJ 编号的作品继续显示原来的标题。")
-                        Divider()
-                        Toggle(isOn: Binding(get: { defaultHideWithoutAudio }, set: { enabled in
-                            defaultHideWithoutAudio = enabled
-                            libraryAudioFilter = enabled ? .nonArchive : .all
-                        })) {
-                            settingsLabel("默认过滤纯档案", symbol: "waveform")
-                        }
-                        .frame(minHeight: settingRowHeight)
-                        .toggleStyle(SettingsCompactToggleStyle())
-                        .accessibilityHint("开启后，花名册默认隐藏既没有本地文件、也没有 OpenList 关联的纯档案作品；收藏夹仍正常显示。")
-                        Divider()
-                        NavigationLink { HomeModuleSettingsView().toolbar(.visible, for: .navigationBar) } label: {
-                            settingsRow("首页模块", symbol: "house")
-                        }
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: headingToSectionSpacing) {
+                heading
+                ViewThatFits(in: .horizontal) {
+                    pageTabs.fixedSize(horizontal: true, vertical: false)
+                    ScrollView(.horizontal) {
+                        pageTabs.padding(.leading, 10)
                     }
-
-                    settingsSection("隐私保护", symbol: "lock.shield") {
-                        Toggle(isOn: $muteDeviceSpeaker) {
-                            settingsLabel("设备扬声器静音保护", symbol: "speaker.slash")
-                        }.frame(minHeight: settingRowHeight)
-                        .toggleStyle(SettingsCompactToggleStyle())
-                        Divider()
-                        Toggle(isOn: $lockScreenArtworkPrivacy) {
-                            settingsLabel("锁屏保护", symbol: "cat")
-                        }.frame(minHeight: settingRowHeight)
-                        .toggleStyle(SettingsCompactToggleStyle())
-                        Divider()
-                        Toggle(isOn: $hideWorkNames) { settingsLabel("隐藏作品名", symbol: "textformat") }
-                            .frame(minHeight: settingRowHeight).toggleStyle(SettingsCompactToggleStyle())
-                            .accessibilityIdentifier("privacy.hideWorkNames")
-                        Divider()
-                        Toggle(isOn: $hideShelfArtwork) {
-                            settingsLabel("隐藏封面", symbol: "lock")
-                        }
-                        .frame(minHeight: settingRowHeight)
-                        .toggleStyle(SettingsCompactToggleStyle())
-                        .accessibilityHint("开启后按所选模式遮挡书架及播放器等应用内图片。")
-                        Divider()
-                        settingsDisclosure("隐藏封面模式", symbol: "photo", value: artworkPrivacyMode.title,
-                                           expanded: artworkPrivacyExpanded) { artworkPrivacyExpanded.toggle() }
-                        if artworkPrivacyExpanded {
-                            ForEach(ArtworkPrivacyMode.allCases, id: \.self) { mode in
-                                playerDefaultChoice(mode.title, selected: artworkPrivacyMode == mode) {
-                                    savedArtworkPrivacyMode = mode.rawValue
-                                    artworkPrivacyExpanded = false
-                                }
-                            }
-                        }
-                    }
-
-
-                    settingsSection("播放与字幕", symbol: "play.circle") {
-                        Button { player.stopPlayback() } label: {
-                            settingsLabel("停止播放", symbol: "stop.circle")
-                                .frame(maxWidth: .infinity, minHeight: settingRowHeight, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }.disabled(player.currentTrack == nil)
-                        Divider()
-                        Toggle(isOn: $resumePlayback) {
-                            settingsLabel("默认继续播放", symbol: "play.circle")
-                        }.frame(minHeight: settingRowHeight)
-                        .toggleStyle(SettingsCompactToggleStyle())
-                        Divider()
-                        playerDefaultOptions
-                    }
-
-                    settingsSection("数据统计", symbol: "chart.bar") {
-                        purchaseUnitField
-                        Divider()
-                        reviewExclusionRow("不纳入消费统计", review: "消费回顾", symbol: "bag", saved: $hiddenPurchases)
-                        Divider()
-                        reviewExclusionRow("不纳入收听统计", review: "收听回顾", symbol: "headphones", saved: $hiddenListening)
-                        Divider()
-                        NavigationLink {
-                            WorkStatisticsBatchEditor()
-                                .toolbar(.visible, for: .navigationBar)
-                        } label: {
-                            settingsRow("资料快速填写", symbol: "square.and.pencil")
-                        }
-                    }
-
-                    settingsSection("数据存储与备份", symbol: "externaldrive") {
-                        Button { showingFileImporter = true } label: {
-                            settingsRow("添加作品", symbol: "square.and.arrow.down")
-                        }
-                        .accessibilityHint("从文件添加，或先建一个档案")
-                        Divider()
-                        NavigationLink { LibraryInventoryView().toolbar(.visible, for: .navigationBar) } label: {
-                            settingsRow("媒体库存更新", symbol: "arrow.triangle.2.circlepath")
-                        }
-                        Divider()
-                        NavigationLink { LibraryBackupView().toolbar(.visible, for: .navigationBar) } label: {
-                            settingsRow("档案备份与恢复", symbol: "externaldrive")
-                        }
-                        Divider()
-                        Button(action: cleanImageCopies) {
-                            settingsRow(cleaningImageCopies ? "正在清理图片副本…" : "清理未使用的图片副本", symbol: "eraser")
-                        }
-                        .accessibilityIdentifier("settings.cleanImageCopies")
-                        .accessibilityHint("清理 CherryBox 内未被档案使用的图片副本，保留源图片。")
-                        Divider()
-                        NavigationLink { HiddenWorksView().toolbar(.visible, for: .navigationBar) } label: {
-                            settingsRow("隐藏作品列表", symbol: "eye.slash")
-                        }
-                        Divider()
-                        NavigationLink { WorkTrashView().toolbar(.visible, for: .navigationBar) } label: {
-                            settingsRow("回收站", symbol: "trash")
-                        }
-                    }.disabled(cleaningImageCopies)
-
-
-
-                    Text(versionLabel)
-                        .font(.system(size: 16))
-                        .foregroundStyle(theme.palette.secondaryText)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                    .scrollIndicators(.hidden)
                 }
-                .font(.system(size: 16, weight: .regular))
-                .buttonStyle(.plain)
-                .foregroundStyle(theme.palette.primaryText)
-                .tint(theme.palette.accent)
+            }
+            .padding(.horizontal, AppLayout.pageHorizontalInset)
+            .padding(.top, HomeSectionMetrics.spacing)
+            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: .infinity)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: sectionSpacing) {
+                    switch page {
+                    case .appearance:
+                        appearanceSettings
+                        privacySettings
+                    case .playback:
+                        playbackSettings
+                        statisticsSettings
+                    case .library:
+                        workSettings
+                        storageSettings
+                        Text(versionLabel)
+                            .font(.system(size: 16))
+                            .foregroundStyle(theme.palette.secondaryText)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                    }
+                }
                 .playbackContentPadding()
+                .padding(.horizontal, AppLayout.pageHorizontalInset)
+                .padding(.top, headingToSectionSpacing)
+                .padding(.bottom, AppLayout.pageHorizontalInset)
                 .frame(maxWidth: 640, alignment: .leading)
-                .padding(AppLayout.pageHorizontalInset)
                 .frame(maxWidth: .infinity)
+            }
+            .id(page)
+        }
+        .font(.system(size: 16, weight: .regular))
+        .buttonStyle(.plain)
+        .foregroundStyle(theme.palette.primaryText)
+        .tint(theme.palette.accent)
+        .background { HomeAtmosphere() }
+    }
+
+    private var pageTabs: some View {
+        ReviewSectionControls(options: Page.allCases, section: page) { option in
+            guard page != option else { return }
+            editingPurchaseUnit = false
+            artworkPrivacyExpanded = false
+            expandedPlayerDefault = nil
+            page = option
+        }
+    }
+
+    private var appearanceSettings: some View {
+        settingsSection("外观与显示", symbol: "paintpalette") {
+            HStack(spacing: 8) {
+                settingsLabel("外观", symbol: "circle.lefthalf.filled").fixedSize()
+                Spacer(minLength: 8)
+                appearancePicker
+            }
+            .frame(minHeight: settingRowHeight)
+            Divider()
+            HStack(spacing: 8) {
+                settingsLabel("列表数量", symbol: "square.grid.2x2")
+                Spacer(minLength: 8)
+                pageSizePicker
+            }
+            .frame(minHeight: settingRowHeight)
+            Divider()
+            HStack(spacing: 8) {
+                settingsLabel("作品标题", symbol: "number")
+                Spacer(minLength: 8)
+                workTitlePicker
+            }
+            .frame(minHeight: settingRowHeight)
+            .accessibilityHint("没有 RJ 或 BJ 编号的作品继续显示原来的标题。")
+            Divider()
+            Toggle(isOn: $showsFloatingTools) {
+                settingsLabel("樱桃悬浮球", symbol: "settings.cherries")
+            }.frame(minHeight: settingRowHeight)
+                .toggleStyle(SettingsCompactToggleStyle())
+            Divider()
+            NavigationLink { HomeModuleSettingsView().toolbar(.visible, for: .navigationBar) } label: {
+                settingsRow("首页模块", symbol: "house")
             }
         }
     }
 
-    private func cleanImageCopies() {
-        guard !cleaningImageCopies else { return }
-        cleaningImageCopies = true
-        Task {
-            defer { cleaningImageCopies = false }
-            do {
-                imageCleanupMessage = try await ArchiveImageCleanup.run(in: modelContext).message
-            } catch {
-                imageCleanupMessage = "暂时无法核对档案图片，本次未删除任何图片。"
+    private var privacySettings: some View {
+        settingsSection("隐私保护", symbol: "lock.shield") {
+            Toggle(isOn: $muteDeviceSpeaker) {
+                settingsLabel("设备扬声器静音保护", symbol: "speaker.slash")
+            }.frame(minHeight: settingRowHeight)
+            .toggleStyle(SettingsCompactToggleStyle())
+            Divider()
+            Toggle(isOn: $lockScreenArtworkPrivacy) {
+                settingsLabel("锁屏保护", symbol: "cat")
+            }.frame(minHeight: settingRowHeight)
+            .toggleStyle(SettingsCompactToggleStyle())
+            Divider()
+            Toggle(isOn: $hideWorkNames) { settingsLabel("隐藏作品名", symbol: "textformat") }
+                .frame(minHeight: settingRowHeight).toggleStyle(SettingsCompactToggleStyle())
+                .accessibilityIdentifier("privacy.hideWorkNames")
+            Divider()
+            Toggle(isOn: $hideShelfArtwork) {
+                settingsLabel("隐藏封面", symbol: "lock")
+            }
+            .frame(minHeight: settingRowHeight)
+            .toggleStyle(SettingsCompactToggleStyle())
+            .accessibilityHint("开启后按所选模式遮挡书架及播放器等应用内图片。")
+            Divider()
+            settingsDisclosure("隐藏封面模式", symbol: "photo", value: artworkPrivacyMode.title,
+                               expanded: artworkPrivacyExpanded) { artworkPrivacyExpanded.toggle() }
+            if artworkPrivacyExpanded {
+                ForEach(ArtworkPrivacyMode.allCases, id: \.self) { mode in
+                    playerDefaultChoice(mode.title, selected: artworkPrivacyMode == mode) {
+                        savedArtworkPrivacyMode = mode.rawValue
+                        artworkPrivacyExpanded = false
+                    }
+                }
             }
         }
+    }
+
+    private var playbackSettings: some View {
+        settingsSection("播放与字幕", symbol: "play.circle") {
+            Button { player.stopPlayback() } label: {
+                settingsLabel("停止播放", symbol: "stop.circle")
+                    .frame(maxWidth: .infinity, minHeight: settingRowHeight, alignment: .leading)
+                    .contentShape(Rectangle())
+            }.disabled(player.currentTrack == nil)
+            Divider()
+            Toggle(isOn: $resumePlayback) {
+                settingsLabel("默认继续播放", symbol: "play.circle")
+            }.frame(minHeight: settingRowHeight)
+            .toggleStyle(SettingsCompactToggleStyle())
+            Divider()
+            Toggle(isOn: Binding(
+                get: { player.simplifiesSubtitles },
+                set: { player.setSimplifiesSubtitles($0) }
+            )) {
+                settingsLabel("字幕显示为简体", symbol: "captions.bubble")
+            }.frame(minHeight: settingRowHeight)
+                .toggleStyle(SettingsCompactToggleStyle())
+            Divider()
+            playerDefaultOptions
+        }
+    }
+
+    private var statisticsSettings: some View {
+        settingsSection("数据统计", symbol: "chart.bar") {
+            NavigationLink {
+                WorkStatisticsBatchEditor()
+                    .toolbar(.visible, for: .navigationBar)
+            } label: {
+                settingsRow("资料快速填写", symbol: "square.and.pencil")
+            }
+            Divider()
+            purchaseUnitField
+            Divider()
+            NavigationLink {
+                ReviewStartDatesSettings().toolbar(.visible, for: .navigationBar)
+            } label: {
+                settingsRow("首次收听与消费日期", symbol: "calendar")
+            }
+            Divider()
+            reviewExclusionRow("不纳入消费统计", review: "消费回顾", symbol: "bag", saved: $hiddenPurchases)
+            Divider()
+            reviewExclusionRow("不纳入收听统计", review: "收听回顾", symbol: "headphones", saved: $hiddenListening)
+        }
+    }
+
+    private var workSettings: some View {
+        settingsSection("作品管理", symbol: "folder") {
+            Button { showingFileImporter = true } label: {
+                settingsRow("添加作品", symbol: "square.and.arrow.down")
+            }
+            .disabled(cleaningStorage)
+            .accessibilityHint("从文件添加，或先建一个档案")
+            Divider()
+            Toggle(isOn: Binding(get: { defaultHideWithoutAudio }, set: { enabled in
+                defaultHideWithoutAudio = enabled
+                libraryAudioFilter = enabled ? .nonArchive : .all
+            })) {
+                settingsLabel("默认过滤纯档案", symbol: "waveform")
+            }
+            .frame(minHeight: settingRowHeight)
+            .toggleStyle(SettingsCompactToggleStyle())
+            .accessibilityHint("开启后，花名册默认隐藏既没有本地文件、也没有 OpenList 关联的纯档案作品；收藏夹仍正常显示。")
+            Divider()
+            NavigationLink { HiddenWorksView().toolbar(.visible, for: .navigationBar) } label: {
+                settingsRow("隐藏作品列表", symbol: "eye.slash")
+            }
+            Divider()
+            NavigationLink { WorkTrashView().toolbar(.visible, for: .navigationBar) } label: {
+                settingsRow("回收站", symbol: "trash")
+            }
+        }
+    }
+
+    private var storageSettings: some View {
+        settingsSection("数据存储与备份", symbol: "externaldrive") {
+            NavigationLink { LibraryInventoryView().toolbar(.visible, for: .navigationBar) } label: {
+                settingsRow("媒体库存更新", symbol: "arrow.triangle.2.circlepath")
+            }
+            Divider()
+            NavigationLink { LibraryBackupView().toolbar(.visible, for: .navigationBar) } label: {
+                settingsRow("档案备份与恢复", symbol: "externaldrive")
+            }
+            Divider()
+            NavigationLink { AppStorageUsageView().toolbar(.visible, for: .navigationBar) } label: {
+                settingsRow("储存空间", symbol: "internaldrive")
+            }
+            Divider()
+            Button { Task { await cleanStorage() } } label: {
+                settingsRow(cleaningStorage ? "正在清理…" : "清理可释放空间", symbol: "eraser")
+            }
+            .accessibilityIdentifier("settings.cleanStorage")
+        }.disabled(cleaningStorage)
+    }
+
+    private func cleanStorage() async {
+        guard !cleaningStorage else { return }
+        cleaningStorage = true
+        defer { cleaningStorage = false }
+        await ArtworkThumbnailCache.clearAllAndWait()
+        let staging = await StorageStagingCleanup.removeAbandoned()
+        let images = try? await ArchiveImageCleanup.run(in: modelContext)
+        let imageSummary = images?.message ?? "未能核对档案图片，本次保留图片副本。"
+        let stagingSummary = staging.removed == 0 ? "没有清理到遗留暂存目录。" : "已清理 \(staging.removed) 个遗留暂存目录。"
+        storageCleanupReport = "\(imageSummary)\n\(stagingSummary)"
+            + (staging.failed == 0 ? "" : "\n另有 \(staging.failed) 个暂存目录清理失败。")
     }
 
     private func settingsLabel(_ title: String, symbol: String) -> some View {
@@ -244,13 +321,7 @@ struct SettingsView: View {
     }
 
     private var heading: some View {
-        Text("设定")
-            .font(.system(size: 36, weight: .regular, design: .rounded))
-            .tracking(3)
-            .padding(.vertical, 8)
-            .shadow(color: theme.palette.primaryText.opacity(0.9), radius: 0, x: 0.6)
-            .shadow(color: theme.palette.primaryText.opacity(0.9), radius: 0, x: -0.6)
-            .accessibilityAddTraits(.isHeader)
+        RosterPageTitle(title: "设定")
     }
 
     @ViewBuilder
@@ -466,20 +537,22 @@ struct SettingsSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: titleSpacing) {
-            Group {
-                if showsTitleSymbol {
-                    SettingsIconLabel(title, symbol: symbol, spacing: 6)
-                        .font(titleFont)
-                        .accessibilityAddTraits(.isHeader)
-                } else {
-                    Text(title)
-                        .font(titleFont)
-                        .foregroundStyle(theme.palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
+            if !title.isEmpty {
+                Group {
+                    if showsTitleSymbol {
+                        SettingsIconLabel(title, symbol: symbol, spacing: 6)
+                            .font(titleFont)
+                            .accessibilityAddTraits(.isHeader)
+                    } else {
+                        Text(title)
+                            .font(titleFont)
+                            .foregroundStyle(theme.palette.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .frame(minHeight: titleMinHeight, alignment: .leading)
+                .padding(.horizontal, titleHorizontalInset)
             }
-            .frame(minHeight: titleMinHeight, alignment: .leading)
-            .padding(.horizontal, titleHorizontalInset)
             VStack(alignment: .leading, spacing: 0) {
                 content
             }
@@ -666,5 +739,114 @@ private struct SettingsCherriesShape: Shape {
         p.addQuadCurve(to: CGPoint(x: 14, y: 3), control: CGPoint(x: 18, y: 8))
         return p.applying(CGAffineTransform(scaleX: rect.width / 24, y: rect.height / 24)
             .concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY)))
+    }
+}
+
+
+/// 手动日期仅作为统计纪念日；清空后恢复按本地记录自动读取。
+private struct ReviewStartDatesSettings: View {
+    @AppStorage(ReviewExclusions.firstListeningDateKey) private var listeningDate = ""
+    @AppStorage(ReviewExclusions.firstPurchaseDateKey) private var purchaseDate = ""
+    @AppStorage(ReviewExclusions.listeningKey) private var hiddenListening = ""
+    @AppStorage(ReviewExclusions.purchaseKey) private var hiddenPurchases = ""
+    @Query(filter: #Predicate<Work> { !$0.isHidden && $0.trashedAt == nil }) private var works: [Work]
+    @Environment(\.appTheme) private var theme
+    @State private var automaticListening: Date?
+    @State private var automaticPurchase: Date?
+    @State private var loaded = false
+    @State private var sources = ListeningReviewSources()
+
+    var body: some View {
+        Form {
+            dateSection("首次收听", saved: $listeningDate, automatic: automaticListening)
+            dateSection("首次消费", saved: $purchaseDate, automatic: automaticPurchase)
+        }
+        .scrollContentBackground(.hidden)
+        .background { HomeAtmosphere() }
+        .foregroundStyle(theme.palette.primaryText)
+        .environment(\.locale, Locale(identifier: "zh_CN"))
+        .environment(\.calendar, ListeningHistory.calendar)
+        .styledNavigationTitle("首次日期")
+        .task {
+            let visible = works.filter { !$0.isDeleted }
+            let excludedListeners = ReviewExclusions.decode(hiddenListening)
+            let excludedPurchases = ReviewExclusions.decode(hiddenPurchases)
+            if let snapshot = await sources.snapshot(visible.filter { !excludedListeners.contains($0.id) }),
+               let review = try? await ListeningReviewCache.shared.load(snapshot) {
+                automaticListening = review.review.dailyTotals
+                    .filter { $0.value > 0 }.keys.compactMap { ListeningHistory.date($0) }.min()
+            }
+            let metadata = await HomeGreetingCatalog.shared.load(
+                HomeGreetingCatalog.Snapshot.unique(visible.filter { !excludedPurchases.contains($0.id) }),
+                includingPeople: false, includingInformation: true)
+            var utc = Calendar(identifier: .gregorian)
+            utc.timeZone = TimeZone(secondsFromGMT: 0)!
+            automaticPurchase = metadata.information.values.compactMap { info in
+                info.purchased.flatMap { ListeningHistory.date(ListeningHistory.key($0, calendar: utc)) }
+            }.min()
+            loaded = true
+        }
+    }
+
+    private func dateSection(_ title: String, saved: Binding<String>, automatic: Date?) -> some View {
+        Section(title) {
+            Toggle("手动设置", isOn: Binding(
+                get: { !saved.wrappedValue.isEmpty },
+                set: { enabled in
+                    saved.wrappedValue = enabled ? ListeningHistory.key(min(automatic ?? Date(), Date())) : ""
+                }
+            ))
+            if !saved.wrappedValue.isEmpty {
+                DatePicker("日期", selection: Binding(
+                    get: { ListeningHistory.date(saved.wrappedValue) ?? Date() },
+                    set: { saved.wrappedValue = ListeningHistory.key($0) }
+                ), in: ...Date(), displayedComponents: .date)
+            } else {
+                LabeledContent("自动读取", value: automatic.map { ListeningHistory.key($0) } ?? (loaded ? "暂无日期" : "读取中…"))
+            }
+        }
+    }
+}
+
+
+struct ToolboxRepoTemplates: View {
+    @Environment(\.appTheme) private var theme
+    @Environment(\.playbackContentClearance) private var bottomClearance
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                let formats = RepoPickFormat.allCases.filter { $0 != .people }
+                ForEach(formats, id: \.self) { format in
+                    if format != formats.first {
+                        Divider().overlay(theme.palette.border.opacity(0.4))
+                    }
+                    NavigationLink(value: LibraryRoute.repoEditor(format)) {
+                        HStack(spacing: 12) {
+                            Image(systemName: format.icon)
+                                .foregroundStyle(theme.palette.accent)
+                                .frame(width: 24)
+                                .accessibilityHidden(true)
+                            Text(format.title).font(.subheadline.weight(.medium))
+                            Spacer(minLength: 12)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2).foregroundStyle(theme.palette.secondaryText)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(minHeight: AppLayout.interactionHeight + 8)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(HomeSectionMetrics.spacing)
+            .homeGlass()
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+        }
+        .safeAreaPadding(.bottom, bottomClearance)
+        .background { HomeAtmosphere() }
+        .styledNavigationTitle("Repo 模板")
+        .toolbar(.visible, for: .navigationBar)
     }
 }

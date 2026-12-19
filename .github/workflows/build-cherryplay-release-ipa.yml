@@ -1,0 +1,47 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build for iPhone
+        run: |
+          xcodebuild -version
+          xcodebuild \
+            -project CherryPlay.xcodeproj \
+            -scheme CherryPlay \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/CherryPlayBuild" \
+            CODE_SIGNING_ALLOWED=NO build
+
+      - name: Package unsigned IPA
+        run: |
+          app="$RUNNER_TEMP/CherryPlayBuild/Build/Products/Release-iphoneos/CherryPlay.app"
+          plist="$app/Info.plist"
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
+          build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist"
+          /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$plist"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" "$GITHUB_WORKSPACE/dist"
+          ditto "$app" "$RUNNER_TEMP/ipa/Payload/CherryPlay.app"
+          cd "$RUNNER_TEMP/ipa"
+          ipa="$GITHUB_WORKSPACE/dist/CherryPlay-${version}-${build}-unsigned.ipa"
+          zip -q -r "$ipa" Payload
+          unzip -tq "$ipa"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CherryPlay-unsigned-IPA
+          path: dist/*.ipa
+          if-no-files-found: error
+          compression-level: 0

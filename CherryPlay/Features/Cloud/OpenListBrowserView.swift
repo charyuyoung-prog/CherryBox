@@ -4,11 +4,12 @@ import SwiftData
 struct OpenListBrowserView: View {
     enum Mode { case associate, download }
     let connection: OpenListConnection
-    var path: [String]
+    @State private var path: [String]
     var targetWork: Work?
     var mode: Mode = .associate
     var onAssociated: ((Work) -> Void)?
     var onImportFinished: (() -> Void)?
+    private let opensAtSavedParent: Bool
     @Environment(\.modelContext) private var context
     @Environment(PlaybackStore.self) private var player
     @Environment(\.appTheme) private var theme
@@ -30,8 +31,11 @@ struct OpenListBrowserView: View {
     @State private var error: String?
     @State private var status: String?
     init(connection: OpenListConnection, path: [String] = [], targetWork: Work? = nil, mode: Mode = .associate,
-         onAssociated: ((Work) -> Void)? = nil, onImportFinished: (() -> Void)? = nil, selection: OpenListSelection? = nil, selectedFolder: [String]? = nil) {
-        self.connection = connection; self.path = path; self.targetWork = targetWork; self.mode = mode; self.onAssociated = onAssociated; self.onImportFinished = onImportFinished
+         onAssociated: ((Work) -> Void)? = nil, onImportFinished: (() -> Void)? = nil, selection: OpenListSelection? = nil, selectedFolder: [String]? = nil,
+         opensAtSavedParent: Bool = false) {
+        self.connection = connection; self.targetWork = targetWork; self.mode = mode; self.onAssociated = onAssociated; self.onImportFinished = onImportFinished
+        self.opensAtSavedParent = opensAtSavedParent
+        _path = State(initialValue: path)
         _selection = State(initialValue: selection ?? OpenListSelection())
         _selectedFolder = State(initialValue: selectedFolder)
     }
@@ -113,9 +117,8 @@ struct OpenListBrowserView: View {
                 }
             }.padding(20).frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity).playbackContentPadding()
         }.background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationTitle("").navigationBarTitleDisplayMode(.inline).navigationBarBackButtonHidden()
+            .styledNavigationTitle(mode == .download ? "下载文件" : targetWork == nil ? "OpenList" : "在线目录").navigationBarBackButtonHidden()
             .toolbar {
-                ToolbarItem(placement: .principal) { Text(mode == .download ? "下载文件" : targetWork == nil ? "OpenList" : "在线目录").font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.palette.primaryText) }
                 if #available(iOS 26.0, *) {
                     ToolbarItem(placement: .topBarLeading) { leadingActions }.sharedBackgroundVisibility(.hidden)
                     ToolbarItem(placement: .topBarTrailing) { trailingActions }.sharedBackgroundVisibility(.hidden)
@@ -142,9 +145,23 @@ struct OpenListBrowserView: View {
             .onDisappear { task?.cancel(); downloadTask?.cancel() }
     }
     private var leadingActions: some View {
-        HStack(spacing: 8) {
-            Button { task?.cancel(); downloadTask?.cancel(); dismiss() } label: { RosterToolIcon(symbol: "chevron.left", pageAction: true) }
-                .accessibilityLabel("返回").accessibilityIdentifier("openlist.browser.back")
+        let canGoToParent = opensAtSavedParent && !path.isEmpty
+        return HStack(spacing: 8) {
+            Button {
+                task?.cancel()
+                if canGoToParent {
+                    path.removeLast()
+                    selectedFolder = nil
+                    entries = nil
+                    loading = false
+                    load()
+                } else {
+                    downloadTask?.cancel()
+                    dismiss()
+                }
+            } label: { RosterToolIcon(symbol: "chevron.left", pageAction: true) }
+                .accessibilityLabel(canGoToParent ? "返回上一级文件夹" : "返回")
+                .accessibilityIdentifier(canGoToParent ? "openlist.browser.parent" : "openlist.browser.back")
             if let onImportFinished {
                 Button(action: onImportFinished) { RosterToolIcon(symbol: "xmark", pageAction: true) }
                     .accessibilityLabel("结束导入并返回首页").accessibilityIdentifier("openlist.browser.finish")
@@ -228,11 +245,12 @@ struct OpenListBrowserView: View {
     }
     private func load(refresh: Bool = false) {
         guard !loading && !downloading else { return }
+        let requestedPath = path
         loading = true; error = nil
         task = Task {
-            defer { loading = false }
+            defer { if path == requestedPath { loading = false } }
             do {
-                let result = try await OpenListClient(connection: connection).list(path: path, refresh: refresh)
+                let result = try await OpenListClient(connection: connection).list(path: requestedPath, refresh: refresh)
                 try Task.checkCancellation()
                 let firstLoad = entries == nil
                 entries = result

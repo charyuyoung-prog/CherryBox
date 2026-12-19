@@ -61,6 +61,7 @@ import SwiftData
         archive.userFields = current.userFields
         archive.characterIntroductionOrigins = current.characterIntroductionOrigins.isEmpty ? nil : current.characterIntroductionOrigins
         archive.dlsiteDescription = current.dlsiteDescription
+        archive.dlsiteDocumentImagePaths = WorkMetadataArchive.read(expectedArchive)?.dlsiteDocumentImagePaths
         archive.isUserUpdate = true
         let data = try archive.encoded()
         let aliasesData = work.customCV == nil ? work.customCVAliases : try JSONEncoder().encode(newAliases)

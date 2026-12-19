@@ -21,9 +21,11 @@ nonisolated struct PreparedWorkArtwork: Sendable {
                 kCGImageSourceCreateThumbnailWithTransform: true
               ] as CFDictionary), let rendered = crop.render(image) else { throw WorkArtworkUpdateError.format }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CherryPlayCover-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        StorageStagingActivity.begin(directory)
+        do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        catch { StorageStagingActivity.end(directory); throw error }
         var completed = false
-        defer { if !completed { try? FileManager.default.removeItem(at: directory) } }
+        defer { if !completed { StorageStagingActivity.discard(directory) } }
         let file = directory.appendingPathComponent(UUID().uuidString + ".png")
         guard let output = CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil) else { throw WorkArtworkUpdateError.format }
         CGImageDestinationAddImage(output, rendered, nil)
@@ -41,10 +43,12 @@ nonisolated struct PreparedWorkArtwork: Sendable {
         guard values.isRegularFile == true else { throw WorkArtworkUpdateError.format }
         guard let size = values.fileSize, size > 0, size <= 64 * 1024 * 1024 else { throw WorkArtworkUpdateError.size }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CherryPlayArtwork-" + UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        StorageStagingActivity.begin(directory)
+        do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        catch { StorageStagingActivity.end(directory); throw error }
         let file = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(source.pathExtension.lowercased())
         var completed = false
-        defer { if !completed { try? FileManager.default.removeItem(at: directory) } }
+        defer { if !completed { StorageStagingActivity.discard(directory) } }
         guard FileManager.default.createFile(atPath: file.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
         let input = try FileHandle(forReadingFrom: source), output = try FileHandle(forWritingTo: file)
         defer { try? input.close(); try? output.close() }
@@ -69,7 +73,7 @@ nonisolated struct PreparedWorkArtwork: Sendable {
 
     nonisolated static func discard(_ prepared: PreparedWorkArtwork?) {
         guard let prepared else { return }
-        try? FileManager.default.removeItem(at: prepared.directory)
+        StorageStagingActivity.discard(prepared.directory)
     }
 
     static func save(_ prepared: PreparedWorkArtwork, target: String, for work: Work,

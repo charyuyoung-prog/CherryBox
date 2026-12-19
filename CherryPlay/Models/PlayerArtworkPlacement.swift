@@ -1,13 +1,18 @@
 import Foundation
 
 nonisolated enum PlayerArtworkSource: String, Codable, Sendable {
-    case character, cover
+    case character, cover, local
 }
 
 nonisolated struct PlayerArtworkCharacter: Identifiable, Sendable {
     let id: String
     let name: String
     var url: URL?
+}
+
+nonisolated struct PlayerLocalArtworkChoice: Sendable {
+    let path: String
+    let url: URL
 }
 
 /// 位移按显示区域比例保存，换设备尺寸后仍保持相同构图；不改写原始图片。
@@ -19,6 +24,7 @@ nonisolated struct PlayerArtworkPlacement: Codable, Equatable, Sendable {
     /// 旧记录没有此字段，仍使用封面；新调整默认角色图。
     var source: PlayerArtworkSource? = .character
     var characterID: String? = nil
+    var localImagePath: String? = nil
     var selectedSource: PlayerArtworkSource { source ?? .cover }
 
     func cyclingImage(characters: [PlayerArtworkCharacter], hasCover: Bool) -> Self {
@@ -31,12 +37,16 @@ nonisolated struct PlayerArtworkPlacement: Codable, Equatable, Sendable {
         return choices[((current ?? -1) + 1) % choices.count]
     }
 
+    var defaultComposition: Self {
+        Self(source: selectedSource, characterID: characterID, localImagePath: localImagePath)
+    }
+
     var normalized: Self {
         Self(x: x.isFinite ? min(2, max(-2, x)) : 0,
              y: y.isFinite ? min(2, max(-2, y)) : 0,
              scale: scale.isFinite ? min(3, max(0.5, scale)) : 1,
              quarterTurns: ((quarterTurns % 4) + 4) % 4,
-             source: selectedSource, characterID: characterID)
+             source: selectedSource, characterID: characterID, localImagePath: localImagePath)
     }
 }
 

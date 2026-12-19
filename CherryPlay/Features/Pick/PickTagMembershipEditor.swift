@@ -97,7 +97,7 @@ struct PickTagMembershipEditor: View {
             }
             .background { AppAtmosphere() }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent).buttonStyle(.plain)
-            .navigationTitle("管理人物").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("管理人物")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

@@ -4,7 +4,7 @@ nonisolated enum HomeModulePreferences {
     static let key = "home.modules.order"
     static let hiddenKey = "home.modules.hidden"
     enum Module: String, CaseIterable, Identifiable, Sendable {
-        case header, greeting, continuing, duty, invitation, newcomer, ranking, reunion, later
+        case header, greeting, continuing, duty, invitation, newcomer, ranking, reunion, later, frequent
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -17,6 +17,7 @@ nonisolated enum HomeModulePreferences {
             case .ranking: "我的指名榜"
             case .reunion: "好久不见"
             case .later: "稍后再听"
+            case .frequent: "常听作品"
             }
         }
     }
@@ -35,16 +36,21 @@ nonisolated enum HomeModulePreferences {
         guard order.count == selectableModules.count, Set(order) == Set(selectableModules) else { throw CocoaError(.coderInvalidValue) }
         return String(decoding: try JSONEncoder().encode(order.map(\.rawValue)), as: UTF8.self)
     }
-    static func headerEnabled(_ enabled: Bool, legacyHidden: String) -> Bool {
-        enabled && !hidden(legacyHidden).contains(.header)
+    static func hidden(_ value: String, order: String? = nil) -> Set<Module> {
+        let names = validEncoded(value) ? decodedNames(value) : []
+        var modules = Set(names.compactMap(Module.init(rawValue:)).filter { $0 != .header })
+        if let order, !decodedNames(order).contains(Module.frequent.rawValue) {
+            modules.insert(.frequent)
+        }
+        return modules
     }
-    static func hidden(_ value: String) -> Set<Module> {
-        guard validEncoded(value), let data = value.data(using: .utf8),
-              let names = try? JSONDecoder().decode([String].self, from: data) else { return [] }
-        return Set(names.compactMap(Module.init(rawValue:)))
+
+    private static func decodedNames(_ value: String) -> [String] {
+        guard value.utf8.count <= 4096 else { return [] }
+        return (try? JSONDecoder().decode([String].self, from: Data(value.utf8))) ?? []
     }
     static func encodedHidden(_ modules: Set<Module>) throws -> String {
-        String(decoding: try JSONEncoder().encode(Module.allCases.filter { modules.contains($0) }.map(\.rawValue)), as: UTF8.self)
+        String(decoding: try JSONEncoder().encode(selectableModules.filter { modules.contains($0) }.map(\.rawValue)), as: UTF8.self)
     }
     static func validEncoded(_ value: String) -> Bool {
         if value.isEmpty { return true }
@@ -52,5 +58,57 @@ nonisolated enum HomeModulePreferences {
               let names = try? JSONDecoder().decode([String].self, from: data), names.count <= 32,
               Set(names).count == names.count else { return false }
         return names.allSatisfy { Module(rawValue: $0) != nil }
+    }
+}
+
+nonisolated struct HomeFrequentWorksPreferences: Codable, Equatable, Sendable {
+    static let key = "home.frequentWorks"
+    static let limits = [3, 4, 5, 6, 8]
+
+    enum Mode: String, Codable, CaseIterable, Sendable {
+        case stories, people
+
+        var title: String {
+            switch self {
+            case .stories: "故事"
+            case .people: "人物"
+            }
+        }
+    }
+
+    var listID: UUID?
+    var mode: Mode = .stories
+    var limit = 4
+    var workOrder: [UUID]?
+
+    func orderedWorkIDs(_ memberIDs: [UUID]) -> [UUID] {
+        guard let workOrder else { return memberIDs }
+        var remaining = Set(memberIDs)
+        let pinned = workOrder.filter { remaining.remove($0) != nil }
+        return pinned + memberIDs.filter { remaining.remove($0) != nil }
+    }
+
+    static func read(_ value: String) -> Self {
+        decoded(value) ?? Self()
+    }
+
+    static func validEncoded(_ value: String) -> Bool {
+        value.isEmpty || decoded(value) != nil
+    }
+
+    func encoded() throws -> String {
+        guard Self.limits.contains(limit) else { throw CocoaError(.coderInvalidValue) }
+        let data = try JSONEncoder().encode(self)
+        guard data.count <= Self.maximumEncodedSize else { throw CocoaError(.coderInvalidValue) }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static let maximumEncodedSize = 1024 * 1024
+
+    private static func decoded(_ value: String) -> Self? {
+        guard value.utf8.count <= maximumEncodedSize,
+              let preferences = try? JSONDecoder().decode(Self.self, from: Data(value.utf8)),
+              limits.contains(preferences.limit) else { return nil }
+        return preferences
     }
 }

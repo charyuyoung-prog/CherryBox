@@ -2,7 +2,7 @@ import Foundation
 
 /// 当前根目录只用于发现新档案；每部故事继续使用自己的固定来源。
 nonisolated enum LibraryFolderScan {
-    static func scan(linkedPaths: Set<String>, directPaths: Set<String> = [], splitPaths: [String: Set<String>] = [:], selection: ScanFolderStore.Selection = .defaultFolder) throws -> PendingWorkScan.Result {
+    static func scan(linkedPaths: Set<String>, directPaths: Set<String> = [], splitPaths: [String: Set<String>] = [:], selection: ScanFolderStore.Selection = .defaultFolder, singleWork: Bool = false) throws -> PendingWorkScan.Result {
         let root = try ScanFolderStore.shared.requireLocation(selection).resolvingSymlinksInPath()
         var excluded: Set<String> = []
         if selection.isDefault { excluded = ["InventorySnapshots", "PendingImports", "GreetingImages", "ProfileImages", "Trash", "ArchiveAssets", "Database"] }
@@ -11,7 +11,11 @@ nonisolated enum LibraryFolderScan {
             guard url.path != root.path, !root.path.hasPrefix(url.path + "/") else { throw ScanFolderStore.FolderError.alreadyLinked }
             if url.path.hasPrefix(root.path + "/") { excluded.insert(String(url.path.dropFirst(root.path.count + 1))) }
         }
-        var result = try PendingWorkScan.scan(root, excludingFolders: excluded)
+        var result = try PendingWorkScan.scan(root, singleWork: singleWork, excludingFolders: excluded,
+                                              allowsRootWork: !selection.isDefault)
+        if singleWork && selection.isDefault {
+            result.issues = [.init(id: "", message: "请选择默认资料库中的一部作品文件夹")]
+        }
         let directURLs = try Set(directPaths.map { try WorkFiles.url(for: $0).resolvingSymlinksInPath().path })
         result.entries.removeAll { directURLs.contains(root.appendingPathComponent($0.id).resolvingSymlinksInPath().path) }
         var splitFilesByURL: [String: Set<String>] = [:]

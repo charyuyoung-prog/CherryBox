@@ -32,6 +32,10 @@ struct LibraryBackupView: View {
                             actionRow("作品档案备份", symbol: "square.and.arrow.up")
                         }
                         Divider()
+                        Button { Task { await backup.export(context: context, player: player, includeImages: false) } } label: {
+                            actionRow("作品档案备份（不含图片）", symbol: "doc.zipper")
+                        }
+                        Divider()
                         Button { Task { await exportShare() } } label: {
                             actionRow("分享版备份", symbol: "arrow.up.doc")
                         }
@@ -57,8 +61,9 @@ struct LibraryBackupView: View {
                 .homeGlass(radius: 12, showsFlowers: false)
                 VStack(alignment: .leading, spacing: captionSpacing) {
                     Text("作品档案备份：保存自己的档案、整理与使用记录，用于恢复个人资料库。")
+                    Text("不含图片的作品档案备份：保留作品资料和收听记录，排除封面、人物图、文档图片和问候图。")
                     Text("分享版备份：分享作品与人物资料，不含购买、收听等个人记录。")
-                    Text("两者均不含原音频、字幕及附件。分享前请检查自填文字。")
+                    Text("这些备份均不含原音频、字幕及原始附件。分享前请检查自填文字。")
                 }
                 .font(.system(size: 13))
                 .foregroundStyle(theme.palette.secondaryText)
@@ -70,11 +75,8 @@ struct LibraryBackupView: View {
         }
         .background { HomeAtmosphere() }
         .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline).navigationBarBackButtonHidden()
+        .styledNavigationTitle("档案备份与恢复").navigationBarBackButtonHidden()
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text("档案备份与恢复").font(.system(size: 20, weight: .regular)).foregroundStyle(theme.palette.primaryText)
-            }
             ToolbarItem(placement: .topBarLeading) {
                 Button { dismiss() } label: {
                     PageActionSymbol(symbol: "chevron.left", nightColor: theme.palette.primaryText)
@@ -123,7 +125,7 @@ struct LibraryBackupView: View {
                             Text("现有文件不被替换；已有设置保持不变。")
                         }
                         .font(.subheadline).scrollContentBackground(.hidden).background { HomeAtmosphere() }
-                        .navigationTitle("恢复预览").navigationBarTitleDisplayMode(.inline)
+                        .styledNavigationTitle("恢复预览")
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) { Button("取消") { backup.discard() } }
                             ToolbarItem(placement: .confirmationAction) {

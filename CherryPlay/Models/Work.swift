@@ -28,6 +28,8 @@ final class Work {
     var customRoleAppearances: Data? = nil
     var importedAt: Date = Date()
     var favorite: Bool = false
+    /// Pick 单一分类；nil 或 v2: 表示尚未分类，后者记录旧状态已整理。
+    var pickedListeningCategory: String? = nil
     var isHidden: Bool = false
     /// 独立于隐藏；软删除只改变此时间，关系及媒体原位保留。
     var trashedAt: Date? = nil

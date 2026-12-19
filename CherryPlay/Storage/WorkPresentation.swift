@@ -75,6 +75,7 @@ nonisolated struct WorkPresentation: Sendable {
     var mediaVersion: WorkMediaVersion? = nil
     var overview = WorkOverview()
     var groups: [PresentedTrackGroup] = []
+    var subtitleFiles: [URL] = []
     var documents: [URL] = []
     var archivedDocumentPaths: [URL: String] = [:]
     var trackCount: Int { groups.reduce(0) { $0 + $1.tracks.count } }
@@ -207,7 +208,7 @@ nonisolated struct WorkPresentation: Sendable {
             }
             // 音频路径由持久化音轨逐条处理；索引这里只用于字幕和文档附件。
             files = try (overview.mediaFiles ?? []).filter {
-                ["srt", "vtt", "lrc", "pdf", "txt", "png", "jpg", "jpeg", "heic", "webp"].contains(($0 as NSString).pathExtension.lowercased())
+                (SRTDocument.supportedExtensions + ["pdf", "txt", "png", "jpg", "jpeg", "heic", "webp"]).contains(($0 as NSString).pathExtension.lowercased())
                     && BackupManifest.safePath($0)
             }.map { try WorkFiles.sourceFileURL(for: $0, in: root) }.filter(isExistingFile)
         } else {
@@ -220,7 +221,7 @@ nonisolated struct WorkPresentation: Sendable {
             overview.directMediaOnly = direct
             overview.singleMediaFile = selected
         }
-        let subtitles = Dictionary(files.filter { ["srt", "vtt", "lrc"].contains($0.pathExtension.lowercased()) }.map {
+        let subtitles = Dictionary(files.filter { SRTDocument.supportedExtensions.contains($0.pathExtension.lowercased()) }.map {
             (key($0.path), $0)
         }, uniquingKeysWith: { first, _ in first })
         var grouped: [String: [PresentedTrack]] = [:]
@@ -305,7 +306,8 @@ nonisolated struct WorkPresentation: Sendable {
             return overview.documentImages[relative] == nil
         }
         let adopted = archivedDocuments(in: overview)
-        return WorkPresentation(overview: overview, groups: groups, documents: documents + adopted.map(\.url),
+        return WorkPresentation(overview: overview, groups: groups, subtitleFiles: Array(subtitles.values),
+                                documents: documents + adopted.map(\.url),
                                 archivedDocumentPaths: Dictionary(uniqueKeysWithValues: adopted.map { ($0.url, $0.path) }))
     }
 
@@ -433,7 +435,9 @@ nonisolated struct WorkPresentation: Sendable {
     static func isMetadataDocument(_ url: URL) -> Bool {
         guard ["md", "txt"].contains(url.pathExtension.lowercased()) else { return false }
         let name = url.deletingPathExtension().lastPathComponent
-        return name == "作品信息" || name.range(of: #"^(?:RJ|BJ)\d+[_\s-]+作品信息$"#, options: [.regularExpression, .caseInsensitive]) != nil
+        return name == "作品信息" || name == "作品信息_门牌"
+            || name.range(of: #"^(?:(?:RJ|BJ)\d+[_\s-]+作品信息|作品信息[_\s-]+(?:RJ|BJ)\d+)$"#,
+                          options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// 预览和正式导入共用同一套资料解析，不读取同目录的私人媒体。
@@ -510,9 +514,9 @@ nonisolated struct WorkPresentation: Sendable {
                 String(line[line.index(after: separator)...]).trimmingCharacters(in: .whitespaces))
     }
 
-    /// 保持同目录匹配；兼容「音轨.vtt」和「音轨.wav.vtt」，SRT、VTT、LRC依次优先。
+    /// 保持同目录匹配；兼容「音轨.vtt」和「音轨.wav.vtt」，SRT、VTT、LRC、ASS依次优先。
     private static func subtitle(for audio: URL, indexed: [String: URL], originalPath: String? = nil) -> URL? {
-        for type in ["srt", "vtt", "lrc"] {
+        for type in SRTDocument.supportedExtensions {
             for base in subtitleBases(for: audio, originalPath: originalPath) {
                 let candidate = base.appendingPathExtension(type)
                 if let file = indexed[key(candidate.path)] { return file }

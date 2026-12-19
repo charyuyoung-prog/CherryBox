@@ -81,7 +81,7 @@ struct TabReselection: UIViewControllerRepresentable {
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard let tab = observedTab, [0, 1, 3].contains(tab.selectedIndex),
+            guard let tab = observedTab, [0, 1, 2, 3].contains(tab.selectedIndex),
                   let items = tab.tabBar.items, !items.isEmpty else { return false }
             // 只拦截已选中的底栏按钮；普通切页仍由原生 TabView 处理。
             let point = touch.location(in: tab.tabBar)

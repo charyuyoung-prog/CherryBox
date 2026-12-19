@@ -8,7 +8,11 @@ struct PlayerRotationButton: View {
     var circular = false
     var outlined = false
     var toolHitWidth: CGFloat? = nil
+    var symbolColor: Color? = nil
+    var outlineColor: Color? = nil
+    var usesSubtitleGlass = false
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.appTheme) private var theme
     @State private var scene: UIWindowScene?
     @State private var error: String?
     @State private var rotationTask: Task<Void, Never>?
@@ -31,7 +35,7 @@ struct PlayerRotationButton: View {
         } label: {
             if outlined {
                 RosterToolIcon(symbol: verticalSizeClass == .compact ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate",
-                               active: true, subdued: true, enlarged: toolHitWidth != nil, hitWidth: toolHitWidth)
+                               active: true, subdued: true, enlarged: toolHitWidth != nil, hitWidth: toolHitWidth, symbolColor: symbolColor, outlineColor: outlineColor)
             } else if showsTitle {
                 Label(verticalSizeClass == .compact ? "切换竖屏" : "切换横屏",
                       systemImage: verticalSizeClass == .compact ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate")
@@ -40,6 +44,13 @@ struct PlayerRotationButton: View {
                     .font(.system(size: 25, weight: .medium)).foregroundStyle(.white)
                     .frame(width: 60, height: 60)
                     .background(Color.red, in: Circle())
+            } else if usesSubtitleGlass {
+                Image(systemName: "rectangle.portrait.rotate")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(symbolColor ?? (theme == .day ? DaytimePlayerColors.icon : theme.palette.accent))
+                    .frame(width: 52, height: 52)
+                    .homeGlass(radius: 26, showsFlowers: false)
+                    .contentShape(Rectangle())
             } else {
                 Image(systemName: verticalSizeClass == .compact ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate")
                     .frame(width: 44, height: 44).contentShape(Rectangle())

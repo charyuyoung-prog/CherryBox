@@ -82,7 +82,7 @@ struct WorkArtworkUpdateSheet: View {
                 }.padding(20).frame(maxWidth: 700).frame(maxWidth: .infinity)
             }
             .background { AppAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationTitle("更换作品封面").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("更换作品封面")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {

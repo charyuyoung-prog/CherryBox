@@ -28,6 +28,19 @@ import SwiftData
         do { try context.save() }
         catch { track.laterPosition = previous; throw error }
     }
+
+    static func clear(in context: ModelContext) throws {
+        let marked = try tracks(in: context).compactMap { track in
+            track.laterPosition.map { (track, $0) }
+        }
+        guard !marked.isEmpty else { return }
+        for (track, _) in marked { track.laterPosition = nil }
+        do { try context.save() }
+        catch {
+            for (track, position) in marked { track.laterPosition = position }
+            throw error
+        }
+    }
 }
 
 nonisolated enum LaterListeningError: LocalizedError {

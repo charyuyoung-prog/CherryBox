@@ -31,7 +31,7 @@ nonisolated enum PlaybackDefaultPreferences {
 }
 
 nonisolated enum PlaybackSubtitlePreference: String, CaseIterable {
-    case automatic, single, centeredSingle, multiple, off
+    case automatic, single, centeredSingle, multiple, centeredMultiple, off
 
     var title: String {
         switch self {
@@ -39,44 +39,51 @@ nonisolated enum PlaybackSubtitlePreference: String, CaseIterable {
         case .single: "单行字幕"
         case .centeredSingle: "居中单行字幕"
         case .multiple: "多行字幕"
+        case .centeredMultiple: "居中多行字幕"
         case .off: "关闭字幕"
         }
     }
 }
 
 nonisolated enum PlayerStyle: String, CaseIterable, Identifiable {
-    case normal, subtitles, subtitlesB, call
+    case normal, subtitles, subtitlesB, subtitlesC, call
     var id: Self { self }
     var subtitleFontSizeKey: String { PlaybackDefaultPreferences.subtitleFontSizeKey + "." + rawValue }
     var subtitlePreferenceKey: String { "player.defaultSubtitleMode." + rawValue }
     var subtitleOptions: [PlaybackSubtitlePreference] {
         switch self {
         case .normal: [.single, .multiple, .off]
-        case .subtitlesB: [.single, .centeredSingle, .multiple, .off]
+        case .subtitlesB: [.single, .centeredSingle, .multiple, .centeredMultiple, .off]
         case .subtitles: [.multiple, .off]
+        case .subtitlesC: [.multiple, .centeredSingle, .off]
         case .call: [.single, .off]
         }
     }
 
     func subtitleTitle(for option: PlaybackSubtitlePreference) -> String {
-        self == .subtitlesB && option == .single ? "底部单行字幕" : option.title
+        if self == .subtitlesC {
+            if option == .multiple { return "左对齐" }
+            if option == .centeredSingle { return "居中" }
+        }
+        return self == .subtitlesB && option == .single ? "底部单行字幕" : option.title
     }
 
     var standardSubtitles: PlaybackSubtitlePreference { usesSubtitleLayout ? .multiple : .single }
 
-    var usesSubtitleLayout: Bool { self == .subtitles || self == .subtitlesB }
+    var usesSubtitleLayout: Bool { self == .subtitles || self == .subtitlesB || self == .subtitlesC }
     var title: String {
         switch self {
         case .normal: "默认样式"
         case .subtitles: "全屏字幕 A"
         case .subtitlesB: "全屏字幕 B"
+        case .subtitlesC: "全屏字幕 C"
         case .call: "FaceTime"
         }
     }
     var icon: String {
         switch self {
         case .normal: "square"
-        case .subtitles, .subtitlesB: "text.alignleft"
+        case .subtitles, .subtitlesB, .subtitlesC: "text.alignleft"
         case .call: "video"
         }
     }

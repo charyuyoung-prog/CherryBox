@@ -35,6 +35,8 @@ import SwiftData
         archivedDocuments = try await WorkDocumentStore.archiveImages(images, owner: owner)
         if !archivedDocuments.isEmpty {
             archive.documentImages = (archive.documentImages ?? [:]).merging(archivedDocuments) { original, _ in original }
+            archive.dlsiteDocumentImagePaths = Set(archive.dlsiteDocumentImagePaths ?? [])
+                .union(archivedDocuments.keys).sorted()
         }
         if var value = description, !value.sections.isEmpty {
             for index in value.sections.indices { value.sections[index].destination = nil }

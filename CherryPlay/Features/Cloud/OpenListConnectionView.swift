@@ -16,6 +16,7 @@ struct OpenListConnectionView: View {
     @State private var task: Task<Void, Never>?
     @State private var status: String?
     @State private var error: String?
+    @State private var showsPassword = false
     @FocusState private var focusedField: String?
 
     var body: some View {
@@ -28,8 +29,12 @@ struct OpenListConnectionView: View {
                 field("用户名 · 可选", key: "username") {
                     TextField("用户名", text: $connection.username).textContentType(.username)
                 }
-                field("密码 · 可选", key: "password") {
-                    SecureField("密码", text: $connection.password).textContentType(.password)
+                field("密码 · 可选", key: "password", allowsPasswordVisibility: true) {
+                    if showsPassword {
+                        TextField("密码", text: $connection.password).textContentType(.password)
+                    } else {
+                        SecureField("密码", text: $connection.password).textContentType(.password)
+                    }
                 }
                 field("起始文件夹", key: "rootPath") {
                     TextField("/", text: $connection.rootPath)
@@ -66,11 +71,8 @@ struct OpenListConnectionView: View {
         }
         .background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
         .scrollDismissesKeyboard(.interactively)
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline).navigationBarBackButtonHidden()
+        .styledNavigationTitle("OpenList 配置").navigationBarBackButtonHidden()
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text("OpenList 配置").font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.palette.primaryText)
-            }
             ToolbarItem(placement: .topBarLeading) {
                 Button { dismiss() } label: {
                     PageActionSymbol(symbol: "chevron.left", nightColor: theme.palette.primaryText).frame(width: 44, height: 44)
@@ -90,21 +92,41 @@ struct OpenListConnectionView: View {
         }
         .onChange(of: connection) { _, _ in status = nil; error = nil }
         .onChange(of: focusedField) { _, field in setPlaybackInputActive(field != nil) }
-        .onDisappear { task?.cancel(); setPlaybackInputActive(false) }
+        .onDisappear { task?.cancel(); showsPassword = false; setPlaybackInputActive(false) }
     }
 
-    private func field<Content: View>(_ label: String, key: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func field<Content: View>(_ label: String, key: String, allowsPasswordVisibility: Bool = false,
+                                      @ViewBuilder content: () -> Content) -> some View {
+        let focusKey = allowsPasswordVisibility && showsPassword ? "visiblePassword" : key
+        return VStack(alignment: .leading, spacing: 8) {
             Text(label).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText).frame(minHeight: 16)
-            content().font(.system(size: 16)).textFieldStyle(.plain)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .focused($focusedField, equals: key).submitLabel(.done).onSubmit { focusedField = nil }
-                .disabled(testing || !loaded)
-                .padding(.horizontal, 20).frame(minHeight: 52)
-                .background {
-                    if theme == .day { RoundedRectangle(cornerRadius: 14).fill(.white) }
-                    else { HomeSettingsCardSurface(radius: 14) }
-                }.accessibilityIdentifier("openlist." + key)
+            HStack(spacing: 0) {
+                content().font(.system(size: 16)).textFieldStyle(.plain)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .focused($focusedField, equals: focusKey).submitLabel(.done).onSubmit { focusedField = nil }
+                    .accessibilityIdentifier("openlist." + key)
+                if allowsPasswordVisibility {
+                    Button {
+                        let wasEditingPassword = focusedField == focusKey
+                        showsPassword.toggle()
+                        if wasEditingPassword { focusedField = showsPassword ? "visiblePassword" : key }
+                    } label: {
+                        Image(systemName: showsPassword ? "eye.slash" : "eye")
+                            .font(.system(size: 16))
+                            .foregroundStyle(theme.palette.secondaryText)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(showsPassword ? "隐藏密码" : "显示密码")
+                }
+            }
+            .disabled(testing || !loaded)
+            .padding(.horizontal, 20).frame(minHeight: 52)
+            .background {
+                if theme == .day { RoundedRectangle(cornerRadius: 14).fill(.white) }
+                else { HomeSettingsCardSurface(radius: 14) }
+            }
         }
     }
 

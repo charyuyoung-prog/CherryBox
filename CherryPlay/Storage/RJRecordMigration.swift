@@ -7,6 +7,7 @@ import SwiftData
         let target: UUID
         let history: WorkListeningHistory
         let rj: String
+        var manualEntries: [ManualListeningEntry]? = nil
     }
     nonisolated struct PersonChange: Sendable {
         let id: String
@@ -73,7 +74,14 @@ import SwiftData
         let oldDefinitions = Dictionary(uniqueKeysWithValues: PickTags.read(old.tagLibrary).map { ($0.id, $0) })
         for (source, target) in pairs {
             let rj = code(source)!
-            records.append(WorkChange(target: target.id, history: WorkListeningRecord.history(source), rj: rj))
+            let entries = WorkListeningRecord.read(source.restoredListening)?.manualEntries?.map { entry in
+                var entry = entry
+                entry.trackID = nil
+                entry.trackMinutes = nil
+                return entry
+            }
+            records.append(WorkChange(target: target.id, history: WorkListeningRecord.history(source, includesManual: false),
+                                      rj: rj, manualEntries: entries))
             let originalRoles = roles(source), targetRoles = roles(target)
             for profile in old.pickProfiles ?? [] where profile.trashedAt == nil && profile.permanentlyDeleted != true
                 && profile.mergedIntoCatalogID == nil && !PickTags.read(profile.customTags).isEmpty {
@@ -144,7 +152,7 @@ import SwiftData
         do {
             for change in plan.records {
                 guard let work = works[change.target], !work.isDeleted, work.trashedAt == nil, change.history.valid else { throw BackupError.conflict }
-                let data = try WorkListeningStore.recovering(change.history, for: work)
+                let data = try WorkListeningStore.recovering(change.history, manualEntries: change.manualEntries, for: work)
                 if work.restoredListening != data { work.restoredListening = data }
             }
             for change in plan.people {

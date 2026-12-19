@@ -45,7 +45,7 @@ nonisolated enum PendingWorkScan {
         return inbox
     }
 
-    static func scan(_ inbox: URL, singleWork: Bool = false, excludingFolders: Set<String> = []) throws -> Result {
+    static func scan(_ inbox: URL, singleWork: Bool = false, excludingFolders: Set<String> = [], allowsRootWork: Bool = true) throws -> Result {
         let trace = PerformanceTrace.begin(.pendingScan)
         defer { trace.end() }
         let manager = FileManager.default
@@ -55,7 +55,6 @@ nonisolated enum PendingWorkScan {
         let numberedScanRoot = ZIPImportPreview.filenameCodes(root.lastPathComponent).count == 1
         var result = Result()
         var documents: [String: [URL]] = [:]
-        var topFolders: [String] = []
         var folders: [String] = []
         var audioPaths: [String] = []
         var visited = 0
@@ -85,7 +84,6 @@ nonisolated enum PendingWorkScan {
                     if excludingFolders.contains(relative(url)) { continue }
                     if info.isDirectory == true {
                         folders.append(relative(url))
-                        if depth == 0 { topFolders.append(relative(url)) }
                         try walk(url, depth: depth + 1)
                     } else {
                         let extensionName = url.pathExtension.lowercased()
@@ -108,20 +106,41 @@ nonisolated enum PendingWorkScan {
             }
         }
         try walk(root, depth: 0)
+        if audioPaths.contains(where: { ($0 as NSString).deletingLastPathComponent.isEmpty }) {
+            documents[""] = documents[""]?.filter { WorkPresentation.isMetadataDocument($0) }
+            if documents[""]?.isEmpty == true { documents[""] = nil }
+        }
         func contains(_ path: String, in folder: String) -> Bool {
             folder.isEmpty || path == folder || path.hasPrefix(folder + "/")
         }
         func name(_ folder: String) -> String {
             folder.isEmpty ? root.lastPathComponent : (folder as NSString).lastPathComponent
         }
-        let numberedRoots = Set((singleWork ? [""] : [""] + folders).filter { folder in
-            ZIPImportPreview.filenameCodes(name(folder)).count == 1
-        }.sorted { $0.split(separator: "/").count < $1.split(separator: "/").count }.reduce(into: [String]()) { roots, folder in
-            if !roots.contains(where: { contains(folder, in: $0) }) { roots.append(folder) }
+        let directAudioFolders = Set(audioPaths.map { ($0 as NSString).deletingLastPathComponent })
+        let directoryCodes = Dictionary(uniqueKeysWithValues: ([""] + folders).map {
+            ($0, ZIPImportPreview.filenameCodes(name($0)))
         })
+        let rootOwnsMedia = allowsRootWork && (singleWork || directoryCodes[""]?.count == 1 || directAudioFolders.contains(""))
+        if !allowsRootWork && directAudioFolders.contains("") {
+            result.issues.append(Issue(id: "", message: "请在默认资料库内为根目录音频建立独立作品文件夹"))
+        }
+        let candidateFolders = singleWork ? [""] : [""] + folders
+        let workRoots = candidateFolders.filter { folder in
+            if folder.isEmpty { return rootOwnsMedia }
+            return directoryCodes[folder]?.isEmpty == false || directAudioFolders.contains(folder) || documents[folder] != nil
+        }.reduce(into: [String]()) { roots, folder in
+            if !roots.contains(where: { contains(folder, in: $0) }) { roots.append(folder) }
+        }
+        let blockedRoots = Set(workRoots.filter { boundary in
+            excludingFolders.contains { contains($0, in: boundary) }
+        })
+        for folder in workRoots where blockedRoots.contains(folder) {
+            result.issues.append(Issue(id: folder, message: "目录内已有单独关联的作品，请核对作品范围"))
+        }
+        let numberedFolders = directoryCodes.filter { !$0.value.isEmpty }
         var primaryDocumentFolders: [String: String] = [:]
-        for boundary in numberedRoots {
-            let candidates = documents.keys.filter { contains($0, in: boundary) && (!$0.isEmpty || singleWork) }
+        for boundary in workRoots {
+            let candidates = documents.keys.filter { contains($0, in: boundary) }
             primaryDocumentFolders[boundary] = candidates.sorted { left, right in
                 let a = left.split(separator: "/").count, b = right.split(separator: "/").count
                 return a == b ? left.localizedStandardCompare(right) == .orderedAscending : a < b
@@ -137,21 +156,24 @@ nonisolated enum PendingWorkScan {
                 overview.importFallbackTitle = folderTitle(folderName)
             }
             let title = overview.importFallbackTitle ?? (overview.fields["标题"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let code = preferred ?? (overview.fields["车牌"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let code = (overview.fields["车牌"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let isPlainLeaf = preferred == nil && !original.hasSourceMetadataDocument && !direct
                 && !folders.contains { $0 != folder && contains($0, in: folder) }
             let loose = isPlainLeaf ? audioPaths.filter { ($0 as NSString).deletingLastPathComponent == folder }
                 .map { ($0 as NSString).lastPathComponent } : []
+            let detectedCodes = Set(numberedFolders.lazy.filter { contains($0.key, in: folder) }.flatMap(\.value))
+            let outsideCodes = detectedCodes.subtracting(code.isEmpty ? [] : [code]).sorted()
+            let codeWarning = outsideCodes.isEmpty ? nil : "目录中还发现门牌 \(outsideCodes.joined(separator: "、"))，请核对后继续建档"
             result.entries.append(Entry(id: folder, title: title, code: code,
-                identity: WorkSalesIdentity.resolve(fields: ["车牌": code], platform: preferred == nil ? overview.fields["销售平台"] ?? overview.fields["平台"] : nil),
+                identity: WorkSalesIdentity.resolve(fields: ["车牌": code], platform: overview.fields["销售平台"] ?? overview.fields["平台"]),
                 overview: overview, directMediaOnly: direct || (isPlainLeaf && !loose.isEmpty), looseAudioNames: loose,
                 audioFileCount: audioPaths.filter { direct ? ($0 as NSString).deletingLastPathComponent == folder : contains($0, in: folder) }.count,
-                automaticMetadataCode: ZIPImportPreview.automaticCode(overview, names: names)))
+                codeWarning: codeWarning, automaticMetadataCode: ZIPImportPreview.automaticCode(overview, names: names)))
         }
         for folder in documents.keys.sorted() {
             try Task.checkCancellation()
-            let boundary = numberedRoots.first { contains(folder, in: $0) }
-            if let boundary, primaryDocumentFolders[boundary] != folder { continue }
+            let boundary = workRoots.first { contains(folder, in: $0) }
+            if let boundary, blockedRoots.contains(boundary) || primaryDocumentFolders[boundary] != folder { continue }
             let files = documents[folder]!
             if folder.isEmpty && !singleWork && boundary == nil {
                 for document in files {
@@ -180,41 +202,13 @@ nonisolated enum PendingWorkScan {
                 try append(overview, folder: boundary ?? folder)
             } catch { result.issues.append(Issue(id: folder, message: error.localizedDescription)) }
         }
-        func fallback(_ folder: String) throws {
+        for folder in workRoots where !blockedRoots.contains(folder) {
             try Task.checkCancellation()
-            guard !result.issues.contains(where: { $0.id == folder }) else { return }
-            if result.entries.contains(where: {
-                !$0.isZIP && $0.metadataURL == nil && ($0.id == folder || (!$0.directMediaOnly && contains(folder, in: $0.id)))
-            }) { return }
-            if numberedRoots.contains(folder) {
-                guard !result.issues.contains(where: { contains($0.id, in: folder) }) else { return }
-                try append(WorkOverview(), folder: folder)
-                return
-            }
-            if singleWork, folder.isEmpty {
-                if !audioPaths.isEmpty { try append(WorkOverview(), folder: folder) }
-                return
-            }
-            let children = folders.filter { ($0 as NSString).deletingLastPathComponent == folder }
-            let hasAudioHere = audioPaths.contains { ($0 as NSString).deletingLastPathComponent == folder }
-            let hasNestedBoundary = numberedRoots.contains { $0 != folder && contains($0, in: folder) }
-                || documents.keys.contains { $0 != folder && contains($0, in: folder) }
-                || excludingFolders.contains { $0.hasPrefix(folder + "/") }
-                || result.issues.contains { contains($0.id, in: folder) }
-            if !hasNestedBoundary, !children.isEmpty, children.allSatisfy({ isMediaFolder(name($0)) }),
-               audioPaths.contains(where: { contains($0, in: folder) }) {
-                try append(WorkOverview(), folder: folder)
-                return
-            }
-            if hasAudioHere { try append(WorkOverview(), folder: folder, direct: !children.isEmpty) }
-            for child in children { try fallback(child) }
-        }
-        if singleWork || numberedRoots.contains("") { try fallback("") }
-        else {
-            for folder in topFolders { try fallback(folder) }
-            if audioPaths.contains(where: { ($0 as NSString).deletingLastPathComponent.isEmpty }), documents[""] == nil {
-                result.issues.append(Issue(id: "", message: "请将散放的音频放在独立作品文件夹中"))
-            }
+            guard primaryDocumentFolders[folder] == nil,
+                  !result.issues.contains(where: { contains($0.id, in: folder) }),
+                  directoryCodes[folder]?.count == 1 || audioPaths.contains(where: { contains($0, in: folder) })
+            else { continue }
+            try append(WorkOverview(), folder: folder)
         }
         return result
     }

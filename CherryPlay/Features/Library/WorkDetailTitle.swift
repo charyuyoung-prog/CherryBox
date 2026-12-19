@@ -46,3 +46,41 @@ struct WorkDetailTitle: UIViewRepresentable {
         return CGSize(width: width, height: ceil(measured))
     }
 }
+
+/// 花名册作品详情与DLsite关注详情共用同一组资料胶囊。
+struct WorkDetailMetadataTags: View {
+    let title: String
+    let values: [String]
+    let color: Color
+    @Environment(\.appTheme) private var theme
+    var body: some View {
+        PickTagLayout(spacing: 6) {
+            ForEach(values.isEmpty ? ["未填写"] : values, id: \.self) { value in
+                WorkDetailMetadataChip(title: title, value: value, color: color)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct WorkDetailMetadataChip: View {
+    let title: String
+    let value: String
+    let color: Color
+    var compactFontSize: CGFloat? = nil
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        Text(value)
+            .font(compactFontSize.map { .system(size: $0, weight: .medium) } ?? .caption.weight(.medium))
+            .foregroundStyle(color)
+            .accessibilityLabel("\(title)：\(value)")
+            .lineLimit(compactFontSize == nil ? nil : 1)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, compactFontSize == nil ? 10 : 6)
+            .padding(.vertical, compactFontSize == nil ? 6 : 2)
+            .background(color.opacity(theme == .day ? 0.12 : 0.18), in: Capsule())
+            .overlay {
+                if theme == .night { Capsule().strokeBorder(color.opacity(0.22), lineWidth: 0.5) }
+            }
+    }
+}

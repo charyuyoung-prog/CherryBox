@@ -6,6 +6,7 @@ struct PlaybackTimeEntry: View {
     @State private var input: String
     @Environment(PlaybackStore.self) private var player
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appTheme) private var theme
 
     init(time: Double, duration: Double) {
         self.duration = duration
@@ -28,20 +29,22 @@ struct PlaybackTimeEntry: View {
     var body: some View {
         LibraryNavigationStack {
             Form {
-                TextField("分:秒 或 时:分:秒", text: $input)
-                    .keyboardType(.numbersAndPunctuation)
-                    .autocorrectionDisabled()
-                    .accessibilityLabel("跳转时间")
-                Text("输入分:秒（例如 12:34），或时:分:秒。范围为 0:00 至 \(WorkPresentation.timeLabel(duration))。")
-                    .font(.caption).foregroundStyle(.secondary)
-                Button("跳转") {
-                    guard let target else { return }
-                    player.seek(to: target)
-                    dismiss()
-                }.disabled(target == nil)
+                Group {
+                    TextField("分:秒 或 时:分:秒", text: $input)
+                        .keyboardType(.numbersAndPunctuation)
+                        .autocorrectionDisabled()
+                        .accessibilityLabel("跳转时间")
+                    Text("输入分:秒（例如 12:34），或时:分:秒。范围为 0:00 至 \(WorkPresentation.timeLabel(duration))。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("跳转") {
+                        guard let target else { return }
+                        player.seek(to: target)
+                        dismiss()
+                    }.disabled(target == nil)
+                }
+                .listRowBackground(PlayerSheetBackground.rowFill(for: theme))
             }
-            .navigationTitle("精确跳转")
-            .navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("精确跳转")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("取消") { dismiss() } } }
         }
     }

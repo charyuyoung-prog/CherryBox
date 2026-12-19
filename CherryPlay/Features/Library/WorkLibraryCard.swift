@@ -8,6 +8,7 @@ struct WorkLibraryCard: View {
     let info: LibraryWorkInfo?
     var statistics: [String] = []
     var spendingLine: SingleLineNumber?
+    var usesSingleLineTitle = false
     @Environment(\.appTheme) private var theme
 
     var body: some View {
@@ -17,7 +18,7 @@ struct WorkLibraryCard: View {
             } else {
                 LibrarySeparatedCard(cover: info?.cover, title: work.presentedTitle(showCode: showWorkCodes),
                                      subtitle: actorLabel, titleIsWorkName: true, pinned: work.isPinnedToHome, compact: mode == .compact,
-                                     statistics: statistics, spendingLine: spendingLine)
+                                     statistics: statistics, spendingLine: spendingLine, usesSingleLineTitle: usesSingleLineTitle)
             }
         }
         .accessibilityElement(children: .combine)

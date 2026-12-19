@@ -80,12 +80,8 @@ struct DLsiteMetadataPicker: View {
             .scrollDismissesKeyboard(.immediately)
             .onChange(of: inputFocused) { _, focused in setPlaybackInputActive(focused) }
             .background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("DLsite 资料采集")
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Text("DLsite 资料采集").font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(theme == .day ? theme.palette.primaryText : Color.primary)
-                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { PageActionSymbol(symbol: "xmark", nightColor: .primary).frame(width: 44, height: 44) }
                         .accessibilityLabel("取消").accessibilityIdentifier("dlsite.cancel")

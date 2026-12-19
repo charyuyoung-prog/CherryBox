@@ -200,7 +200,8 @@ nonisolated enum OpenListAssociation {
         let previousCandidates = Set(archive?.inventoryCandidateTrackIDs ?? [])
         var candidates = previousCandidates
         let recordsOnly = reviewOnly || (separatesRecords && repair != nil)
-        let changesDirectory = replacingSource && OpenListSource.read(work.openListSource) != source
+        let previousSource = OpenListSource.read(work.openListSource)
+        let changesDirectory = replacingSource && previousSource != source
         var exclusions = changesDirectory ? Set<String>() : Set(
             (work.openListExcludedPaths.flatMap { try? JSONDecoder().decode([String].self, from: $0) }) ?? [])
         let previousExclusions = exclusions
@@ -276,8 +277,28 @@ nonisolated enum OpenListAssociation {
                 context.delete(track)
             }
         }
-        for (track, old) in recorded {
+        // 整部重新关联沿用本地的同相对路径规则。只认上一份清单中的唯一曲目，
+        // 目标目录已有记录时由它继续归属，其他历史交给曲目记录页处理。
+        var reassociated: [UUID: OpenListFile] = [:]
+        if changesDirectory, separatesRecords, !recordsOnly, repair == nil, let previousSource {
+            let previousTracks = Dictionary(grouping: recorded.filter { track, file in
+                file.source == previousSource && track.openListAvailable && !skipped.contains(track.id.uuidString)
+            }, by: { $0.1.relativePath })
+            for (path, matches) in previousTracks {
+                try Task.checkCancellation()
+                guard matches.count == 1, let (track, _) = matches.first, let replacement = incoming[path],
+                      occupied.insert(path).inserted else { continue }
+                reassociated[track.id] = replacement
+            }
+        }
+        for (track, savedFile) in recorded {
             try Task.checkCancellation()
+            if let replacement = reassociated[track.id] {
+                track.openListFile = try JSONEncoder().encode(replacement)
+                candidates.remove(track.id.uuidString)
+                continue
+            }
+            let old = savedFile
             if track.id == absorbedID { continue }
             if let repair, repair.file.id == track.id {
                 if case .skip = repair, track.openListAvailable { track.openListAvailable = false }

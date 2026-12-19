@@ -83,7 +83,7 @@ struct WorkMetadataMergeSheet: View {
             .contentMargins(.top, 12, for: .scrollContent)
             .scrollContentBackground(.hidden).background { AppAtmosphere() }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationTitle("归并作品").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("归并作品")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItemGroup(placement: .confirmationAction) {

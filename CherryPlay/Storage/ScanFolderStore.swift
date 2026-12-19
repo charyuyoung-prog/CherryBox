@@ -154,6 +154,7 @@ nonisolated final class ScanFolderStore: @unchecked Sendable {
             let canonical = try WorkFiles.canonicalDirectory(url)
             // 自有默认目录没有另一份根身份，避免同一位置产生两套路径。
             if canonical.path == WorkFiles.visibleLibraryLocation().resolvingSymlinksInPath().path {
+                guard selecting else { return Change(selection: .defaultFolder, changedRoots: []) }
                 next.selected = nil; try persist(next)
                 state.withLock { catalog = next }
                 return Change(selection: .defaultFolder, changedRoots: [])

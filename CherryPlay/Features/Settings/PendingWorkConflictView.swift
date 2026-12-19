@@ -5,8 +5,9 @@ import SwiftData
 struct PendingWorkConflictView: View {
     let entry: PendingWorkScan.Entry
     var archiveOnly = false
-    var onAttached: () -> Void = {}
-    let onCreateSeparate: () -> Void
+    var recoveryCandidates: Set<UUID>? = nil
+    var onAttached: (UUID) -> Void = { _ in }
+    var onCreateSeparate: (() -> Void)? = nil
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
@@ -14,7 +15,7 @@ struct PendingWorkConflictView: View {
     @State private var selected: Work?
     @State private var source: URL?
     @State private var error: String?
-    @State private var associationSaved = false
+    @State private var associatedID: UUID?
     @State private var busy = false
     @State private var attaching: Task<Void, Never>?
 
@@ -45,28 +46,37 @@ struct PendingWorkConflictView: View {
                                 }.buttonStyle(.plain).disabled(work.trashedAt != nil || busy || archiveOnly || entry.audioFileCount == 0 || source == nil)
                             }
                         }
-                        Button("另建一份作品档案") { dismiss(); onCreateSeparate() }
-                            .buttonStyle(.borderedProminent).frame(minHeight: AppLayout.interactionHeight)
-                            .disabled(source == nil || busy)
+                        if let onCreateSeparate {
+                            Button("另建一份作品档案") { dismiss(); onCreateSeparate() }
+                                .buttonStyle(.borderedProminent).frame(minHeight: AppLayout.interactionHeight)
+                                .disabled(source == nil || busy)
+                        }
                     }.padding(AppLayout.pageHorizontalInset).frame(maxWidth: 640).frame(maxWidth: .infinity)
                 }
             }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-                .navigationTitle("处理重复作品").navigationBarTitleDisplayMode(.inline)
+                .styledNavigationTitle(recoveryCandidates == nil ? "处理重复作品" : "关联到已有档案")
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button(busy ? "取消接入" : "暂不处理") { if busy { attaching?.cancel() } else { dismiss() } } } }
                 .task {
                     do {
-                        guard let identity = entry.identity else { throw WorkRelinkError.changed }
-                        candidates = try WorkSalesIdentityStore.candidates(for: identity, in: context)
+                        if let recoveryCandidates {
+                            let ids = Array(recoveryCandidates)
+                            let request = FetchDescriptor<Work>(predicate: #Predicate { ids.contains($0.id) && $0.trashedAt == nil },
+                                                                sortBy: [SortDescriptor(\Work.importedAt)])
+                            candidates = try context.fetch(request).filter(canAttach)
+                        } else {
+                            guard let identity = entry.identity else { throw WorkRelinkError.changed }
+                            candidates = try WorkSalesIdentityStore.candidates(for: identity, in: context)
+                        }
                         source = try LibraryFolderScan.sourceURL(entry)
                     } catch { self.error = error.localizedDescription }
                 }
                 .interactiveDismissDisabled(busy)
                 .onDisappear { attaching?.cancel() }
                 .sheet(item: $selected, onDismiss: {
-                    if associationSaved { onAttached(); dismiss() }
+                    if let associatedID { onAttached(associatedID); dismiss() }
                 }) { work in
                     LibraryNavigationStack {
-                        WorkFolderAssociationSheet(work: work, onSaved: { associationSaved = true }, providedSource: source)
+                        WorkFolderAssociationSheet(work: work, onSaved: { associatedID = work.id }, providedSource: source)
                     }
                 }
         }
@@ -74,20 +84,31 @@ struct PendingWorkConflictView: View {
     private func actionTitle(for work: Work) -> String {
         if work.trashedAt != nil { return "回收站 · 请先恢复" }
         if archiveOnly { return "档案已存在" }
-        if WorkZIPArchiveStore.isEmpty(work) { return "沿用档案并接入整部媒体" }
+        if recoveryCandidates == nil && WorkZIPArchiveStore.isEmpty(work) { return "沿用档案并接入整部媒体" }
         return "核对并重新关联文件夹"
+    }
+
+    private func canAttach(_ work: Work) -> Bool {
+        guard !work.isDeleted, work.trashedAt == nil else { return false }
+        let current = WorkSalesIdentityStore.identity(for: work)
+        if let recoveryCandidates {
+            guard recoveryCandidates.contains(work.id), !work.usesOpenList else { return false }
+            if let current, let incoming = entry.identity { return current == incoming }
+            return true
+        }
+        return current == entry.identity
     }
 
     private func open(_ work: Work) {
         do {
-            guard !work.isDeleted, work.trashedAt == nil, WorkSalesIdentityStore.identity(for: work) == entry.identity else { throw WorkRelinkError.changed }
-            if WorkZIPArchiveStore.isEmpty(work) {
+            guard canAttach(work) else { throw WorkRelinkError.changed }
+            if recoveryCandidates == nil && WorkZIPArchiveStore.isEmpty(work) {
                 busy = true; error = nil
                 attaching = Task {
                     defer { busy = false; attaching = nil }
                     do {
                         try await PendingWorkImport.run(entry, context: context, existing: work, inPlace: true)
-                        onAttached(); dismiss()
+                        onAttached(work.id); dismiss()
                     } catch is CancellationError { }
                     catch { self.error = error.localizedDescription }
                 }

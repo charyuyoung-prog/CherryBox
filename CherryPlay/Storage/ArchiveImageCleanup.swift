@@ -16,30 +16,44 @@ nonisolated enum ArchiveImageCleanup {
     }
 
     @MainActor static func run(in context: ModelContext) async throws -> Report {
-        let root = ArchiveAssets.root()
-        let support = root.deletingLastPathComponent().deletingLastPathComponent()
+        let archivePath = "CherryPlay/ArchiveAssets"
+        let support = ArchiveAssets.root().deletingLastPathComponent().deletingLastPathComponent()
         let startedAt = Date()
         let candidates = try await Task.detached(priority: .utility) {
-            let archive = try BackupArchive.safeURL("CherryPlay/ArchiveAssets", in: support)
+            let archive = try BackupArchive.safeURL(archivePath, in: support)
             return try candidatePaths(in: archive)
         }.value
         guard !candidates.isEmpty else { return Report() }
         try Task.checkCancellation()
-        // 磁盘枚举之后取最新引用。引用核对到删除期间不挂起，避免和界面保存交错。
+
+        // 枚举后读取最新引用，核对至删除之间不挂起，避免与界面保存交错。
         let works = try context.fetch(FetchDescriptor<Work>())
         let profiles = try context.fetch(FetchDescriptor<PickProfile>())
+        let watch = try context.fetch(FetchDescriptor<DLsiteWatchRecord>())
+        var greetingSettings: [String: String] = [:]
+        for key in [HomeGreetingPreferences.key, HomeGreetingPreferences.landscapeKey] {
+            if let value = UserDefaults.standard.object(forKey: key) {
+                guard let encoded = value as? String else { throw CocoaError(.coderReadCorrupt) }
+                greetingSettings[key] = encoded
+            }
+        }
         let keep = try referencedNames(works: works.map { ($0.overviewArchive, $0.documentOrganization) },
-                                       profiles: profiles.map { ($0.customPhoto, $0.archivedEntryData) })
-        let archive = try BackupArchive.safeURL("CherryPlay/ArchiveAssets", in: support)
+                                       profiles: profiles.map { ($0.customPhoto, $0.archivedEntryData) },
+                                       greetingSettings: greetingSettings, watchCoverNames: watch.compactMap(\.coverFilename))
+        let archive = try BackupArchive.safeURL(archivePath, in: support)
         return remove(candidates, in: archive, keeping: keep, startedAt: startedAt)
     }
 
-    static func referencedNames(works: [(Data?, Data?)], profiles: [(Data?, Data?)]) throws -> Set<String> {
+    static func referencedNames(
+        works: [(Data?, Data?)], profiles: [(Data?, Data?)], greetingSettings: [String: String] = [:],
+        watchCoverNames: [String] = []
+    ) throws -> Set<String> {
         let decoder = JSONDecoder()
         var names = Set<String>()
         func keep(_ path: String) {
             names.insert(BackupManifest.canonical((path as NSString).lastPathComponent))
         }
+        for filename in watchCoverNames { keep(filename) }
         for (metadata, organization) in works {
             if let metadata {
                 let archive = try decoder.decode(WorkMetadataArchive.self, from: metadata)
@@ -68,20 +82,29 @@ nonisolated enum ArchiveImageCleanup {
                 keep(image)
             }
         }
+        // read() 对坏配置会回退为空；清理时必须先严格验证，避免把仍有引用的图片误当孤立图。
+        for key in [HomeGreetingPreferences.key, HomeGreetingPreferences.landscapeKey] {
+            guard HomeGreetingPreferences.validEncoded(greetingSettings[key] ?? "") else {
+                throw CocoaError(.coderReadCorrupt)
+            }
+        }
+        for entry in HomeGreetingPreferences.allEntries(in: greetingSettings) {
+            if let image = entry.image { keep(image.filename) }
+        }
         return names
     }
 
     static func candidatePaths(in root: URL) throws -> [String] {
         guard try directory(root) else { return [] }
         let works = try children(of: "Works", in: root)
-        var folders = ["ProfileImages"]
+        var folders = ["ProfileImages", "GreetingImages"]
         for owner in works where UUID(uuidString: owner.lastPathComponent) != nil {
             folders.append("Works/\(owner.lastPathComponent)/Images")
         }
         return try folders.flatMap { folder in
             try children(of: folder, in: root).compactMap { file in
                 let name = file.lastPathComponent
-                guard imageName(name) else { return nil }
+                guard folder == "GreetingImages" ? HomeGreetingImage.validFilename(name) : imageName(name) else { return nil }
                 let values = try file.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
                 guard values.isSymbolicLink != true, values.isRegularFile == true else { return nil }
                 return folder + "/" + name
@@ -93,10 +116,12 @@ nonisolated enum ArchiveImageCleanup {
         var report = Report()
         for path in candidates {
             let parts = path.split(separator: "/")
-            guard let name = parts.last.map(String.init), imageName(name),
-                  (parts.count == 2 && parts[0] == "ProfileImages") ||
+            guard let name = parts.last.map(String.init),
+                  parts.first == "GreetingImages" ? HomeGreetingImage.validFilename(name) : imageName(name),
+                  (parts.count == 2 && (parts[0] == "ProfileImages" || parts[0] == "GreetingImages")) ||
                     (parts.count == 4 && parts[0] == "Works" && UUID(uuidString: String(parts[1])) != nil && parts[2] == "Images"),
-                  !names.contains(BackupManifest.canonical(name)) else { continue }
+                  !names.contains(BackupManifest.canonical(name)),
+                  !HomeGreetingImageEditing.isProtected(name) else { continue }
             do {
                 guard try directory(root) else { break }
                 // 每次删除前验证所有路径组件，防止指向源文件夹的链接被跟随。

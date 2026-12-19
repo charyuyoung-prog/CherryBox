@@ -17,31 +17,31 @@ struct CollectionDetailHeader: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
                     .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(theme.palette.accent.opacity(0.12), in: Capsule())
+                    .background(theme == .day ? Color.white.opacity(0.74) : theme.palette.accent.opacity(0.12), in: Capsule())
                     .overlay { Capsule().strokeBorder(theme.palette.accent.opacity(0.18), lineWidth: 0.5) }
                     .accessibilityAddTraits(.isHeader)
                 WorkDetailTitle(text: detail, fontSize: 15, serif: false, secondary: true,
                                 lineLimit: 3)
                     .frame(height: ceil(UIFont.systemFont(ofSize: descriptionFontSize).lineHeight * 3), alignment: .topLeading)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .background {
+                        let shape = RoundedRectangle(cornerRadius: 16)
+                        shape.fill(.ultraThinMaterial)
+                        shape.fill(theme == .day ? theme.palette.surface.opacity(0.62)
+                                   : Color(red: 0.32, green: 0.31, blue: 0.43).opacity(0.85))
+                        shape.fill(LinearGradient(colors: [.white.opacity(theme == .day ? 0.10 : 0.06), .clear],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 16).strokeBorder(
+                            LinearGradient(colors: [.white.opacity(0.25), .white.opacity(0.04)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.5)
+                    }
                     .accessibilityHidden(detail.isEmpty)
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .padding(16).frame(maxWidth: .infinity, alignment: .topLeading)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: 16)
-                shape.fill(.ultraThinMaterial)
-                shape.fill(theme == .day ? theme.palette.surface.opacity(0.62)
-                           : Color(red: 0.32, green: 0.31, blue: 0.43).opacity(0.85))
-                shape.fill(LinearGradient(colors: [.white.opacity(theme == .day ? 0.10 : 0.06), .clear],
-                                          startPoint: .topLeading, endPoint: .bottomTrailing))
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .overlay {
-                RoundedRectangle(cornerRadius: 16).strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.25), .white.opacity(0.04)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.5)
-            }
             .padding(.leading, coverWidth + 12)
             .background(alignment: .leading) {
                 GeometryReader { geometry in
@@ -92,9 +92,9 @@ struct CollectionWorkRow: View {
     let trackID: UUID?
     var review: String = ""
     var showsPlayButton = true
-    var onAddToList: (() -> Void)? = nil
-    var onEditReview: (() -> Void)? = nil
-    var onRemove: (() -> Void)? = nil
+    var sortDetail: String? = nil
+    var onOpen: (() -> Void)? = nil
+    var onPlaybackOptions: (() -> Void)? = nil
     let play: () -> Void
     @Environment(\.appTheme) private var theme
     @State private var reviewExpanded = false
@@ -102,50 +102,84 @@ struct CollectionWorkRow: View {
 
     var body: some View {
         CollectionMediaCard(cover: information?.cover, trackID: trackID, play: play,
-                            showsPlayButton: showsPlayButton, growsWithContent: !review.isEmpty) {
-            NavigationLink(value: LibraryRoute.work(work.id)) {
+                            showsPlayButton: showsPlayButton, growsWithContent: !review.isEmpty || sortDetail != nil) {
+            if let onOpen, let onPlaybackOptions {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(work.presentedTitle(showCode: showWorkCodes)).workNamePrivacy()
-                        .font(.system(.caption, design: .serif).weight(.semibold))
-                        .foregroundStyle(theme.palette.primaryText).lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(information?.actors ?? "声优未填写").font(.caption2)
-                        .foregroundStyle(theme.palette.accent).lineLimit(1)
+                    workHeading
+                        .collectionWorkPress(open: onOpen, options: onPlaybackOptions)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { onOpen() }
+                        .accessibilityAction(named: "作品播放选项", onPlaybackOptions)
                     if !review.isEmpty {
+                        let tapReview = {
+                            if reviewOverflows { reviewExpanded.toggle() }
+                            else { onOpen() }
+                        }
                         CollectionReviewText(text: review, expanded: $reviewExpanded, overflows: $reviewOverflows)
+                            .collectionWorkPress(open: tapReview, options: onPlaybackOptions)
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { tapReview() }
+                            .accessibilityAction(named: "作品播放选项", onPlaybackOptions)
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain)
-                .contextMenu {
-                    if !review.isEmpty { workActions }
                 }
-            if review.isEmpty {
-                if onAddToList != nil, onEditReview != nil, onRemove != nil {
-                    Menu {
-                        workActions
-                    } label: { RosterToolIcon(symbol: "ellipsis", subdued: true) }
-                        .menuOrder(.fixed)
-                        .accessibilityLabel("作品选项")
-                        .accessibilityIdentifier("collection.work.options." + work.id.uuidString)
-                } else {
-                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(theme.palette.secondaryText)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                NavigationLink(value: LibraryRoute.work(work.id)) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        workHeading
+                        if !review.isEmpty {
+                            CollectionReviewText(text: review, expanded: $reviewExpanded, overflows: $reviewOverflows)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+            if review.isEmpty && onPlaybackOptions == nil {
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(theme.palette.secondaryText)
+            }
+        }
+        .overlay(alignment: .leading) {
+            if let onOpen, let onPlaybackOptions {
+                Color.clear.frame(width: 88).frame(maxHeight: .infinity)
+                    .collectionWorkPress(open: onOpen, options: onPlaybackOptions)
+                    .accessibilityHidden(true)
             }
         }
     }
 
-    @ViewBuilder
-    private var workActions: some View {
-        if let onAddToList, let onEditReview, let onRemove {
-            Button("添加到收藏夹", systemImage: "folder.badge.plus", action: onAddToList)
-            Button("编辑短评", systemImage: "pencil", action: onEditReview)
-            if !review.isEmpty && reviewOverflows {
-                Button(reviewExpanded ? "收起短评" : "展开短评",
-                       systemImage: reviewExpanded ? "chevron.up" : "chevron.down") { reviewExpanded.toggle() }
+    private var workHeading: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(work.presentedTitle(showCode: showWorkCodes)).workNamePrivacy()
+                .font(.system(.caption, design: .serif).weight(.semibold))
+                .foregroundStyle(theme.palette.primaryText).lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(information?.actors ?? "声优未填写").font(.caption2)
+                .foregroundStyle(theme.palette.accent).lineLimit(1)
+            if let sortDetail {
+                Text(sortDetail).font(.caption2).foregroundStyle(theme.palette.secondaryText)
             }
-            Button("移出当前列表", systemImage: "minus.circle", role: .destructive, action: onRemove)
-        }
+        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+    }
+}
+
+extension View {
+    func collectionWorkPress(open: @escaping () -> Void, options: @escaping () -> Void) -> some View {
+        contentShape(Rectangle())
+            .gesture(
+                LongPressGesture(minimumDuration: 0.4, maximumDistance: 10)
+                    .exclusively(before: TapGesture())
+                    .onEnded { outcome in
+                        switch outcome {
+                        case .first(true):
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            options()
+                        case .second:
+                            open()
+                        case .first(false):
+                            break
+                        }
+                    }
+            )
     }
 }
 
@@ -186,9 +220,43 @@ struct CollectionListeningSummary {
 }
 
 nonisolated enum CollectionMemberSort: String, Identifiable {
-    case listOrder, title, imported, duration, random
+    case listOrder, title, imported, duration, listened, random, released, purchased, totalListening, totalSpending, added, workTitle
     var id: Self { self }
-    var title: String { switch self { case .listOrder: "自定义顺序"; case .title: "名称"; case .imported: "导入时间"; case .duration: "时长"; case .random: "随机" } }
+    var title: String {
+        switch self {
+        case .listOrder: "自定义顺序"
+        case .title: "音轨名称"
+        case .workTitle: "作品名称"
+        case .imported: "导入时间"
+        case .added: "最近添加"
+        case .duration: "时长"
+        case .listened: "最近收听"
+        case .random: "随机"
+        case .released: "发售时间"
+        case .purchased: "购入日期"
+        case .totalListening: "累计收听"
+        case .totalSpending: "累计消费"
+        }
+    }
+
+    var rosterTitle: String {
+        switch self {
+        case .title: "作品名"
+        case .imported: "最近导入"
+        default: title
+        }
+    }
+
+    static func orderedByLastListened<Item>(_ items: [Item], descending: Bool, date: (Item) -> Date?) -> [Item] {
+        items.enumerated().map { (offset: $0.offset, item: $0.element, date: date($0.element)) }.sorted {
+            switch ($0.date, $1.date) {
+            case let (left?, right?) where left != right: return descending ? left > right : left < right
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return $0.offset < $1.offset
+            }
+        }.map(\.item)
+    }
 
     static func randomized<Item: Identifiable>(_ items: [Item], seed: UInt64) -> [Item] where Item.ID == UUID {
         let ranked = items.map { item in
@@ -208,22 +276,51 @@ struct CollectionMemberControls: View {
     @Binding var descending: Bool
     let reshuffle: () -> Void
     var adjustOrder: () -> Void = {}
+    var manageMembers: (() -> Void)? = nil
+    var canManageMembers = true
+    var usesRosterLabels = false
+    var moreSortOptions: [CollectionMemberSort] = []
+    var dateRange = RosterDateRange()
+    var openDateFilter: (() -> Void)? = nil
     var showReviews: Binding<Bool>? = nil
     var showContentElements: Binding<Bool>? = nil
     @Environment(\.appTheme) private var theme
     @State private var showingSort = false
+    @State private var showingMoreSorts = false
     @State private var pendingAdjustment = false
 
     var body: some View {
-        RosterControlsRow(keepsSingleLine: true) {
-            Text(count + " · " + sort.title).font(.caption).foregroundStyle(theme.palette.secondaryText)
-                .modifier(RosterSummaryFrame())
+        RosterControlsRow(enlarged: true, keepsSingleLine: true) {
+            Button {
+                withTransaction(playerPopupTransaction) {
+                    showingMoreSorts = false
+                    showingSort.toggle()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(count + " · " + optionTitle(sort))
+                    Image(systemName: "chevron.down").font(.caption2)
+                }.font(.caption).foregroundStyle(theme.palette.secondaryText)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    .modifier(RosterSummaryFrame(enlarged: true))
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $showingSort.transaction(playerPopupTransaction), attachmentAnchor: .point(.bottom), arrowEdge: .top) {
+                sortingPanel
+            }
+            .accessibilityLabel("成员排序：\(optionTitle(sort))")
         } tools: {
-            HStack(spacing: 0) {
+            HStack(spacing: 4) {
+                if let openDateFilter {
+                    Button(action: openDateFilter) {
+                        RosterToolIcon(symbol: "calendar", active: dateRange.isActive, subdued: true,
+                                       enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
+                    }.buttonStyle(.plain).accessibilityLabel("日期筛选").accessibilityValue(dateRange.title)
+                }
                 if let showReviews {
                     Button { showReviews.wrappedValue.toggle() } label: {
                         RosterToolIcon(symbol: showReviews.wrappedValue ? "quote.bubble.fill" : "quote.bubble",
-                                       active: showReviews.wrappedValue, subdued: true)
+                                       active: showReviews.wrappedValue, subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("短评")
@@ -231,39 +328,56 @@ struct CollectionMemberControls: View {
                     .accessibilityHint("轻点切换短评显示")
                 }
                 if let showContentElements {
-                    TrackContentElementsButton(isOn: showContentElements)
+                    TrackContentElementsButton(isOn: showContentElements, enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
                 }
                 if sort == .random {
-                    Button(action: reshuffle) { RosterToolIcon(symbol: "shuffle", subdued: true) }
+                    Button(action: reshuffle) { RosterToolIcon(symbol: "shuffle", subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth) }
                         .buttonStyle(.plain).accessibilityLabel("随机换一批")
                 }
-                Button { showingSort.toggle() } label: {
-                    RosterToolIcon(symbol: "arrow.up.arrow.down", subdued: true)
+                if let manageMembers {
+                    Button(action: manageMembers) {
+                        RosterToolIcon(symbol: "checklist", subdued: true, enlarged: true,
+                                       hitWidth: AppLayout.browserToolHitWidth)
+                    }.buttonStyle(.plain).disabled(!canManageMembers).accessibilityLabel("快速管理")
                 }
-                .popover(isPresented: $showingSort, attachmentAnchor: .point(.bottom), arrowEdge: .top) {
-                    CompactOptionPopover(rowCount: options.count + 1, dividerCount: 1) {
-                        ForEach(options) { option in
-                            CompactOptionRow(title: option.title, selected: sort == option) {
-                                sort = option
-                                if option == .listOrder { descending = true }
-                                showingSort = false
-                            }
-                        }
-                        CompactOptionDivider()
-                        CompactOptionRow(title: "调整自定义顺序") { pendingAdjustment = true; showingSort = false }
-                    }
-                    .onDisappear { if pendingAdjustment { pendingAdjustment = false; adjustOrder() } }
-                }
-                .accessibilityLabel("成员排序：\(sort.title)")
-                if sort != .random {
-                    Button { descending.toggle() } label: {
-                        RosterToolIcon(symbol: descending ? "arrow.down" : "arrow.up", subdued: true)
-                    }.buttonStyle(.plain).disabled(sort == .listOrder)
-                        .accessibilityLabel(descending ? "切换升序" : "切换降序")
-                }
+                Button { descending.toggle() } label: {
+                    RosterToolIcon(symbol: descending ? "arrow.down" : "arrow.up", subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
+                }.buttonStyle(.plain).disabled(sort == .listOrder || sort == .random)
+                    .opacity(sort == .random ? 0.4 : 1)
+                    .accessibilityLabel(descending ? "切换升序" : "切换降序")
             }
         }
     }
+    private var sortingPanel: some View {
+        let visibleOptions = showingMoreSorts ? moreSortOptions : options
+        let hasMore = !moreSortOptions.isEmpty
+        return CompactOptionPopover(rowCount: visibleOptions.count + (hasMore && !showingMoreSorts ? 2 : 1), dividerCount: 1) {
+            if showingMoreSorts {
+                CompactOptionRow(title: "返回", symbol: "chevron.left") {
+                    withTransaction(playerPopupTransaction) { showingMoreSorts = false }
+                }
+                CompactOptionDivider()
+            }
+            ForEach(visibleOptions) { option in
+                CompactOptionRow(title: optionTitle(option), selected: sort == option) {
+                    sort = option
+                    if [.listOrder, .added, .listened, .totalListening, .totalSpending].contains(option) { descending = true }
+                    showingSort = false
+                }
+            }
+            if !showingMoreSorts {
+                if hasMore {
+                    CompactOptionRow(title: "更多", symbol: "ellipsis", selected: moreSortOptions.contains(sort)) {
+                        withTransaction(playerPopupTransaction) { showingMoreSorts = true }
+                    }
+                }
+                CompactOptionDivider()
+                CompactOptionRow(title: "调整自定义顺序") { pendingAdjustment = true; showingSort = false }
+            }
+        }.onDisappear { if pendingAdjustment { pendingAdjustment = false; adjustOrder() } }
+    }
+
+    private func optionTitle(_ sort: CollectionMemberSort) -> String { usesRosterLabels ? sort.rosterTitle : sort.title }
 }
 
 /// 紧凑作品与音轨卡，封面贴边渐隐，播放和文字操作分开。
@@ -310,14 +424,17 @@ struct CollectionPlayButton: View {
     let trackID: UUID?
     let play: () -> Void
     var expandsHitArea = false
+    var workID: UUID? = nil
     @Environment(PlaybackStore.self) private var player
     var body: some View {
-        let playing = trackID != nil && player.currentTrack?.id == trackID && player.isPlaying
-        Button { if playing { player.pause() } else { play() } } label: {
+        let playing = player.isPlaying && ((trackID != nil && player.currentTrack?.id == trackID)
+            || (workID != nil && player.currentTrack?.workID == workID))
+        Button { if playing && workID == nil { player.pause() } else { play() } } label: {
             Image(systemName: playing ? "pause.fill" : "play.fill")
                 .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                 .frame(width: 30, height: 30).background(.black.opacity(0.4), in: Circle())
-                .frame(width: expandsHitArea ? 76 : nil).frame(maxHeight: expandsHitArea ? .infinity : nil).contentShape(Rectangle())
+                .frame(width: expandsHitArea ? 76 : (workID != nil ? 44 : nil), height: workID != nil ? 44 : nil)
+                .frame(maxHeight: expandsHitArea ? .infinity : nil).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(playing ? "暂停" : "播放")
     }
 }
@@ -337,6 +454,7 @@ struct CollectionWorkLabel: View {
     let title: String
     let cover: URL?
     var actors = ""
+    var titleStyle: Font.TextStyle = .caption
     @Environment(\.appTheme) private var theme
 
     var body: some View {
@@ -345,7 +463,7 @@ struct CollectionWorkLabel: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).workNamePrivacy()
-                    .font(.system(.caption, design: .serif).weight(.semibold))
+                    .font(.system(titleStyle, design: .serif).weight(.semibold))
                     .foregroundStyle(theme.palette.primaryText).lineLimit(2)
                 if !actors.isEmpty {
                     Text(actors).font(.caption2).foregroundStyle(theme.palette.secondaryText).lineLimit(1)
@@ -381,5 +499,57 @@ extension Array {
             else { remaining.append(element) }
         }
         return preferred + remaining
+    }
+}
+
+/// 只在搜索开启或成员资料变化时准备，按作品共享一次档案解码。
+@MainActor enum CollectionSearch {
+    static func index(works: [Work], tracks: [Track] = []) -> [UUID: String] {
+        var byWork: [UUID: Work] = [:]
+        for work in works where !work.isDeleted { byWork[work.id] = work }
+        for track in tracks {
+            if let work = track.work, !work.isDeleted { byWork[work.id] = work }
+        }
+        let wholeWorks = Set(works.map(\.id))
+        let selectedTracks = Dictionary(grouping: tracks, by: { $0.work?.id })
+        var index: [UUID: String] = [:]
+        for work in byWork.values {
+            let archive = WorkMetadataArchive.read(work.overviewArchive)
+            let overview = archive?.applying(to: WorkOverview()) ?? WorkOverview()
+            let names = WorkIntroduction.characters(from: work.customCharacters ?? overview.characters).map(\.name)
+            let voices = WorkCV.names(overview: overview, customCV: work.customCV, customCVAliases: work.customCVAliases)
+            let fields = [work.displayTitle(fallback: archive?.importFallbackTitle ?? ""), LibraryWorkInfo.circleNames(in: overview).joined(separator: "\n")] + names + voices
+            let members = wholeWorks.contains(work.id) ? work.tracks : (selectedTracks[work.id] ?? [])
+            var trackNames: [String] = []
+            for track in members where !track.isDeleted {
+                let name = TrackRecordDisplay(id: track.id, recordedPath: track.relativePath,
+                    sourcePath: OpenListFile.read(track.openListFile)?.relativePath, archive: archive).title
+                trackNames.append(name)
+                if !wholeWorks.contains(work.id) {
+                    index[track.id] = (fields + [name]).joined(separator: "\n")
+                }
+            }
+            if wholeWorks.contains(work.id) {
+                index[work.id] = (fields + trackNames).joined(separator: "\n")
+            }
+        }
+        return index
+    }
+}
+
+struct CollectionSearchField: View {
+    let prompt: String
+    @Binding var query: String
+    var focus: FocusState<Bool>.Binding
+
+    var body: some View {
+        HStack {
+            TextField(prompt, text: $query)
+                .focused(focus).textInputAutocapitalization(.never).autocorrectionDisabled()
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).accessibilityLabel("清除搜索")
+            }
+        }.padding(14).homeGlass(radius: 18, showsFlowers: false)
     }
 }

@@ -19,7 +19,7 @@ struct PickTagBadge: View {
             if let symbol { Image(systemName: symbol).font(.caption2.weight(.semibold)) }
         }.font(.caption.weight(.medium))
             .padding(.horizontal, invitation ? 12 : 10).padding(.vertical, invitation ? 8 : 6)
-            .frame(minHeight: invitation ? 38 : nil)
+            .frame(maxWidth: invitation ? .infinity : nil, minHeight: invitation ? 38 : nil)
             .foregroundStyle(tag.color?.ink(for: theme) ?? theme.palette.primaryText)
             .background {
                 if invitation { RoundedRectangle(cornerRadius: 14).fill(fill) }
@@ -55,6 +55,8 @@ struct PickTagLayout: Layout {
     var spacing: CGFloat = 8
     var rowSpacing: CGFloat? = nil
     var alignment: HorizontalAlignment = .leading
+    var fillsRows = false
+    var maxRows: Int? = nil
 
     struct Row {
         var sizes: [CGSize] = []
@@ -103,7 +105,7 @@ struct PickTagLayout: Layout {
         let idealWidth = cache.idealSizes.reduce(CGFloat.zero) { $0 + $1.width }
             + CGFloat(max(0, subviews.count - 1)) * spacing
         let width = max(0, proposal.width ?? idealWidth)
-        let rows = rows(width: width, subviews: subviews, cache: &cache)
+        let rows = rows(width: width, subviews: subviews, cache: &cache).prefix(maxRows ?? Int.max)
         let height = rows.reduce(CGFloat.zero) { $0 + $1.height }
             + CGFloat(max(0, rows.count - 1)) * (rowSpacing ?? spacing)
         return CGSize(width: width, height: height)
@@ -111,16 +113,22 @@ struct PickTagLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         var index = 0, y: CGFloat = 0
-        for row in rows(width: bounds.width, subviews: subviews, cache: &cache) {
+        for row in rows(width: bounds.width, subviews: subviews, cache: &cache).prefix(maxRows ?? Int.max) {
             var x: CGFloat = alignment == .center ? max(0, (bounds.width - row.width) / 2)
                 : (alignment == .trailing ? max(0, bounds.width - row.width) : 0)
+            let extra = fillsRows ? max(0, bounds.width - row.width) / CGFloat(row.sizes.count) : 0
+            if fillsRows { x = 0 }
             for size in row.sizes {
+                let width = size.width + extra
                 subviews[index].place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y),
                                       anchor: .topLeading,
-                                      proposal: ProposedViewSize(width: size.width, height: size.height))
-                index += 1; x += size.width + spacing
+                                      proposal: ProposedViewSize(width: width, height: size.height))
+                index += 1; x += width + spacing
             }
             y += row.height + (rowSpacing ?? spacing)
+        }
+        for hidden in subviews.dropFirst(index) {
+            hidden.place(at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .topLeading, proposal: .zero)
         }
     }
 }

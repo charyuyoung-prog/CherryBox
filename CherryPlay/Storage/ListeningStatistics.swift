@@ -74,12 +74,13 @@ enum ListeningStatistics {
             let tracks = WorkVisibility.visibleTracks(in: work)
             let history = WorkListeningStore.history(work, tracks: tracks, includesDays: false)
             let record = WorkListeningRecord.read(work.restoredListening)
+            let manualTrackIDs = Set((record?.manualEntries ?? []).compactMap(\.trackID))
             let listened = history.lastListened != nil || history.seconds > 0
             for track in tracks {
                 trackCount += 1
                 let value = WorkListeningStore.track(track, includesDays: false)
                 let contributed = record?.contribution(id: track.id, value: value) ?? value
-                if contributed.lastListened != nil || contributed.seconds > 0 { recordedTracks += 1 }
+                if contributed.lastListened != nil || contributed.seconds > 0 || manualTrackIDs.contains(track.id) { recordedTracks += 1 }
             }
             seconds += history.seconds
             if listened { recordedWorks += 1 }

@@ -8,12 +8,14 @@ struct PickPortrait: View {
     var photoURL: URL?
     var builtinAdjustment: ArtworkAdjustment? = nil
     var portraitAspectRatio: CGFloat? = nil
+    var onArtworkResolved: (() -> Void)? = nil
     @Environment(\.appTheme) private var theme
     var body: some View {
         if let photo, let photoURL {
-            PickPhotoPreview(photo: photo, url: photoURL, portraitAspectRatio: portraitAspectRatio)
+            PickPhotoPreview(photo: photo, url: photoURL, portraitAspectRatio: portraitAspectRatio,
+                             onArtworkResolved: onArtworkResolved)
         } else if silhouette == nil, let cover {
-            LocalArtwork(url: cover)
+            LocalArtwork(url: cover, onArtworkResolved: onArtworkResolved)
         } else if let builtinAdjustment {
             LiveArtworkPreview(url: nil, turns: 0, zoom: 1, horizontal: 0.5, vertical: 0,
                                adjustment: builtinAdjustment, builtinAsset: silhouette ?? PickSilhouette.short.rawValue)

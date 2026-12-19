@@ -7,6 +7,8 @@ final class PickProfile {
     @Attribute(.unique) var catalogID: String = ""
     /// 独立的人物最爱，默认值支持现有资料库增量迁移。
     var isFavorite: Bool = false
+    /// 与关联故事共享分类规则；nil 或 v2: 表示尚未分类。
+    var pickedListeningCategory: String? = nil
     var trashedAt: Date? = nil
     /// 永久删除仍保留身份标记，防止作品原资料自动重建角色。
     var permanentlyDeleted: Bool = false

@@ -6,6 +6,7 @@ struct HomeWelcomeBanner: View {
     let greeting: String
     let invitation: String
     var usesSettingsFontTrial = false
+    var stretchesOnPull = true
     @Environment(\.appTheme) private var theme
     @ScaledMetric(relativeTo: .largeTitle) private var welcomeTitleSize = 42
 
@@ -47,7 +48,7 @@ struct HomeWelcomeBanner: View {
         .frame(maxWidth: .infinity)
         .background {
             GeometryReader { geometry in
-                let pull = max(0, geometry.frame(in: .named("homeScroll")).minY)
+                let pull = stretchesOnPull ? max(0, geometry.frame(in: .named("homeScroll")).minY) : 0
                 Image(theme == .day ? "HomeWelcomeDay" : "HomeWelcomeNight")
                     .resizable().scaledToFill()
                     .frame(width: geometry.size.width, height: geometry.size.height + pull + (theme == .night ? 60 : 12), alignment: .top).clipped()

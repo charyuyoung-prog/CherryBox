@@ -33,6 +33,7 @@ nonisolated struct WorkMetadataArchive: Codable, Sendable {
     var roleImages: [String: ArchivedWorkImage]? = nil
     /// 网页采集后采用的图，键沿用文档清单中的逻辑路径。
     var documentImages: [String: ArchivedWorkImage]? = nil
+    var dlsiteDocumentImagePaths: [String]? = nil
     var legacyImageDirectory: String? = nil
     /// 已确认跟随作品封面的角色；新增同名源图不能悄悄替换这个选择。
     var coverFollowingRoleIDs: [String]? = nil

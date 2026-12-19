@@ -38,6 +38,8 @@ nonisolated enum OpenListDownload {
         let batchID = UUID().uuidString
         let container = cache.appendingPathComponent("OpenList-" + batchID, isDirectory: true)
         let stage = container.appendingPathComponent(workName, isDirectory: true)
+        StorageStagingActivity.begin(container)
+        defer { StorageStagingActivity.end(container) }
         try manager.createDirectory(at: stage, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: container) }
         func relative(_ remote: [String]) -> [String] { Array(remote.dropFirst(path.count)) }

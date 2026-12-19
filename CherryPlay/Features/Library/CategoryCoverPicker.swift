@@ -19,22 +19,15 @@ struct CategoryCoverPicker: View {
                 Button { selected = nil } label: {
                     HStack { Text("自动选择作品封面"); Spacer(); if selected == nil { Image(systemName: "checkmark") } }.frame(minHeight: 44)
                 }.buttonStyle(.plain)
-                ForEach(works.filter { !$0.isDeleted && !$0.isHidden && $0.trashedAt == nil }) { work in
-                    Button { selected = work.id } label: {
-                        HStack(spacing: 12) {
-                            LocalArtwork(url: information[work.id]?.cover, maximumPixels: 192)
-                                .frame(width: 60, height: 45).clipShape(RoundedRectangle(cornerRadius: 8))
-                            Text(work.displayTitle).frame(maxWidth: .infinity, alignment: .leading)
-                            if selected == work.id { Image(systemName: "checkmark") }
-                        }.frame(minHeight: 44)
-                    }.buttonStyle(.plain).disabled(information[work.id]?.cover == nil)
-                }
+                WorkCoverChoiceGrid(choices: works.filter { !$0.isDeleted && !$0.isHidden && $0.trashedAt == nil }.map {
+                    .init(id: $0.id, title: $0.displayTitle, url: information[$0.id]?.cover)
+                }, selected: $selected, disablesMissing: true)
                 Text("仅从当前\(filter.category.title)的关联作品中选择。保存后生效；来源暂不可用时自动使用其他作品封面。")
                     .font(.caption).foregroundStyle(theme.palette.secondaryText)
                 if let error { Text(error).font(.caption).foregroundStyle(.red) }
             }.scrollContentBackground(.hidden).background { AppAtmosphere() }
                 .font(.subheadline).foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-                .navigationTitle("选择\(filter.category.title)封面").navigationBarTitleDisplayMode(.inline)
+                .styledNavigationTitle("选择\(filter.category.title)封面")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) { Button("保存") {
@@ -49,6 +42,39 @@ struct CategoryCoverPicker: View {
                         } catch { self.error = error.localizedDescription }
                     } }
                 }
+        }
+    }
+}
+
+struct WorkCoverChoice: Identifiable {
+    let id: UUID
+    let title: String
+    let url: URL?
+}
+
+/// CV、社团、收藏夹、播放列表共用三列视觉选图；标题只用于无障碍标记。
+struct WorkCoverChoiceGrid: View {
+    let choices: [WorkCoverChoice]
+    @Binding var selected: UUID?
+    var disablesMissing = false
+    @Environment(\.appTheme) private var theme
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+            ForEach(choices) { choice in
+                Button { selected = choice.id } label: {
+                    LocalArtwork(url: choice.url, maximumPixels: 384)
+                        .aspectRatio(4 / 3, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(selected == choice.id ? theme.palette.accent : .clear, lineWidth: 2) }
+                        .overlay(alignment: .topTrailing) {
+                            if selected == choice.id {
+                                Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette)
+                                    .foregroundStyle(theme.palette.accent, theme.palette.backgroundBottom).padding(4)
+                            }
+                        }
+                }.buttonStyle(.plain).disabled(disablesMissing && choice.url == nil)
+                    .accessibilityLabel(choice.title).accessibilityValue(selected == choice.id ? "已选中" : "未选中")
+            }
         }
     }
 }

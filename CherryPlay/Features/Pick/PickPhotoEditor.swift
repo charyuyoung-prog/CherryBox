@@ -101,7 +101,7 @@ struct PickPhotoEditor: View {
             }
             .onDisappear { selectionTask?.cancel() }
             .background { AppAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationTitle("人物照片").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("人物照片")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {
@@ -237,10 +237,12 @@ struct PickPhotoPreview: View {
     let photo: PickPhoto
     let url: URL
     var portraitAspectRatio: CGFloat? = nil
+    var onArtworkResolved: (() -> Void)? = nil
     var body: some View {
         let crop = ArtworkCrop(turns: photo.turns, zoom: photo.zoom, horizontal: photo.horizontal,
                                vertical: photo.vertical,
                                layout: portraitAspectRatio.map { .portrait(Double($0)) } ?? .square, adjustment: photo.adjustment)
-        CroppedArtwork(url: photo.valid ? url : nil, maximumPixels: 1200, crop: crop)
+        CroppedArtwork(url: photo.valid ? url : nil, maximumPixels: 1200, crop: crop,
+                       onArtworkResolved: onArtworkResolved)
     }
 }

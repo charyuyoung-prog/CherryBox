@@ -2,12 +2,19 @@ import SwiftUI
 import UIKit
 import SwiftData
 
+enum DLsiteCollectionField: Hashable {
+    case characterName(String)
+    case body(String)
+    case cv(String)
+}
+
 /// 网页阅读与归档项目分开；一个来源段落可以摘取到多个角色。
 struct DLsiteIntroductionCollector: View {
     @Binding var description: DLsiteDescription
     @Binding var projects: [DLsiteDescription.Section]
     let roleNames: [String]
     let sourceCVs: [String]
+    let focusedField: FocusState<DLsiteCollectionField?>.Binding
     var expandedReadingHeight: CGFloat = 200
     let translating: Bool
     let onTranslateAll: () -> Void
@@ -73,6 +80,7 @@ struct DLsiteIntroductionCollector: View {
                                     project.createCharacter = nil; project.characterCV = nil
                                 }
                             }))
+                            .focused(focusedField, equals: .characterName(project.id))
                             if !roleNames.isEmpty {
                                 Button("已有角色") { choosingRoleID = project.id }
                                     .font(.system(size: 13)).buttonStyle(.bordered).buttonBorderShape(.capsule)
@@ -87,13 +95,16 @@ struct DLsiteIntroductionCollector: View {
                                     }
                             }
                         }.padding(20).background { HomeSettingsCardSurface(radius: 12) }
+                            .id(DLsiteCollectionField.characterName(project.id))
                     }
                     TextEditor(text: Binding(get: { project.editedText ?? "" }, set: { project.editedText = $0 }))
                         .font(.system(size: 16)).scrollContentBackground(.hidden)
+                        .focused(focusedField, equals: .body(project.id))
                         .frame(height: expandedProjects.contains(project.id) ? expandedReadingHeight : min(100, expandedReadingHeight * 0.55))
                         .padding(20).background { HomeSettingsCardSurface(radius: 12) }
                         .accessibilityLabel("填写或粘贴采集内容")
                         .accessibilityIdentifier("dlsite.project.body." + project.id)
+                        .id(DLsiteCollectionField.body(project.id))
                     expansionButton(expanded: expandedProjects.contains(project.id), label: expandedProjects.contains(project.id) ? "收起编辑" : "展开编辑") {
                         if !expandedProjects.insert(project.id).inserted { expandedProjects.remove(project.id) }
                     }.accessibilityIdentifier("dlsite.project.expand." + project.id)
@@ -133,6 +144,7 @@ struct DLsiteIntroductionCollector: View {
             TextField("填写 CV（选填）", text: Binding(get: { project.wrappedValue.characterCV ?? "" }, set: {
                 project.wrappedValue.characterCV = $0
             })).autocorrectionDisabled()
+                .focused(focusedField, equals: .cv(value.id))
             Button("已有 CV") { choosingCV = value.id }
                 .font(.system(size: 13)).buttonStyle(.bordered).buttonBorderShape(.capsule)
                 .background {
@@ -152,7 +164,8 @@ struct DLsiteIntroductionCollector: View {
                         }.environment(\.appTheme, theme).preferredColorScheme(theme == .night ? .dark : .light)
                     }
                 }
-        }.task(id: choosingCV == value.id) {
+        }.id(DLsiteCollectionField.cv(value.id))
+        .task(id: choosingCV == value.id) {
             guard choosingCV == value.id, !loadedCVs else { return }
             do {
                 let works = try context.fetch(FetchDescriptor<Work>(predicate: #Predicate { !$0.isHidden && $0.trashedAt == nil }))

@@ -1,20 +1,19 @@
 import Foundation
 
 nonisolated enum PickRosterSort: String, CaseIterable, Identifiable {
-    case random, name, actor, price, imported, lastListened, listening
+    case random, name, price, imported, lastListened, listening
     var id: Self { self }
     var title: String {
         switch self {
         case .random: "随机"
         case .name: "姓名"
-        case .actor: "CV"
         case .price: "累计消费"
         case .imported: "最近导入"
         case .lastListened: "最近收听"
         case .listening: "累计收听"
         }
     }
-    var defaultDescending: Bool { self != .name && self != .actor }
+    var defaultDescending: Bool { self != .name }
     var requiresMetrics: Bool {
         switch self {
         case .price, .imported, .lastListened, .listening: true
@@ -39,8 +38,12 @@ nonisolated enum PickRosterBrowsing {
                   ids.isEmpty || entry.tags.contains { $0.category == category && ids.contains($0.id) }
               }) else { return false }
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return needle.isEmpty || ([entry.name, entry.actor, entry.circle] + entry.tags.map(\.name))
-            .contains { $0.localizedStandardContains(needle) }
+        guard !needle.isEmpty else { return true }
+        if [entry.name, entry.actor, entry.circle].contains(where: { $0.localizedStandardContains(needle) }) {
+            return true
+        }
+        return entry.tags.contains { $0.name.localizedStandardContains(needle) }
+            || entry.fields.contains { $0.label.localizedStandardContains(needle) || $0.value.localizedStandardContains(needle) }
     }
 
     static func metric(workIDs: [UUID], prices: [UUID: Decimal], seconds: [UUID: Double],
@@ -64,14 +67,6 @@ nonisolated enum PickRosterBrowsing {
             case .name:
                 let comparison = left.name.localizedStandardCompare(right.name)
                 if comparison != .orderedSame { return comparison == (descending ? .orderedDescending : .orderedAscending) }
-            case .actor:
-                let lhs = left.actor.trimmingCharacters(in: .whitespacesAndNewlines)
-                let rhs = right.actor.trimmingCharacters(in: .whitespacesAndNewlines)
-                if lhs.isEmpty != rhs.isEmpty { return !lhs.isEmpty }
-                let comparison = lhs.localizedStandardCompare(rhs)
-                if comparison != .orderedSame { return comparison == (descending ? .orderedDescending : .orderedAscending) }
-                let names = left.name.localizedStandardCompare(right.name)
-                if names != .orderedSame { return names == (descending ? .orderedDescending : .orderedAscending) }
             case .imported, .lastListened:
                 let lhs = sort == .imported ? metrics[left.id]?.importedAt : metrics[left.id]?.lastListenedAt
                 let rhs = sort == .imported ? metrics[right.id]?.importedAt : metrics[right.id]?.lastListenedAt

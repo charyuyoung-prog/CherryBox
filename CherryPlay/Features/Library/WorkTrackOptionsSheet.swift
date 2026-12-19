@@ -52,7 +52,7 @@ struct WorkTrackOptionsSheet: View {
                     }
             }.background { AppAtmosphere() }
                 .foregroundStyle(theme.palette.primaryText)
-                .navigationTitle("音轨选项").navigationBarTitleDisplayMode(.inline)
+                .styledNavigationTitle("音轨选项")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button { dismiss() } label: {

@@ -4,9 +4,13 @@ import UniformTypeIdentifiers
 
 struct PendingWorkScanView: View {
     var archiveOnly = false
+    var recoveryWorkIDs: Set<UUID>? = nil
+    var onRecovered: (UUID) -> Void = { _ in }
+    var singleWork = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Environment(\.appTheme) private var theme
+    @Environment(PlaybackStore.self) private var player
     @State private var selectedFolder = ScanFolderStore.Selection.defaultFolder
     @State private var choosingFolder = false
     @State private var preparingFolder = true
@@ -17,6 +21,7 @@ struct PendingWorkScanView: View {
     @State private var scanning = false
     @State private var operation: Task<Void, Never>?
     @State private var imported: Set<String> = []
+    @State private var associated: Set<String> = []
     @State private var savedArchives: Set<String> = []
     @State private var groupingPending: Set<String> = []
     @State private var archivePending: Set<String> = []
@@ -25,6 +30,10 @@ struct PendingWorkScanView: View {
     @State private var conflicts: Set<String> = []
     @State private var confirmationPending: Set<String> = []
     @State private var linkedFolderCount = 0
+    @State private var associationEntry: PendingWorkScan.Entry?
+    @State private var recoveryCandidates: [String: Set<UUID>] = [:]
+    @State private var recoveryBatch: [String: UUID] = [:]
+    @State private var recovered: Set<UUID> = []
 
     var body: some View {
         ScrollView {
@@ -51,6 +60,14 @@ struct PendingWorkScanView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         if linkedFolderCount > 0 { note("已关联来源 · \(linkedFolderCount) 项，本次保留原档案与音轨整理") }
                         heading("识别作品 · \(result.entries.count) 部")
+                        let batch = result.entries.filter { entry in
+                            !associated.contains(entry.id) && recoveryBatch[entry.id].map { !recovered.contains($0) } == true
+                        }
+                        if !batch.isEmpty {
+                            secondaryButton("一键关联 · \(batch.count) 部") { operation = Task { await associateBatch(batch) } }
+                                .disabled(scanning)
+                                .accessibilityIdentifier("pending.associateBatch")
+                        }
                         if result.entries.isEmpty {
                             Text("暂无可识别作品").font(.system(size: 16))
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(20)
@@ -84,12 +101,8 @@ struct PendingWorkScanView: View {
         }
         .background { HomeAtmosphere() }
         .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline).navigationBarBackButtonHidden()
+        .styledNavigationTitle(singleWork ? "导入单部作品" : "扫描资料库").navigationBarBackButtonHidden()
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text("扫描资料库")
-                    .font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.palette.primaryText)
-            }
             ToolbarItem(placement: .topBarLeading) {
                 Button { dismiss() } label: {
                     PageActionSymbol(symbol: "chevron.left", nightColor: theme.palette.primaryText)
@@ -100,11 +113,26 @@ struct PendingWorkScanView: View {
                 Button { operation = Task { await scan() } } label: {
                     PageActionSymbol(symbol: "doc.text.magnifyingglass", nightColor: theme.palette.primaryText)
                         .frame(width: 44, height: 44)
-                }.disabled(scanning || preparingFolder || !folderReady).accessibilityLabel(archiveOnly ? "扫描建档" : "扫描入库")
-                    .accessibilityHint("扫描资料库中的新作品文件夹和 ZIP").accessibilityIdentifier("pending.scan")
+                }.disabled(scanning || preparingFolder || !folderReady)
+                    .accessibilityLabel(recoveryWorkIDs != nil ? "扫描资料库" : (archiveOnly ? "扫描建档" : "扫描入库"))
+                    .accessibilityIdentifier("pending.scan")
             }
         }
-        .task { await prepareFolder() }
+        .task {
+            if singleWork {
+                preparingFolder = false
+                choosingFolder = true
+                return
+            }
+            await prepareFolder()
+            if recoveryWorkIDs != nil { await scan() }
+        }
+        .sheet(item: $associationEntry) { entry in
+            PendingWorkConflictView(entry: entry, recoveryCandidates: recoveryCandidates[entry.id]?.subtracting(recovered),
+                                    onAttached: { markAssociated(entry, workID: $0) }, onCreateSeparate: recoveryWorkIDs == nil ? {
+                operation = Task { await createSeparate(entry, asArchiveOnly: archivePending.contains(entry.id)) }
+            } : nil)
+        }
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
             switch result {
             case .success(let url): operation = Task { await selectFolder(url) }
@@ -118,7 +146,7 @@ struct PendingWorkScanView: View {
     private var sourceSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             heading("扫描位置")
-            Text(folderReady ? selectedFolder.name : "扫描位置暂不可用")
+            Text(folderReady ? selectedFolder.name : (singleWork ? "请选择作品文件夹" : "扫描位置暂不可用"))
                 .font(.system(size: 16)).foregroundStyle(theme.palette.primaryText)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 20).padding(.vertical, 12)
@@ -130,16 +158,20 @@ struct PendingWorkScanView: View {
                         HomeSettingsCardSurface(radius: 14)
                     }
                 }
-            secondaryButton("更换扫描文件夹") { choosingFolder = true }
+            secondaryButton(singleWork ? "选择作品文件夹" : "更换扫描文件夹") { choosingFolder = true }
                 .disabled(scanning || preparingFolder).accessibilityIdentifier("pending.chooseFolder")
-            if !selectedFolder.isDefault {
+            if !singleWork && !selectedFolder.isDefault {
                 secondaryButton("使用默认资料库") { operation = Task { await selectFolder(nil) } }
                     .disabled(scanning || preparingFolder).accessibilityIdentifier("pending.defaultFolder")
                 note("当前使用自选文件夹。切换扫描位置不会改变已有故事的关联。")
             }
-            note("将作品文件夹、ZIP 或作品信息 TXT／MD 放入此处，再点右上角扫描。")
-            if !archiveOnly {
-                note("文件留在原文件夹，App 保存档案与收听记录。移动或改名后需重新关联；不会因文件缺失清除档案。")
+            if singleWork {
+                note("所选文件夹作为一部作品扫描，包含下级目录中的音频。")
+            } else if recoveryWorkIDs == nil {
+                note("将作品文件夹、ZIP 或作品信息 TXT／MD 放入此处，再点右上角扫描。")
+                if !archiveOnly {
+                    note("文件留在原文件夹，App 保存档案与收听记录。移动或改名后需重新关联；不会因文件缺失清除档案。")
+                }
             }
         }
     }
@@ -150,7 +182,7 @@ struct PendingWorkScanView: View {
                 Text(entry.title).font(.system(size: 16))
                     .fixedSize(horizontal: false, vertical: true)
                 if imported.contains(entry.id) {
-                    Text(archiveOnly || savedArchives.contains(entry.id) ? "档案已建立" : "已入库")
+                    Text(associated.contains(entry.id) ? "已关联" : (archiveOnly || savedArchives.contains(entry.id) ? "档案已建立" : "已入库"))
                         .font(.system(size: 13)).foregroundStyle(theme.palette.accent)
                 }
                 note(entry.identity.map { "DLsite · " + $0.code } ?? (entry.code.isEmpty ? "尚未填写车牌" : entry.code))
@@ -184,9 +216,19 @@ struct PendingWorkScanView: View {
                     .disabled(scanning || preparingFolder)
             }
             if confirmationPending.contains(entry.id), !imported.contains(entry.id) {
+                if !entry.isZIP, entry.audioFileCount > 0,
+                   let identity = entry.identity, matches[identity]?.isEmpty == false {
+                    secondaryButton("关联到已有档案") { associationEntry = entry }
+                        .disabled(scanning || preparingFolder)
+                }
                 secondaryButton("继续建档") {
                     operation = Task { await createSeparate(entry, asArchiveOnly: archivePending.contains(entry.id)) }
                 }.disabled(scanning || preparingFolder)
+            }
+            if let candidates = recoveryCandidates[entry.id], !imported.contains(entry.id),
+               !candidates.subtracting(recovered).isEmpty {
+                secondaryButton("关联到已有档案") { associationEntry = entry }
+                    .disabled(scanning || preparingFolder)
             }
 
         }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
@@ -229,14 +271,14 @@ struct PendingWorkScanView: View {
         preparingFolder = true; error = nil
         defer { preparingFolder = false }
         do {
-            let selected = try await ScanFolderSelectionStore.select(url, context: context)
+            let selected = try await ScanFolderSelectionStore.select(url, context: context, selecting: !singleWork)
             guard !Task.isCancelled else { return }
             selectedFolder = selected; folderReady = true
-            result = nil; matches = [:]; imported = []; savedArchives = []
+            result = nil; matches = [:]; imported = []; associated = []; savedArchives = []; recoveryCandidates = [:]; recoveryBatch = [:]
             archivePending = []; groupingPending = []; conflicts = []; confirmationPending = []; linkedFolderCount = 0
         } catch is CancellationError { }
         catch {
-            if let saved = try? ScanFolderStore.shared.current() { selectedFolder = saved; folderReady = true }
+            if !singleWork, let saved = try? ScanFolderStore.shared.current() { selectedFolder = saved; folderReady = true }
             self.error = error.localizedDescription
         }
     }
@@ -299,7 +341,9 @@ struct PendingWorkScanView: View {
 
     @MainActor private func scan() async {
         guard !scanning, !preparingFolder, folderReady else { return }
-        scanning = true; error = nil; result = nil; matches = [:]; imported = []; savedArchives = []; archivePending = []; groupingPending = []; conflicts = []; confirmationPending = []; status = "正在扫描资料库…"
+        scanning = true; error = nil; result = nil; matches = [:]; imported = []; associated = []; savedArchives = []; archivePending = []; groupingPending = []; conflicts = []; confirmationPending = []; status = "正在扫描资料库…"
+        recoveryCandidates = [:]
+        recoveryBatch = [:]
         defer { scanning = false; worker = nil }
         do {
             let selected = selectedFolder
@@ -307,8 +351,10 @@ struct PendingWorkScanView: View {
             // 以已保存的位置识别旧档案，不按文件夹名称或车牌猜测继承。
             let worksBeforeScan = try context.fetch(FetchDescriptor<Work>()).filter { !$0.isDeleted }
             let savedPaths = Set(worksBeforeScan.flatMap { [$0.mediaDirectory, $0.libraryScanPath ?? ""] }.filter { !$0.isEmpty })
+            let recoveryIDs = (recoveryWorkIDs ?? []).subtracting(recovered)
+            let protectedWorks = worksBeforeScan.filter { !recoveryIDs.contains($0.id) }
             // 保留对历史 App 自建媒体副本的排除；回收站不占用用户原文件夹。
-            let directWorks = worksBeforeScan.filter { $0.trashedAt == nil && WorkMetadataArchive.read($0.overviewArchive)?.directMediaOnly == true }
+            let directWorks = protectedWorks.filter { $0.trashedAt == nil && WorkMetadataArchive.read($0.overviewArchive)?.directMediaOnly == true }
             let scopedSources = directWorks.compactMap { work -> (String, String?)? in
                 guard let path = work.libraryScanPath else { return nil }
                 return (path, WorkMetadataArchive.read(work.overviewArchive)?.singleMediaFile)
@@ -318,24 +364,30 @@ struct PendingWorkScanView: View {
                 filename.map { (path, $0) }
             }, by: { $0.0 }).mapValues { Set($0.map { $0.1 }) }
             let directIDs = Set(directWorks.map(\.id))
-            let linkedPaths = Set(worksBeforeScan.filter { !directIDs.contains($0.id) }.flatMap { work in
+            let linkedPaths = Set(protectedWorks.filter { !directIDs.contains($0.id) }.flatMap { work in
                 [work.mediaDirectory, work.libraryScanPath ?? ""].filter { path in
                     !path.isEmpty && (work.trashedAt == nil || BackupManifest.mediaPath(path))
                 }
             })
             linkedFolderCount = linkedPaths.count
+            let recoversExisting = recoveryWorkIDs != nil
+            let scansSingleWork = singleWork
             let task = Task.detached(priority: .utility) {
                 // 仅兼容旧版中断日志；新建档不再产生搬移日志。
-                if selected.isDefault {
+                if selected.isDefault && !recoversExisting {
                     let oldInbox = URL.documentsDirectory.appendingPathComponent("待导入", isDirectory: true)
                     try PendingWorkMove.recover(inbox: oldInbox.resolvingSymlinksInPath(), library: inbox.resolvingSymlinksInPath(), savedPaths: savedPaths)
                 }
                 try Task.checkCancellation()
-                return try LibraryFolderScan.scan(linkedPaths: linkedPaths, directPaths: directPaths, splitPaths: splitPaths, selection: selected)
+                return try LibraryFolderScan.scan(linkedPaths: linkedPaths, directPaths: directPaths, splitPaths: splitPaths, selection: selected, singleWork: scansSingleWork)
             }
             worker = task
             var scanned = try await task.value
             guard !task.isCancelled, !Task.isCancelled else { return }
+            if recoversExisting {
+                prepareRecoveryResults(scanned, workIDs: recoveryIDs)
+                return
+            }
             let works = try context.fetch(FetchDescriptor<Work>())
             var indexed: [WorkSalesIdentity: [String]] = [:]
             for work in works where !work.isDeleted && work.trashedAt == nil {
@@ -349,8 +401,7 @@ struct PendingWorkScanView: View {
                 try Task.checkCancellation()
                 var reason: String?
                 var duplicate = false
-                if entry.id.isEmpty && entry.identity == nil && entry.audioFileCount > 0 { reason = "请将这部作品放在独立作品文件夹中" }
-                else if !entry.isZIP && scanned.entries.contains(where: {
+                if !entry.isZIP && scanned.entries.contains(where: {
                     !$0.isZIP && $0.id != entry.id && ((!entry.directMediaOnly && $0.id.hasPrefix(entry.id + "/"))
                         || (!$0.directMediaOnly && entry.id.hasPrefix($0.id + "/")))
                 }) {
@@ -375,7 +426,7 @@ struct PendingWorkScanView: View {
                     scanned.issues.append(.init(id: entry.id, message: reason)); result = scanned
                     continue
                 }
-                if entry.codeWarning != nil {
+                if entry.codeWarning != nil || scansSingleWork {
                     confirmationPending.insert(entry.id)
                     continue
                 }
@@ -408,5 +459,105 @@ struct PendingWorkScanView: View {
             if let id = selectedFolder.id { try? ScanFolderSelectionStore.refresh([id], context: context) }
             self.error = error.localizedDescription
         }
+    }
+
+    private func prepareRecoveryResults(_ scanned: PendingWorkScan.Result, workIDs: Set<UUID>) {
+        do {
+            let ids = Array(workIDs)
+            let request = FetchDescriptor<Work>(predicate: #Predicate { $0.trashedAt == nil })
+            let active = try context.fetch(request).filter { !$0.isDeleted }.map { work in
+                (id: work.id, identity: WorkSalesIdentityStore.identity(for: work),
+                 directory: work.mediaDirectory, isOnline: work.usesOpenList)
+            }
+            let targets = Set(ids)
+            let works = active.filter { targets.contains($0.id) && !$0.isOnline }
+            let archiveCounts = active.compactMap(\.identity).reduce(into: [WorkSalesIdentity: Int]()) { $0[$1, default: 0] += 1 }
+            let folderCounts = scanned.entries.filter { !$0.isZIP && $0.audioFileCount > 0 }
+                .compactMap(\.identity).reduce(into: [WorkSalesIdentity: Int]()) { $0[$1, default: 0] += 1 }
+            var available = scanned
+            var proposals: [String: UUID] = [:]
+            available.entries = scanned.entries.filter { entry in
+                guard !entry.isZIP, !entry.id.isEmpty, entry.audioFileCount > 0,
+                      !scanned.issues.contains(where: { $0.id == entry.id || $0.id.hasPrefix(entry.id + "/") }),
+                      !scanned.entries.contains(where: {
+                          !$0.isZIP && !$0.directMediaOnly && entry.id.hasPrefix($0.id + "/")
+                              || !$0.isZIP && !entry.directMediaOnly && $0.id.hasPrefix(entry.id + "/")
+                      }) else { return false }
+                let compatible = works.filter { work in
+                    guard let current = work.identity, let incoming = entry.identity else { return true }
+                    return current == incoming
+                }
+                let candidates = Set(compatible.map(\.id))
+                guard !candidates.isEmpty else { return false }
+                recoveryCandidates[entry.id] = candidates
+                if entry.codeWarning == nil {
+                    let verified = compatible.filter { work in
+                        if work.directory == entry.boundPath { return true }
+                        guard let identity = work.identity, entry.identity == identity,
+                              entry.overview?.codeFromFilename != true else { return false }
+                        return archiveCounts[identity] == 1 && folderCounts[identity] == 1
+                    }
+                    if verified.count == 1, let work = verified.first { proposals[entry.id] = work.id }
+                }
+                return true
+            }
+            let counts = proposals.values.reduce(into: [UUID: Int]()) { $0[$1, default: 0] += 1 }
+            recoveryBatch = proposals.filter { counts[$0.value] == 1 }
+            result = available
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func markAssociated(_ entry: PendingWorkScan.Entry, workID: UUID) {
+        imported.insert(entry.id)
+        associated.insert(entry.id)
+        if recoveryWorkIDs != nil {
+            recovered.insert(workID)
+            onRecovered(workID)
+        }
+        conflicts.remove(entry.id)
+        confirmationPending.remove(entry.id)
+        archivePending.remove(entry.id)
+        result?.issues.removeAll { $0.id == entry.id }
+    }
+
+    @MainActor private func associateBatch(_ entries: [PendingWorkScan.Entry]) async {
+        guard !scanning, !entries.isEmpty else { return }
+        scanning = true; error = nil
+        defer { scanning = false; operation = nil }
+        var issues: [PendingWorkScan.Issue] = []
+        for (offset, entry) in entries.enumerated() {
+            guard !Task.isCancelled else { break }
+            guard let id = recoveryBatch[entry.id], !recovered.contains(id) else { continue }
+            status = "正在关联 \(offset + 1)/\(entries.count) · " + entry.title
+            do {
+                let request = FetchDescriptor<Work>(predicate: #Predicate { $0.id == id && $0.trashedAt == nil })
+                guard let work = try context.fetch(request).first, !work.usesOpenList else { throw WorkRelinkError.changed }
+                let input = try WorkFolderAssociation.input(work, context: context)
+                let task = Task.detached(priority: .utility) {
+                    let source = try LibraryFolderScan.sourceURL(entry)
+                    let preview = try WorkFolderAssociation.read(source: source, input: input)
+                    if input.directory != entry.boundPath {
+                        guard let identity = input.identity, entry.identity == identity,
+                              WorkSalesIdentity.resolve(fields: preview.sourceOverview.fields, platform: nil) == identity else {
+                            throw WorkFolderAssociation.Failure.conflict
+                        }
+                    }
+                    return try await WorkFolderAssociation.checkFolder(preview)
+                }
+                let checked = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
+                try Task.checkCancellation()
+                let warning = try await WorkFolderAssociation.apply(checked, work: work, context: context,
+                                                                   preservesArchivedArtwork: true) {
+                    try player.releaseMedia(for: id, message: "文件关联已更新，请重新播放")
+                }
+                markAssociated(entry, workID: id)
+                if let warning { issues.append(.init(id: entry.id, message: warning)) }
+            } catch is CancellationError {
+                break
+            } catch {
+                issues.append(.init(id: entry.id, message: error.localizedDescription))
+            }
+        }
+        result?.issues.append(contentsOf: issues)
     }
 }

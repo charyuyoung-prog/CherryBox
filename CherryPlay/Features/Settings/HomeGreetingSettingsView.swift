@@ -21,6 +21,7 @@ struct HomeGreetingSettingsView: View {
     @State private var previewRandomID = ""
     @State private var error: String?
     @State private var editingEntry: HomeGreetingPreferences.Entry?
+    @State private var imageEditing = HomeGreetingImageEditing()
     @State private var createdImages = Set<String>()
 
     @State private var people: [PickEntry] = []
@@ -84,7 +85,7 @@ struct HomeGreetingSettingsView: View {
                     sectionCaption("人物样式 · \(draft.entries.count)/8")
                     if showsLoading { ProgressView().frame(maxWidth: .infinity) }
                     if draft.entries.isEmpty && !loading {
-                        Text("添加人物后，可编辑台词、字号、图片和台词位置。")
+                        Text("添加人物后，可设置对白、正计时或倒计时，并编辑文字和图片样式。")
                             .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
                             .padding(20).frame(maxWidth: .infinity, alignment: .leading)
                             .background { HomeSettingsCardSurface(radius: 12) }
@@ -99,7 +100,7 @@ struct HomeGreetingSettingsView: View {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text(styleTitle(entry, index: index))
                                         .font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                                    Text(entry.message.isEmpty ? "待编辑台词" : entry.message)
+                                    Text(entry.message.isEmpty ? "待编辑台词" : entry.displayMessage())
                                         .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText).lineLimit(1)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                                 HStack(spacing: 0) {
@@ -125,13 +126,8 @@ struct HomeGreetingSettingsView: View {
         .background { HomeAtmosphere() }
         .font(.system(size: 16)).buttonStyle(.plain)
         .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline).navigationBarBackButtonHidden()
+        .styledNavigationTitle("人物问候").navigationBarBackButtonHidden()
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text("人物问候").font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(theme == .day ? theme.palette.primaryText : Color.primary)
-                    .accessibilityAddTraits(.isHeader)
-            }
             ToolbarItem(placement: .cancellationAction) {
                 Button { dismiss() } label: { PageActionSymbol(symbol: "xmark", nightColor: .primary).frame(width: 44, height: 44) }
                     .accessibilityLabel("取消")
@@ -153,6 +149,8 @@ struct HomeGreetingSettingsView: View {
         .sheet(item: $editingEntry) { entry in
             HomeGreetingImageEditor(person: people.first { $0.id == entry.personID }, entry: entry,
                                     layout: draft.layout, works: works, people: people) { editedEntry, _ in
+                if imageEditing.isClosed { imageEditing = HomeGreetingImageEditing() }
+                if let filename = editedEntry.image?.filename { imageEditing.protect(filename) }
                 let savedNames = Set((HomeGreetingPreferences.read(saved).allConfiguredEntries + HomeGreetingPreferences.read(savedLandscape).allConfiguredEntries).compactMap { $0.image?.filename })
                 if let filename = editedEntry.image?.filename, !savedNames.contains(filename) { createdImages.insert(filename) }
                 if let index = draft.entries.firstIndex(where: { $0.id == entry.id }) {
@@ -163,7 +161,19 @@ struct HomeGreetingSettingsView: View {
                 }
             }
         }
+        .onAppear {
+            if imageEditing.isClosed { imageEditing = HomeGreetingImageEditing() }
+            for entry in draft.allConfiguredEntries {
+                if let filename = entry.image?.filename { imageEditing.protect(filename) }
+            }
+        }
+        .onChange(of: draft) { _, value in
+            for entry in value.allConfiguredEntries {
+                if let filename = entry.image?.filename { imageEditing.protect(filename) }
+            }
+        }
         .onDisappear {
+            imageEditing.close()
             let retained = Set((HomeGreetingPreferences.read(saved).allConfiguredEntries + HomeGreetingPreferences.read(savedLandscape).allConfiguredEntries + draft.allConfiguredEntries).compactMap { $0.image?.filename })
             for filename in createdImages where !retained.contains(filename) {
                 if let url = try? HomeGreetingImage(filename: filename).url() { try? FileManager.default.removeItem(at: url) }

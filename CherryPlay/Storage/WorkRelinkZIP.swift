@@ -10,8 +10,9 @@ nonisolated struct WorkRelinkZIP: Sendable {
         let preview = try ZIPImportPreview.read(url)
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("CherryPlayRelinkZIP-" + UUID().uuidString, isDirectory: true)
+        StorageStagingActivity.begin(directory)
         var retained = false
-        defer { if !retained { try? FileManager.default.removeItem(at: directory) } }
+        defer { if !retained { StorageStagingActivity.discard(directory) } }
         let imported = try ZIPImporter.run(source: url, library: directory) { _, _ in }
         let root = directory.appendingPathComponent(imported.mediaDirectory, isDirectory: true)
         let usage = try WorkMediaUsage.scan(root: root)
@@ -38,7 +39,7 @@ nonisolated struct WorkRelinkZIP: Sendable {
         return Self(directory: directory, source: source, preview: preview)
     }
 
-    func discard() { try? FileManager.default.removeItem(at: directory) }
+    func discard() { StorageStagingActivity.discard(directory) }
 }
 
 nonisolated enum WorkRelinkZIPError: LocalizedError {

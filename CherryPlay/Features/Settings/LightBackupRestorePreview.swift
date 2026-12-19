@@ -38,7 +38,7 @@ struct LightBackupRestorePreview: View {
             }
             .font(.subheadline).scrollContentBackground(.hidden).background { HomeAtmosphere() }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationTitle("轻量档案恢复").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("轻量档案恢复")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { backup.discard() } }
                 ToolbarItem(placement: .confirmationAction) {

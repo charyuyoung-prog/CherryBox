@@ -7,6 +7,8 @@ struct LocalArtwork: View {
     var maximumPixels = 1200
     var placement: PlayerArtworkPlacement? = nil
     var hidesPlaceholderWhileLoading = false
+    var fallbackURLs: [URL] = []
+    var onArtworkResolved: (() -> Void)? = nil
     @Environment(\.displayScale) private var displayScale
     @Environment(\.appTheme) private var theme
     @State private var thumbnail: DecodedArtworkThumbnail?
@@ -15,16 +17,20 @@ struct LocalArtwork: View {
 
     private struct Input: Equatable {
         let url: URL?
+        let fallbackURLs: [URL]
+        let fallbackVersions: [ArtworkContentVersion]
         let pixels: Int?
         let version: ArtworkContentVersion
     }
     var body: some View {
         GeometryReader { geometry in
-            let input = Input(url: url, pixels: ArtworkThumbnailRequest.pixels(for: geometry.size, scale: displayScale, maximum: maximumPixels),
+            let input = Input(url: url, fallbackURLs: fallbackURLs,
+                              fallbackVersions: fallbackURLs.map { MediaContentChanges.shared.artworkVersion(for: $0) }, pixels: ArtworkThumbnailRequest.pixels(for: geometry.size, scale: displayScale, maximum: maximumPixels),
                               version: url.map { MediaContentChanges.shared.artworkVersion(for: $0) } ?? ArtworkContentVersion())
             // 请求会解析符号链接；显示身份必须比较原始输入，不能拿规范路径与原始URL比较。
             let displayed = loadedInput.flatMap { previous in
-                previous.url == input.url && previous.version == input.version ? thumbnail : nil
+                previous.url == input.url && previous.version == input.version
+                    && previous.fallbackURLs == input.fallbackURLs && previous.fallbackVersions == input.fallbackVersions ? thumbnail : nil
             }
             ZStack {
                 if placement == nil { theme.palette.surface }
@@ -54,25 +60,38 @@ struct LocalArtwork: View {
             .frame(width: geometry.size.width, height: geometry.size.height)
             .artworkPrivacy()
             .clipped()
+            .onChange(of: loadedInput == input, initial: true) { _, resolved in
+                if resolved { onArtworkResolved?() }
+            }
             .task(id: input) {
-                guard let url = input.url, let pixels = input.pixels else {
+                guard let pixels = input.pixels else {
                     thumbnail = nil; loadedRequest = nil; loadedInput = nil
                     return
                 }
-                let maker = Task.detached(priority: .userInitiated) {
-                    ArtworkThumbnailRequest(url: url, maximumPixels: pixels, crop: nil, version: input.version)
+                var candidates = Array(zip(input.fallbackURLs, input.fallbackVersions))
+                if let url = input.url { candidates.insert((url, input.version), at: 0) }
+                var tried = Set<URL>()
+                for (url, version) in candidates where tried.insert(url).inserted {
+                    let maker = Task.detached(priority: .userInitiated) {
+                        ArtworkThumbnailRequest(url: url, maximumPixels: pixels, crop: nil, version: version)
+                    }
+                    let preparedRequest = await maker.value
+                    guard !Task.isCancelled else { return }
+                    guard let request = preparedRequest else { continue }
+                    if loadedRequest == request, thumbnail != nil { loadedInput = input; return }
+                    if let hit = ArtworkThumbnailCache.displayed(request) {
+                        thumbnail = hit
+                        loadedRequest = request
+                        loadedInput = input
+                    }
+                    let decoded = await ArtworkThumbnailCache.load(request)
+                    guard !Task.isCancelled else { return }
+                    if let decoded {
+                        thumbnail = decoded; loadedRequest = request; loadedInput = input
+                        return
+                    }
                 }
-                let preparedRequest = await maker.value
-                guard !Task.isCancelled else { return }
-                guard let request = preparedRequest else {
-                    thumbnail = nil; loadedRequest = nil; loadedInput = input
-                    return
-                }
-                if loadedRequest == request, thumbnail != nil { loadedInput = input; return }
-                if let hit = ArtworkThumbnailCache.displayed(request) { thumbnail = hit; loadedRequest = request; loadedInput = input }
-                let decoded = await ArtworkThumbnailCache.load(request)
-                guard !Task.isCancelled else { return }
-                thumbnail = decoded; loadedRequest = request; loadedInput = input
+                thumbnail = nil; loadedRequest = nil; loadedInput = input
             }
         }
     }

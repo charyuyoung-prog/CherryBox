@@ -15,7 +15,7 @@ enum BackupLibrary {
               try context.fetch(FetchDescriptor<WorkListItem>()).allSatisfy({ $0.list != nil }),
               try context.fetch(FetchDescriptor<TrackCollectionItem>()).allSatisfy({ $0.collection != nil }) else { throw BackupError.invalid }
         var snapshot = BackupManifest(works: works.map { work in
-            BackupWork(restoredListening: work.restoredListening, playerArtworkPlacements: work.playerArtworkPlacements, salesPlatform: work.salesPlatform, id: work.id, officialTitle: work.officialTitle, customTitle: work.customTitle, customSynopsis: work.customSynopsis, customCharacters: work.customCharacters, excludedAudioPaths: work.excludedAudioPaths, documentOrganization: work.documentOrganization, customCV: work.customCV, customCVAliases: work.customCVAliases, customRoleCVs: work.customRoleCVs, openListSource: work.openListSource, usesOpenList: work.usesOpenList, openListExcludedPaths: work.openListExcludedPaths, openListFolderOverrides: work.openListFolderOverrides, overviewArchive: work.overviewArchive,
+            BackupWork(restoredListening: work.restoredListening, playerArtworkPlacements: work.playerArtworkPlacements, salesPlatform: work.salesPlatform, id: work.id, officialTitle: work.officialTitle, customTitle: work.customTitle, customSynopsis: work.customSynopsis, pickedListeningCategory: work.pickedListeningCategory, customCharacters: work.customCharacters, excludedAudioPaths: work.excludedAudioPaths, documentOrganization: work.documentOrganization, customCV: work.customCV, customCVAliases: work.customCVAliases, customRoleCVs: work.customRoleCVs, openListSource: work.openListSource, usesOpenList: work.usesOpenList, openListExcludedPaths: work.openListExcludedPaths, openListFolderOverrides: work.openListFolderOverrides, overviewArchive: work.overviewArchive,
                        importedAt: work.importedAt, favorite: work.favorite, isHidden: work.isHidden, trashedAt: work.trashedAt,
                        isPinnedToHome: work.isPinnedToHome, audioFolderOverrides: work.audioFolderOverrides,
                        mediaDirectory: work.mediaDirectory, fileCount: work.fileCount, audioCount: work.audioCount,
@@ -36,7 +36,7 @@ enum BackupLibrary {
                 BackupMember(id: $0.id, targetID: $0.track?.id, addedAt: $0.addedAt, position: $0.position)
             })
         }, preferences: .capture(), pickProfiles: profiles.map {
-            BackupPickProfile(mergedIntoCatalogID: $0.mergedIntoCatalogID, trashedAt: $0.trashedAt, permanentlyDeleted: $0.permanentlyDeleted, trashName: $0.trashName, excludedWorkIDs: $0.excludedWorkIDs, catalogID: $0.catalogID, isFavorite: $0.isFavorite, automaticIdentityName: $0.automaticIdentityName, sourceWorkID: $0.sourceWorkID,
+            BackupPickProfile(mergedIntoCatalogID: $0.mergedIntoCatalogID, trashedAt: $0.trashedAt, permanentlyDeleted: $0.permanentlyDeleted, trashName: $0.trashName, excludedWorkIDs: $0.excludedWorkIDs, catalogID: $0.catalogID, isFavorite: $0.isFavorite, pickedListeningCategory: $0.pickedListeningCategory, automaticIdentityName: $0.automaticIdentityName, sourceWorkID: $0.sourceWorkID,
                 customName: $0.customName, customActor: $0.customActor, customFields: $0.customFields,
                 customIntroduction: $0.customIntroduction, silhouette: $0.silhouette,
                 linkedWorkIDs: $0.linkedWorks.map(\.id), customTags: $0.customTags, customPhoto: $0.customPhoto,
@@ -138,6 +138,7 @@ enum BackupLibrary {
                 if plan.newWorkIDs.contains(value.id) {
                     work = Work(customTitle: value.customTitle); work.id = value.id
                     work.customSynopsis = value.customSynopsis; work.customCharacters = value.customCharacters
+                    work.pickedListeningCategory = value.pickedListeningCategory
                     work.excludedAudioPaths = value.excludedAudioPaths
                     work.documentOrganization = value.documentOrganization
                     work.customCV = value.customCV; work.customCVAliases = value.customCVAliases
@@ -197,6 +198,7 @@ enum BackupLibrary {
                 profile.trashedAt = value.trashedAt; profile.permanentlyDeleted = value.permanentlyDeleted ?? false
                 profile.trashName = value.trashName; profile.excludedWorkIDs = value.excludedWorkIDs
                 profile.isFavorite = value.isFavorite ?? false
+                profile.pickedListeningCategory = value.pickedListeningCategory
                 profile.automaticIdentityName = value.automaticIdentityName
                 profile.sourceWorkID = value.sourceWorkID; profile.customName = value.customName
                 profile.customActor = value.customActor; profile.customFields = value.customFields

@@ -19,6 +19,8 @@ struct DLsiteDescriptionSheet: View {
     @State private var imageCandidates: [DLsiteDescription.Element] = []
     @State private var selectedImageIDs: Set<String> = []
     @State private var viewportHeight: CGFloat = 640
+    @State private var readingViewportHeight: CGFloat = 640
+    @FocusState private var focusedField: DLsiteCollectionField?
     @State private var choosingImages = false
     @State private var activeImageID: String?
     @State private var projects: [DLsiteDescription.Section] = []
@@ -43,44 +45,56 @@ struct DLsiteDescriptionSheet: View {
 
     var body: some View {
         LibraryNavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    if let error, description == nil {
-                        Text(error).font(.system(size: 13)).foregroundStyle(.red)
-                        Button("重新获取", action: fetch).buttonStyle(.bordered).buttonBorderShape(.capsule)
-                    }
-                    if stopped {
-                        Text(description == nil ? "已停止获取" : "已停止获取，已取得的内容保留")
-                            .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
-                        if description == nil { Button("重新获取", action: fetch).buttonStyle(.bordered).buttonBorderShape(.capsule) }
-                    }
-                    if description != nil {
-                        if let code = description?.sharedIntroductionCode {
-                            Text("图文来自译版共用的商品页 \(code)")
-                                .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        if let error, description == nil {
+                            Text(error).font(.system(size: 13)).foregroundStyle(.red)
+                            Button("重新获取", action: fetch).buttonStyle(.bordered).buttonBorderShape(.capsule)
                         }
-                        if kind == .introduction {
-                            DLsiteIntroductionCollector(description: Binding(get: { description! }, set: { description = $0 }),
-                                projects: $projects, roleNames: existingRoleNames, sourceCVs: metadata.voiceActors,
-                                expandedReadingHeight: max(60, min(200, viewportHeight - 480)),
-                                translating: translating, onTranslateAll: translateAll)
-                        } else { imageFiles }
-                        if kind == .introduction {
-                            Text("已选 \(projects.count) 项")
+                        if stopped {
+                            Text(description == nil ? "已停止获取" : "已停止获取，已取得的内容保留")
                                 .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
-                                .accessibilityIdentifier("dlsite.collection.count")
+                            if description == nil { Button("重新获取", action: fetch).buttonStyle(.bordered).buttonBorderShape(.capsule) }
                         }
-                    }
-                }.font(.system(size: 16)).padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity)
-            }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
-                .scrollDismissesKeyboard(.immediately)
+                        if description != nil {
+                            if let code = description?.sharedIntroductionCode {
+                                Text("图文来自译版共用的商品页 \(code)")
+                                    .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+                            }
+                            if kind == .introduction {
+                                DLsiteIntroductionCollector(description: Binding(get: { description! }, set: { description = $0 }),
+                                    projects: $projects, roleNames: existingRoleNames, sourceCVs: metadata.voiceActors,
+                                    focusedField: $focusedField,
+                                    expandedReadingHeight: max(60, min(200, readingViewportHeight - 480)),
+                                    translating: translating, onTranslateAll: translateAll)
+                            } else { imageFiles }
+                            if kind == .introduction {
+                                Text("已选 \(projects.count) 项")
+                                    .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+                                    .accessibilityIdentifier("dlsite.collection.count")
+                            }
+                        }
+                    }.font(.system(size: 16)).padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    viewportHeight = height
+                    // 键盘缩小可见区域时，避免阅读区和编辑框同步缩短。
+                    if focusedField == nil { readingViewportHeight = height }
+                }
+                .onChange(of: focusedField) { _, field in
+                    guard let field else { return }
+                    withAnimation(.easeInOut(duration: 0.2)) { scroll.scrollTo(field, anchor: .center) }
+                }
+                .onChange(of: viewportHeight) { oldHeight, newHeight in
+                    guard newHeight < oldHeight, let focusedField else { return }
+                    withAnimation(.easeInOut(duration: 0.2)) { scroll.scrollTo(focusedField, anchor: .center) }
+                }
+                .scrollDismissesKeyboard(kind == .introduction ? .interactively : .immediately)
+            }
                 .background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-                .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+                .styledNavigationTitle(kind.title)
                 .toolbar {
-                    ToolbarItem(placement: .principal) {
-                        Text(kind.title).font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(theme == .day ? theme.palette.primaryText : Color.primary)
-                    }
                     ToolbarItem(placement: .cancellationAction) {
                         Button { dismiss() } label: { PageActionSymbol(symbol: "xmark", nightColor: .primary).frame(width: 44, height: 44) }
                             .accessibilityLabel("取消").accessibilityIdentifier("dlsite.collection.cancel")

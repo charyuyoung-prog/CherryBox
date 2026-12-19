@@ -10,6 +10,11 @@ nonisolated enum ArchiveRestoreCategory: String, CaseIterable, Sendable {
     case lists = "收藏与列表", listening = "收听记录", purchases = "购入记录", settings = "App 设置"
 }
 
+nonisolated enum ListeningRestoreMode: String, CaseIterable, Sendable {
+    case replace = "覆盖收听记录"
+    case add = "叠加收听记录"
+}
+
 /// 预览和执行共用作品匹配规则。
 @MainActor @Observable final class ArchiveRestoreInspection {
     struct Entry: Identifiable, Sendable {
@@ -45,7 +50,8 @@ nonisolated enum ArchiveRestoreCategory: String, CaseIterable, Sendable {
         Source(works: manifest.works.map {
             Incoming(id: $0.id, title: $0.customTitle.isEmpty ? $0.officialTitle : $0.customTitle,
                      identity: WorkSalesIdentity.resolve(fields: WorkSalesIdentity.archivedFields($0.overviewArchive) ?? [:], platform: $0.salesPlatform))
-        }, categories: Set(ArchiveRestoreCategory.allCases), isShare: false)
+        }, categories: Set(ArchiveRestoreCategory.allCases).subtracting(manifest.omitsImages == true ? [.images] : []),
+               isShare: false)
     }
 
     nonisolated static func source(_ share: LibraryMetadataShare) -> Source {

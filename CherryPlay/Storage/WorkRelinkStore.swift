@@ -18,6 +18,8 @@ import SwiftData
               Set(files.map(\.targetPath)).count == files.count,
               files.allSatisfy({ BackupManifest.safePath($0.targetPath) && BackupManifest.safePath($0.sourcePath) }) else { throw WorkRelinkError.changed }
         let staging = FileManager.default.temporaryDirectory.appendingPathComponent("CherryPlayRelinking-" + UUID().uuidString, isDirectory: true)
+        StorageStagingActivity.begin(staging)
+        defer { StorageStagingActivity.end(staging) }
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: staging) }
         let worker = Task.detached(priority: .userInitiated) {

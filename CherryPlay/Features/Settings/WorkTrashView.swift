@@ -48,13 +48,9 @@ struct WorkTrashView: View {
         }
         .background { HomeAtmosphere() }
         .font(.subheadline).foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline).navigationBarBackButtonHidden()
+        .styledNavigationTitle("回收站").navigationBarBackButtonHidden()
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text("回收站").font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(theme.palette.primaryText)
-            }
             ToolbarItem(placement: .topBarLeading) {
                 Button { dismiss() } label: {
                     PageActionSymbol(symbol: "chevron.left", nightColor: theme.palette.primaryText)

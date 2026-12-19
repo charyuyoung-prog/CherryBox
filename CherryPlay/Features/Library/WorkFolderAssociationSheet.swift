@@ -9,6 +9,7 @@ struct WorkFolderAssociationSheet: View {
     var rematching: LibraryInventoryScan.MissingFile? = nil
     var requiresScannedCandidate = false
     var allowsExistingTracks = false
+    var preservesArchivedArtwork = false
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
@@ -57,14 +58,13 @@ struct WorkFolderAssociationSheet: View {
                 }
             }.padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity).playbackContentPadding()
         }.background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationTitle("").navigationBarTitleDisplayMode(.inline).navigationBarBackButtonHidden()
+            .styledNavigationTitle(rematching == nil ? "重新关联文件夹" : "匹配文件").navigationBarBackButtonHidden()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { operation?.cancel(); dismiss() } label: {
                         PageActionSymbol(symbol: "chevron.left", nightColor: theme.palette.primaryText).frame(width: 44, height: 44)
                     }.accessibilityLabel("返回")
                 }
-                ToolbarItem(placement: .principal) { Text(rematching == nil ? "重新关联文件夹" : "匹配文件").font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.palette.primaryText) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         operation = Task {
@@ -178,7 +178,8 @@ struct WorkFolderAssociationSheet: View {
         defer { busy = false }
         do {
             let candidate = checked.files.first.flatMap { checked.preview.scannedCandidates[$0.sourcePath] }
-            error = try await WorkFolderAssociation.apply(checked, work: work, context: context) {
+            error = try await WorkFolderAssociation.apply(checked, work: work, context: context,
+                                                          preservesArchivedArtwork: preservesArchivedArtwork) {
                 if rematching == nil || player.currentTrack?.id == rematching?.id || player.currentTrack?.id == candidate {
                     try player.releaseMedia(for: work.id, message: "文件关联已更新，请重新播放")
                 }

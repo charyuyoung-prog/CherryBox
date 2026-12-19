@@ -27,6 +27,7 @@ nonisolated struct InventoryWorkResult: Identifiable, Sendable {
     var onlineMatchedOwners: [String: UUID] = [:]
     var onlineAvailablePaths: [String] = []
     var scanFailed = false
+    var folderMissing = false
 
     var hasChanges: Bool {
         !added.isEmpty || !pendingAudio.isEmpty || !unreadableAudio.isEmpty
@@ -345,6 +346,7 @@ nonisolated struct InventoryWorkResult: Identifiable, Sendable {
         result.changedStamps = scanned.stamps.filter { changedPaths.contains($0.path) }
         result.needsAssociation = scanned.missingDirectory || scanned.hasPathCollision
             || result.missing.contains(where: { !$0.isUnbound }) || !result.pendingAudio.isEmpty
+        result.folderMissing = scanned.missingDirectory
         result.canConfirmMissing = !scanned.missingDirectory
         if !recordsOnly && result.canConfirmMissing { result.missingFileCount = result.missing.filter { !$0.isUnbound }.count }
         if scanned.missingDirectory { result.message = "找不到关联文件夹" }

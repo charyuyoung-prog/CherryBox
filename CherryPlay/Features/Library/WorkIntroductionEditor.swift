@@ -136,12 +136,8 @@ struct WorkIntroductionEditor: View {
             .scrollDismissesKeyboard(.interactively)
             .background { HomeAtmosphere() }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("编辑" + kind.title)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Text("编辑" + kind.title)
-                        .font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.palette.primaryText)
-                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { PageActionSymbol(symbol: "xmark") }.accessibilityLabel("取消")
                 }

@@ -15,10 +15,12 @@ struct FullScreenSubtitles: View {
     var fontSizeOverride: CGFloat? = nil
     var horizontalInset: CGFloat? = nil
     var focusY: CGFloat? = nil
+    var readingAnchorOverride: CGFloat? = nil
     var locatorBottomInset: CGFloat = 0
     var singleTopInset: CGFloat = 0
     var topAlignedFocus = false
     var usesDefaultPlayerStyling = false
+    var usesLightInk = false
     var usesSoftSubtitleGlow = false
     var inactiveTextOpacityScale: Double = 1
     var keepsReadingMaskWhileBrowsing = false
@@ -26,15 +28,22 @@ struct FullScreenSubtitles: View {
     var extendsSingleWindowPastBottom = false
     var singleCaptionBottomY: CGFloat? = nil
     var singleCaptionPadding: CGFloat = 30
+    var tracksBrowseFocus = false
     @Environment(PlaybackStore.self) private var player
     @Environment(\.appTheme) private var theme
+    @Environment(\.usesThemeColorsForSubtitleGlow) private var usesThemeColorsForSubtitleGlow
+    @Environment(\.usesNeutralPlayerControls) private var usesNeutralPlayerControls
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var followsPlayback = true
+    @State private var browseCue: SubtitleCue?
+    @State private var browseMarkerY: CGFloat = 0
     // 固定排版字号，当前句高亮不会改变换行或列表占位。
     @ScaledMetric(relativeTo: .title2) private var subtitleScale: CGFloat = 1
     private var landscape: Bool { verticalSizeClass == .compact }
-    private var readingAnchor: CGFloat { landscape || inline || centersReadingPosition ? 0.5 : 0.26 }
+    private var readingAnchor: CGFloat {
+        readingAnchorOverride ?? (landscape || inline || centersReadingPosition ? 0.5 : 0.26)
+    }
 
     private func readingList(size: CGSize) -> some View {
         let cues = player.subtitles.cues
@@ -50,14 +59,20 @@ struct FullScreenSubtitles: View {
                         singleCaption: singleCaption, threeSegments: threeSegments, coveredBottom: coveredBottom, singleTopInset: singleTopInset, topAlignedFocus: topAlignedFocus,
                         usesSoftSubtitleGlow: usesDefaultPlayerStyling || usesSoftSubtitleGlow,
                         stabilizesBrowseOpacity: topAlignedFocus || usesSoftSubtitleGlow,
-                        inactiveTextOpacityScale: inactiveTextOpacityScale,
+                        inactiveTextOpacityScale: inactiveTextOpacityScale, tracksBrowseFocus: tracksBrowseFocus,
                         keepsReadingMaskWhileBrowsing: keepsReadingMaskWhileBrowsing,
+                        usesThemeColorsForSubtitleGlow: usesThemeColorsForSubtitleGlow,
                         subtitleGlowScale: subtitleGlowScale,
+                        usesLightInk: usesLightInk,
                         extendsSingleWindowPastBottom: extendsSingleWindowPastBottom,
                         singleCaptionBottomY: singleCaptionBottomY, singleCaptionPadding: singleCaptionPadding,
                         followsPlayback: followsPlayback, reduceMotion: reduceMotion, theme: theme,
-                        onBrowse: { followsPlayback = false },
-                        onSelect: { cue in player.seek(to: cue.start); followsPlayback = true },
+                        onBrowse: { cue, center in
+                            if browseCue?.id != cue.id { browseCue = cue }
+                            if browseMarkerY != center { browseMarkerY = center }
+                            if followsPlayback { followsPlayback = false }
+                        },
+                        onSelect: { cue in selectCue(cue, startsPlayback: tracksBrowseFocus) },
                         onToggleControls: { onToggleControls?() })
     }
 
@@ -67,26 +82,86 @@ struct FullScreenSubtitles: View {
             ZStack(alignment: .bottomTrailing) {
                 if cues.isEmpty {
                     Text(player.subtitleMessage ?? "未找到字幕")
-                        .foregroundStyle(theme.palette.secondaryText)
+                        .foregroundStyle(usesLightInk ? DaytimePlayerColors.secondary : theme.palette.secondaryText)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle()).onTapGesture { onToggleControls?() }
                 } else {
                     readingList(size: geometry.size)
                     if !followsPlayback {
-                        Button { followsPlayback = true } label: {
-                            Image(systemName: "scope").frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                                .background(theme.palette.surface.opacity(0.94), in: Circle())
-                        }.foregroundStyle(theme.palette.accent).accessibilityLabel("回到当前字幕")
-                            .buttonStyle(.plain).padding(.trailing, max(singleCaption ? 8 : 0, locatorTrailingInset))
-                            .padding(.bottom, locatorBottomInset)
+                        returnToCurrentSubtitle
                     }
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if !followsPlayback, let browseCue,
+                   let seconds = Int(exactly: browseCue.start.rounded(.down)), seconds >= 0 {
+                    browseTimeButton(browseCue, seconds: seconds)
+                        .padding(.trailing, max(singleCaption ? 8 : 4, locatorTrailingInset))
+                        .offset(y: max(0, min(geometry.size.height - 44, browseMarkerY - 22)))
                 }
             }
         }
         .onChange(of: SubtitleFollowTarget(trackID: player.currentTrack?.id, seekRevision: player.seekRevision)) {
-            followsPlayback = true
+            resumeFollowing()
         }
+        .onChange(of: cues.isEmpty) { _, empty in
+            if empty { resumeFollowing() }
+        }
+    }
+
+    private var returnToCurrentSubtitle: some View {
+        Button(action: resumeFollowing) {
+            Image(systemName: "scope")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(usesNeutralPlayerControls ? DaytimePlayerColors.coverToolbarInk : (usesLightInk ? DaytimePlayerColors.icon : theme.palette.accent))
+                .frame(width: 36, height: 36)
+                .appGlass(radius: 18)
+                .background {
+                    Circle().fill(usesLightInk ? DaytimePlayerColors.controlFill : Color(white: theme == .day ? 0.92 : 0.31))
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("回到当前字幕")
+        .buttonStyle(.plain)
+        .padding(.trailing, max(singleCaption ? 8 : 0, locatorTrailingInset))
+        .padding(.bottom, locatorBottomInset)
+    }
+
+    private func browseTimeButton(_ cue: SubtitleCue, seconds: Int) -> some View {
+        let label = WorkPresentation.timeLabel(Double(seconds))
+        return Button { selectCue(cue, startsPlayback: true) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "play.fill").font(.system(size: 8, weight: .semibold))
+                Text(label).font(.caption.monospacedDigit())
+            }
+            .foregroundStyle(usesNeutralPlayerControls ? DaytimePlayerColors.coverPrimaryInk : theme.palette.primaryText)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .background {
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(usesNeutralPlayerControls ? DaytimePlayerColors.coverToolFill : theme.palette.backgroundTop.opacity(0.8))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(.white.opacity(theme == .day ? 0.16 : 0.06))
+                    }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("从 \(label) 播放")
+    }
+
+    private func selectCue(_ cue: SubtitleCue, startsPlayback: Bool) {
+        player.seek(to: cue.start)
+        if startsPlayback && !player.isPlaying { player.resume() }
+        resumeFollowing()
+    }
+
+    private func resumeFollowing() {
+        followsPlayback = true
+        browseCue = nil
     }
 }
 
@@ -100,12 +175,13 @@ struct SubtitleCoverBackground: View {
     let url: URL?
     let landscape: Bool
     var placement: PlayerArtworkPlacement? = nil
+    var fallbackURLs: [URL] = []
 
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .topLeading) {
                 LocalArtwork(url: url, placement: placement == PlayerArtworkPlacement() ? nil : placement,
-                             hidesPlaceholderWhileLoading: true)
+                             hidesPlaceholderWhileLoading: true, fallbackURLs: fallbackURLs)
                     .frame(width: landscape ? geometry.size.width * 0.6 : geometry.size.width,
                            height: landscape ? geometry.size.height : geometry.size.height * 0.54)
                     .scaleEffect(1.04, anchor: .top)

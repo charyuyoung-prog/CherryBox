@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 
 /// 统一管理首页模块；保存后生效，取消保留原顺序、开关和已有编辑内容。
 struct HomeModuleSettingsView: View {
@@ -7,11 +8,11 @@ struct HomeModuleSettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(HomeModulePreferences.key) private var saved = ""
     @AppStorage(HomeModulePreferences.hiddenKey) private var savedHidden = ""
-    @AppStorage(HomeHeaderPreferences.enabledKey) private var savedHeaderEnabled = true
+    @AppStorage(HomeFrequentWorksPreferences.key) private var savedFrequent = ""
+    @State private var frequentDraft = HomeFrequentWorksPreferences()
     @AppStorage(HomeGreetingPreferences.key) private var savedGreeting = ""
     @AppStorage(HomeGreetingPreferences.landscapeKey) private var legacyGreeting = ""
     @State private var draft = HomeModulePreferences.selectableModules
-    @State private var headerEnabled = true
     @State private var hidden: Set<HomeModulePreferences.Module> = []
     @State private var loaded = false
     @State private var editing: HomeModulePreferences.Module?
@@ -90,8 +91,7 @@ struct HomeModuleSettingsView: View {
                 }
                 Button {
                     draft = HomeModulePreferences.selectableModules
-                    headerEnabled = true
-                    hidden = [.greeting]
+                    hidden = [.greeting, .frequent]
                 } label: {
                     Text("恢复默认")
                         .font(.system(size: 16, weight: .regular))
@@ -114,13 +114,8 @@ struct HomeModuleSettingsView: View {
         .background { HomeAtmosphere() }
         .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
         .font(.system(size: 16, weight: .regular))
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline).navigationBarBackButtonHidden()
+        .styledNavigationTitle("首页模块").navigationBarBackButtonHidden()
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text("首页模块").font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(theme == .day ? theme.palette.primaryText : Color.primary)
-                    .accessibilityAddTraits(.isHeader)
-            }
             ToolbarItem(placement: .cancellationAction) {
                 Button { dismiss() } label: {
                     toolbarSymbol("xmark")
@@ -138,9 +133,8 @@ struct HomeModuleSettingsView: View {
         .onAppear {
             guard !loaded else { return }
             draft = HomeModulePreferences.read(saved)
-            hidden = HomeModulePreferences.hidden(savedHidden)
-            headerEnabled = HomeModulePreferences.headerEnabled(savedHeaderEnabled, legacyHidden: savedHidden)
-            hidden.remove(.header)
+            hidden = HomeModulePreferences.hidden(savedHidden, order: saved)
+            frequentDraft = HomeFrequentWorksPreferences.read(savedFrequent)
             let greeting = HomeGreetingPreferences.readForHome(savedGreeting, legacy: legacyGreeting)
             if !greeting.enabled { hidden.insert(.greeting) }
             loaded = true
@@ -151,6 +145,11 @@ struct HomeModuleSettingsView: View {
             } else if module == .greeting {
                 HomeGreetingSettingsView(initialEnabled: !hidden.contains(.greeting)) { enabled in
                     editorSaved(.greeting, enabled: enabled)
+                }
+            } else if module == .frequent {
+                HomeFrequentWorksSettingsView(preferences: frequentDraft) { preferences in
+                    savedFrequent = try preferences.encoded()
+                    frequentDraft = preferences
                 }
             }
         }
@@ -194,6 +193,7 @@ struct HomeModuleSettingsView: View {
             draft.removeAll { $0 == module }
             draft.append(module)
             hidden.remove(module)
+            if module == .frequent { editing = module }
         } label: {
             Text(moduleTitle(module))
                 .font(.system(size: 13, weight: .medium, design: .rounded))
@@ -234,34 +234,24 @@ struct HomeModuleSettingsView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .contentShape(RoundedRectangle(cornerRadius: 8))
         .overlay(alignment: .topTrailing) {
-            Button {
-                if module == .header { headerEnabled.toggle() }
-                else { hidden.insert(module) }
-            } label: {
-                Group {
-                    if module == .header {
-                        Circle().strokeBorder(lineWidth: 1.2)
-                            .overlay {
-                                if headerEnabled { Circle().fill().padding(3) }
-                            }
-                            .frame(width: 16, height: 16)
-                    } else {
-                        SettingsSymbol(symbol: "xmark", size: 10, weight: .regular)
-                    }
+            if module != .header {
+                Button {
+                    hidden.insert(module)
+                } label: {
+                    SettingsSymbol(symbol: "xmark", size: 10, weight: .regular)
+                        .frame(width: 20, height: 20)
+                        .background(theme.palette.primaryText.opacity(0.06), in: Circle())
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
                 }
-                    .frame(width: 20, height: 20)
-                    .background(theme.palette.primaryText.opacity(0.06), in: Circle())
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.palette.secondaryText)
+                .accessibilityLabel("移除" + moduleTitle(module))
+                .accessibilityIdentifier("home.modules.toggle." + module.rawValue)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(module == .header && headerEnabled ? theme.palette.accent : theme.palette.secondaryText)
-            .accessibilityLabel(module == .header ? "显示首页题头" : "移除" + moduleTitle(module))
-            .accessibilityValue(module == .header ? (headerEnabled ? "已开启" : "已关闭") : "")
-            .accessibilityIdentifier(module == .header ? "home.modules.headerEnabled" : "home.modules.toggle." + module.rawValue)
         }
         .overlay(alignment: .bottomTrailing) {
-            if module == .header || module == .greeting {
+            if module == .header || module == .greeting || module == .frequent {
                 Button {
                     editing = module
                 } label: {
@@ -293,6 +283,7 @@ struct HomeModuleSettingsView: View {
         case .ranking: "crown.fill"
         case .reunion: "clock.arrow.circlepath"
         case .later: "bookmark.fill"
+        case .frequent: "pin.fill"
         }
     }
 
@@ -370,8 +361,9 @@ struct HomeModuleSettingsView: View {
             var greeting = HomeGreetingPreferences.readForHome(savedGreeting, legacy: legacyGreeting)
             greeting.enabled = !hidden.contains(.greeting)
             let greetingValue = try greeting.encoded()
+            let frequentValue = try frequentDraft.encoded()
+            savedFrequent = frequentValue
             saved = order; savedHidden = visibility
-            savedHeaderEnabled = headerEnabled
             savedGreeting = greetingValue
             dismiss()
         } catch { self.error = error.localizedDescription }
@@ -383,5 +375,246 @@ private struct HomeModuleTileFrames: PreferenceKey {
     static let defaultValue: [HomeModulePreferences.Module: CGRect] = [:]
     static func reduce(value: inout [HomeModulePreferences.Module: CGRect], nextValue: () -> [HomeModulePreferences.Module: CGRect]) {
         value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private struct HomeFrequentWorksSettingsView: View {
+    @Environment(\.appTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    @Query(sort: [SortDescriptor(\WorkList.position), SortDescriptor(\WorkList.name)]) private var lists: [WorkList]
+    @State private var preferences: HomeFrequentWorksPreferences
+    @State private var selectedListID: UUID?
+    @State private var editingList: WorkList?
+    @State private var covers: [UUID: URL] = [:]
+    @State private var saveError: String?
+    private let onSave: (HomeFrequentWorksPreferences) throws -> Void
+
+    init(preferences: HomeFrequentWorksPreferences, onSave: @escaping (HomeFrequentWorksPreferences) throws -> Void) {
+        _preferences = State(initialValue: preferences)
+        _selectedListID = State(initialValue: preferences.listID)
+        self.onSave = onSave
+    }
+
+    var body: some View {
+        let folders = lists.filter { !$0.isDeleted }
+        let selectedList = folders.first { $0.id == selectedListID }
+        let snapshots = HomeGreetingCatalog.Snapshot.unique(folders.compactMap(\.coverWork))
+        List {
+            Section("展示方式") {
+                Picker("展示方式", selection: $preferences.mode) {
+                    ForEach(HomeFrequentWorksPreferences.Mode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+            }
+            Section("展示数量") {
+                Picker("展示数量", selection: $preferences.limit) {
+                    ForEach(HomeFrequentWorksPreferences.limits, id: \.self) { limit in
+                        Text("\(limit)").tag(limit)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+            }
+            Section {
+                if folders.isEmpty {
+                    Text("还没有收藏夹").foregroundStyle(theme.palette.secondaryText)
+                }
+                ForEach(folders) { list in
+                    let selected = selectedListID == list.id
+                    Button {
+                        selectedListID = selected ? nil : list.id
+                    } label: {
+                        HStack(spacing: 10) {
+                            CollectionWorkLabel(title: list.name, cover: list.coverWork.flatMap { covers[$0.id] })
+                            CollectionSelectionMark(selected: selected)
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
+                }
+                if selectedListID != nil && selectedList == nil {
+                    Text("收藏夹已删除").foregroundStyle(theme.palette.secondaryText)
+                }
+            } header: {
+                HStack {
+                    Text("展示收藏夹")
+                    Spacer(minLength: 0)
+                    Button { editingList = selectedList } label: {
+                        Text("确认收藏夹").font(.subheadline)
+                    }
+                    .buttonStyle(.bordered).clipShape(Capsule())
+                    .disabled(selectedList == nil)
+                }
+            } footer: {
+                if selectedList == nil && preferences.listID != nil {
+                    Button("清除收藏夹") {
+                        selectedListID = nil
+                        preferences.listID = nil
+                        preferences.workOrder = nil
+                    }
+                    .buttonStyle(.bordered).clipShape(Capsule())
+                }
+            }
+        }
+        .collectionManagementStyle(theme)
+        .contentMargins(.top, 12, for: .scrollContent)
+        .styledNavigationTitle(HomeModulePreferences.Module.frequent.title)
+        .navigationBarBackButtonHidden()
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button { dismiss() } label: {
+                    PageActionSymbol(symbol: "xmark", nightColor: .primary).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("取消")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { save() } label: {
+                    PageActionSymbol(symbol: "checkmark", nightColor: .primary).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("保存")
+                .accessibilityIdentifier("home.frequent.save")
+                .disabled(selectedListID != preferences.listID)
+            }
+        }
+        .navigationDestination(item: $editingList) { list in
+            HomeFrequentWorkOrderView(list: list, preferences: preferences) { order in
+                preferences.listID = list.id
+                preferences.workOrder = order
+            } onCancel: {
+                selectedListID = preferences.listID
+            }
+        }
+        .task(id: snapshots) {
+            let loaded = await loadCollectionCovers(snapshots)
+            if !Task.isCancelled { covers = loaded }
+        }
+        .alert("未能保存", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
+            Button("好", role: .cancel) { saveError = nil }
+        } message: { Text(saveError ?? "") }
+    }
+
+    private func save() {
+        do {
+            try onSave(preferences)
+            dismiss()
+        } catch {
+            saveError = error.localizedDescription
+        }
+    }
+}
+
+private struct HomeFrequentWorkOrderView: View {
+    @Environment(\.appTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    @State private var order: [UUID]
+    @Query(filter: #Predicate<Work> { !$0.isHidden && $0.trashedAt == nil }, sort: \Work.importedAt, order: .reverse) private var works: [Work]
+    @Query private var profiles: [PickProfile]
+    @State private var preparedPeople = PreparedPeople()
+    @State private var automatic: [PickEntry] = []
+    @State private var sources: [PickSource] = []
+    @State private var covers: [UUID: URL] = [:]
+    private let list: WorkList
+    private let preferences: HomeFrequentWorksPreferences
+    private let onConfirm: ([UUID]) -> Void
+    private let onCancel: () -> Void
+
+    init(list: WorkList, preferences: HomeFrequentWorksPreferences,
+         onConfirm: @escaping ([UUID]) -> Void, onCancel: @escaping () -> Void) {
+        self.list = list
+        self.preferences = preferences
+        let ids = list.visibleItems.compactMap { $0.work?.id }
+        let sameFolder = list.id == preferences.listID
+        _order = State(initialValue: sameFolder ? preferences.orderedWorkIDs(ids) : ids)
+        self.onConfirm = onConfirm
+        self.onCancel = onCancel
+    }
+
+    var body: some View {
+        let members = list.visibleItems.compactMap(\.work)
+        let byID = Dictionary(members.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let snapshots = HomeGreetingCatalog.Snapshot.unique(members)
+        let memberIDs = members.map(\.id)
+        let peopleSnapshots = preferences.mode == .people ? HomeGreetingCatalog.Snapshot.unique(works) : []
+        let displayedIDs = Set(preferences.mode == .stories
+            ? Array(order.prefix(preferences.limit))
+            : HomeView.frequentPeople(preparedPeople.entries, orderedStoryIDs: order, limit: preferences.limit).map(\.workID))
+        List {
+            Section {
+                if order.isEmpty { Text("这个收藏夹还没有可展示的作品。") }
+                ForEach(order, id: \.self) { id in
+                    if let work = byID[id] {
+                        workRow(work, isDisplayed: displayedIDs.contains(id))
+                    }
+                }
+                .onMove { order.move(fromOffsets: $0, toOffset: $1) }
+            }
+        }
+        .collectionManagementStyle(theme)
+        .contentMargins(.top, 12, for: .scrollContent)
+        .environment(\.editMode, .constant(.active))
+        // 和音轨排序一致，手柄在左侧，行内容方向保持从左到右。
+        .environment(\.layoutDirection, .rightToLeft)
+        .styledNavigationTitle("排序")
+        .navigationBarBackButtonHidden()
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button {
+                    onCancel()
+                    dismiss()
+                } label: {
+                    PageActionSymbol(symbol: "xmark", nightColor: .primary).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("取消")
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button {
+                    onConfirm(order)
+                    dismiss()
+                } label: {
+                    PageActionSymbol(symbol: "checkmark", nightColor: .primary).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("确认排序")
+                .disabled(list.isDeleted)
+            }
+        }
+        .onChange(of: memberIDs) { _, current in
+            let available = Set(current)
+            let existing = Set(order)
+            order = order.filter(available.contains) + current.filter { !existing.contains($0) }
+        }
+        .task(id: snapshots) {
+            let loaded = await loadCollectionCovers(snapshots)
+            if !Task.isCancelled { covers = loaded }
+        }
+        .task(id: peopleSnapshots) {
+            guard preferences.mode == .people else { return }
+            let result = await HomeGreetingCatalog.shared.load(peopleSnapshots)
+            guard !Task.isCancelled else { return }
+            automatic = result.automatic
+            sources = result.sources
+        }
+        .preparePeople(preferences.mode == .people ? preparedPeople : nil,
+                       automatic: automatic, sources: sources, profiles: profiles)
+    }
+
+    private func workRow(_ work: Work, isDisplayed: Bool) -> some View {
+        HStack(spacing: 10) {
+            CollectionWorkLabel(title: work.displayTitle, cover: covers[work.id], titleStyle: .footnote)
+            if isDisplayed {
+                Image(systemName: "eye")
+                    .font(.caption)
+                    .foregroundStyle(theme.palette.accent)
+                    .accessibilityLabel("将展示")
+            }
+        }
+        .frame(minHeight: 44)
+        .environment(\.layoutDirection, .leftToRight)
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
     }
 }

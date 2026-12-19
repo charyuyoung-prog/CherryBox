@@ -57,13 +57,8 @@ struct HomeHeaderSettingsView: View {
         .background { HomeAtmosphere() }
         .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
         .font(.system(size: 16, weight: .regular))
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline).navigationBarBackButtonHidden()
+        .styledNavigationTitle("首页题头").navigationBarBackButtonHidden()
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text("首页题头").font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(theme == .day ? theme.palette.primaryText : Color.primary)
-                    .accessibilityAddTraits(.isHeader)
-            }
             ToolbarItem(placement: .cancellationAction) { cancelButton }
             ToolbarItem(placement: .topBarTrailing) { saveButton }
         }

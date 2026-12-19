@@ -86,9 +86,8 @@ struct OpenListWorkLinkSheet: View {
             }.onChange(of: linkedWithImageIssues?.id) { _, value in
                 if value != nil { scroll.scrollTo("link.top", anchor: .top) }
             }.background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-                .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+                .styledNavigationTitle("关联作品档案")
                 .toolbar {
-                    ToolbarItem(placement: .principal) { Text("关联作品档案").font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.palette.primaryText) }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { if let work = linkedWithImageIssues { onLinked(work); dismiss() } else { link() } } label: { PageActionSymbol(symbol: "checkmark", nightColor: theme.palette.primaryText).frame(width: 44, height: 44) }
                             .disabled((chosen == nil && linkedWithImageIssues == nil) || busy || preparing).accessibilityLabel(linkedWithImageIssues == nil ? "关联到这部作品" : "完成并返回").accessibilityIdentifier("openlist.link.confirm")

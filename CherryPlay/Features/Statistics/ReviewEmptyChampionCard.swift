@@ -1,5 +1,12 @@
 import SwiftUI
 
+/// 收听与消费冠军卡片的空状态和封面状态采用同一固定高度。
+enum ReviewChampionCardLayout {
+    static func height(for typeSize: DynamicTypeSize) -> CGFloat {
+        typeSize.isAccessibilitySize ? 300 : 208
+    }
+}
+
 /// 两种回顾各自的空冠军模板；真实记录出现后由页面自动替换。
 struct ReviewEmptyChampionCard: View {
     let title: String
@@ -22,7 +29,7 @@ struct ReviewEmptyChampionCard: View {
             Text(message).font(.subheadline).foregroundStyle(theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }.padding(22).frame(maxWidth: .infinity, alignment: .leading)
-            .frame(minHeight: typeSize.isAccessibilitySize ? 240 : 208)
+            .frame(height: ReviewChampionCardLayout.height(for: typeSize))
             .background {
                 LinearGradient(colors: [theme.palette.accent.opacity(0.12), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
             }

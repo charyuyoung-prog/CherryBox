@@ -22,13 +22,72 @@ nonisolated struct WorkListeningHistory: Codable, Hashable, Sendable {
     }
 }
 
+nonisolated enum ManualListeningMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case add = "增加", subtract = "减少", replace = "填写"
+    var id: Self { self }
+
+    func change(seconds: Double, from current: Double) -> Double {
+        switch self {
+        case .add: seconds
+        case .subtract: -min(current, seconds)
+        case .replace: seconds - current
+        }
+    }
+}
+
+nonisolated struct ManualListeningEntry: Codable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    let minutes: Int
+    let day: String?
+    var trackID: UUID?
+    var trackMinutes: Int?
+    var adjustmentMode: ManualListeningMode? = nil
+    var adjustmentSeconds: Double? = nil
+
+    var trackSeconds: Double { adjustmentSeconds ?? Double(trackMinutes ?? minutes) * 60 }
+
+    var valid: Bool {
+        (0...10_000_000).contains(minutes)
+            && (minutes > 0 || adjustmentMode == .replace)
+            && (adjustmentSeconds.map { $0.isFinite && day != nil && trackMinutes == nil } ?? true)
+            && ((adjustmentMode == nil) == (adjustmentSeconds == nil))
+            && (day.map { ListeningHistory.date($0) != nil } ?? true)
+            && (trackMinutes.map { trackID != nil && $0 > 0 && $0 <= minutes } ?? true)
+    }
+}
+
 /// 当前音轨计数的快照只用于扣除恢复前已有计数，防止旧版逐轨恢复或重复恢复叠加。
 /// 这里只记录当前音轨UUID；不从旧包带回任何音轨对应关系。
 nonisolated struct WorkListeningRecord: Codable, Sendable {
     let history: WorkListeningHistory
     let counters: [String: WorkListeningHistory]
+    var manualEntries: [ManualListeningEntry]? = nil
+
+    func applyingManual(to history: WorkListeningHistory) -> WorkListeningHistory {
+        var total = history
+        var changes: [String: Double] = [:]
+        for entry in manualEntries ?? [] {
+            let seconds = entry.adjustmentSeconds ?? Double(entry.minutes) * 60
+            if let day = entry.day {
+                changes[day, default: 0] += seconds
+            } else {
+                total.seconds += seconds
+            }
+        }
+        for (day, change) in changes {
+            let old = total.days[day, default: 0]
+            let new = max(0, old + change)
+            total.days[day] = new
+            total.seconds += new - old
+        }
+        total.seconds = max(0, total.seconds)
+        return total
+    }
+
     static func read(_ data: Data?) -> Self? {
         guard let data, let value = try? JSONDecoder().decode(Self.self, from: data), value.history.valid,
+              value.manualEntries?.allSatisfy(\.valid) ?? true,
+              Set((value.manualEntries ?? []).map(\.id)).count == (value.manualEntries?.count ?? 0),
               value.counters.allSatisfy({ UUID(uuidString: $0.key) != nil && $0.value.valid }) else { return nil }
         return value
     }
@@ -39,14 +98,14 @@ nonisolated struct WorkListeningRecord: Codable, Sendable {
         if let last = value.lastListened, previous.lastListened.map({ last > $0 }) ?? true { result.lastListened = last }
         return result
     }
-    nonisolated static func history(_ work: BackupWork) -> WorkListeningHistory {
+    nonisolated static func history(_ work: BackupWork, includesManual: Bool = true) -> WorkListeningHistory {
         let record = read(work.restoredListening)
         var total = record?.history ?? WorkListeningHistory()
         for track in work.tracks {
             let value = WorkListeningHistory.track(seconds: track.playbackSeconds ?? 0, days: track.listeningDays, last: track.lastListenedAt)
             total.add(record?.contribution(id: track.id, value: value) ?? value)
         }
-        return total
+        return includesManual ? record?.applyingManual(to: total) ?? total : total
     }
 }
 
@@ -56,16 +115,70 @@ nonisolated struct WorkListeningRecord: Codable, Sendable {
     }
     static func history(_ work: Work, tracks: [Track]? = nil, includesDays: Bool = true) -> WorkListeningHistory {
         let record = WorkListeningRecord.read(work.restoredListening)
+        let needsDays = includesDays || (record?.manualEntries?.contains { $0.adjustmentSeconds != nil } ?? false)
+        let total = baseHistory(work, tracks: tracks, record: record, includesDays: needsDays)
+        return record?.applyingManual(to: total) ?? total
+    }
+
+    private static func baseHistory(_ work: Work, tracks: [Track]?, record: WorkListeningRecord?, includesDays: Bool) -> WorkListeningHistory {
         var total = record?.history ?? WorkListeningHistory()
         for item in tracks ?? WorkVisibility.visibleTracks(in: work) {
-            total.add(record?.contribution(id: item.id, value: track(item, includesDays: includesDays)) ?? track(item, includesDays: includesDays))
+            let value = track(item, includesDays: includesDays)
+            total.add(record?.contribution(id: item.id, value: value) ?? value)
         }
         return total
     }
-    static func recovering(_ history: WorkListeningHistory, for work: Work) throws -> Data {
-        if let old = WorkListeningRecord.read(work.restoredListening), old.history == history { return work.restoredListening! }
+
+    static func daySeconds(_ day: String, for work: Work, trackID: UUID?, excluding entryID: UUID? = nil) -> Double {
+        var record = WorkListeningRecord.read(work.restoredListening)
+        record?.manualEntries?.removeAll { $0.id == entryID }
+        if let trackID {
+            let track = work.tracks.first { $0.id == trackID && !$0.isDeleted }
+            let recorded = ListeningHistory.decode(track?.listeningDays).first { $0.day == day }?.seconds ?? 0
+            let entries = (record?.manualEntries ?? []).filter { $0.trackID == trackID && $0.day == day }
+            return max(0, entries.reduce(recorded) { $0 + $1.trackSeconds })
+        }
+        let base = baseHistory(work, tracks: nil, record: record, includesDays: true)
+        return (record?.applyingManual(to: base) ?? base).days[day, default: 0]
+    }
+
+    static func saveManual(_ entry: ManualListeningEntry, for work: Work, in context: ModelContext) throws {
+        let previous = work.restoredListening
+        let saved = WorkListeningRecord.read(previous)
+        guard entry.valid, let day = entry.day, day <= ListeningHistory.key(.now),
+              previous == nil || saved != nil else {
+            throw WorkRelinkError.changed
+        }
+        var entry = entry
+        if let mode = entry.adjustmentMode {
+            let current = daySeconds(day, for: work, trackID: entry.trackID, excluding: entry.id)
+            entry.adjustmentSeconds = mode.change(seconds: Double(entry.minutes) * 60, from: current)
+        }
+        var record = saved ?? WorkListeningRecord(history: WorkListeningHistory(), counters: [:])
+        var entries = record.manualEntries ?? []
+        if let index = entries.firstIndex(where: { $0.id == entry.id }) {
+            entries[index] = entry
+        } else {
+            entries.append(entry)
+        }
+        record.manualEntries = entries
+        work.restoredListening = try BackupManifest.encoder().encode(record)
+        do { try context.save() }
+        catch {
+            work.restoredListening = previous
+            throw error
+        }
+    }
+
+    static func recovering(_ history: WorkListeningHistory, manualEntries incoming: [ManualListeningEntry]? = nil, for work: Work) throws -> Data {
+        let old = WorkListeningRecord.read(work.restoredListening)
+        var entries = old?.manualEntries ?? []
+        let knownIDs = Set(entries.map(\.id))
+        entries += (incoming ?? []).filter { !knownIDs.contains($0.id) }
+        let manualEntries = entries.isEmpty ? nil : entries
+        if let data = work.restoredListening, old?.history == history, old?.manualEntries == manualEntries { return data }
         let counters = Dictionary(work.tracks.filter { !$0.isDeleted }.map { ($0.id.uuidString, track($0)) }, uniquingKeysWith: { first, _ in first })
-        let record = WorkListeningRecord(history: history, counters: counters)
+        let record = WorkListeningRecord(history: history, counters: counters, manualEntries: manualEntries)
         return try BackupManifest.encoder().encode(record)
     }
 }
@@ -114,7 +227,13 @@ nonisolated enum InventoryTrackMerge {
             if contribution.lastListened == nil { baseline.lastListened = total.lastListened }
             counters[originalID] = baseline
             counters.removeValue(forKey: currentID)
-            restored = try BackupManifest.encoder().encode(WorkListeningRecord(history: record.history, counters: counters))
+            let entries = record.manualEntries?.map { entry in
+                var entry = entry
+                if entry.trackID == current.id { entry.trackID = original.id }
+                return entry
+            }
+            restored = try BackupManifest.encoder().encode(
+                WorkListeningRecord(history: record.history, counters: counters, manualEntries: entries))
         }
 
         if recordMode == .add, !preserveOriginalPosition, let last = new.lastListened, old.lastListened.map({ last > $0 }) ?? true {

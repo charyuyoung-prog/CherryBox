@@ -139,13 +139,9 @@ struct DescriptionImagePreview: View {
                 if loadedInput == input, let image { DescriptionZoomView(image: image.image).artworkPrivacy() }
                 else if finished { ContentUnavailableView("未能读取图片", systemImage: "photo") }
                 else { ProgressView("正在读取图片…") }
-            }.navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            }.styledNavigationTitle("介绍图片")
                 .tint(theme.palette.accent).foregroundStyle(theme.palette.primaryText)
                 .toolbar {
-                    ToolbarItem(placement: .principal) {
-                        Text("介绍图片").font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(theme == .day ? theme.palette.primaryText : Color.primary)
-                    }
                     ToolbarItem(placement: .confirmationAction) {
                         Button { dismiss() } label: { PageActionSymbol(symbol: "checkmark", nightColor: .primary).frame(width: 44, height: 44) }
                             .accessibilityLabel("完成")
@@ -206,17 +202,36 @@ private final class DescriptionZoomScrollView: UIScrollView, UIScrollViewDelegat
 struct DLsiteDescriptionImage: View {
     let url: URL
     var cornerRadius: CGFloat = 16
-    @State private var ratio: CGFloat = 4.0 / 3.0
+    @State private var preview: DecodedArtworkThumbnail?
+
     var body: some View {
-        let input = ArtworkLoadInput(url: url, pixels: 64)
-        LocalArtwork(url: url, fit: true, maximumPixels: 2048)
-            .aspectRatio(ratio, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: cornerRadius))
-            .task(id: input) {
-                guard let request = await input.request(),
-                      let image = await ArtworkThumbnailCache.load(request), !Task.isCancelled else { return }
-                ratio = CGFloat(image.image.width) / CGFloat(max(1, image.image.height))
+        let input = ArtworkLoadInput(url: url, pixels: 2048)
+        Group {
+            if let preview {
+                let image = preview.image
+                Image(decorative: image, scale: 1)
+                    .resizable().aspectRatio(contentMode: .fit)
+            } else {
+                theme.palette.surface
+                    .overlay { Image(systemName: "photo").font(.largeTitle).foregroundStyle(theme.palette.accent.opacity(0.5)) }
+                    .aspectRatio(4.0 / 3.0, contentMode: .fit)
             }
+        }
+        .artworkPrivacy()
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+        .task(id: input) {
+            let request = await input.request()
+            let loaded: DecodedArtworkThumbnail?
+            if let request { loaded = await ArtworkThumbnailCache.load(request) }
+            else { loaded = nil }
+            guard !Task.isCancelled else { return }
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { preview = loaded }
+        }
     }
+
+    @Environment(\.appTheme) private var theme
 }
 
 @available(iOS 18.0, *)

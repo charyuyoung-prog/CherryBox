@@ -8,23 +8,17 @@ struct PickTagCollectionView: View {
     @State private var characterCount: Int?
     var body: some View {
         ScrollView {
-            PickCatalogView(preparedCatalog: preparedCatalog, tag: tag, onCountChange: { characterCount = $0 })
-                .padding(20).frame(maxWidth: 700).frame(maxWidth: .infinity).playbackContentPadding()
+            VStack(spacing: 12) {
+                if let characterCount {
+                    Text("合计 \(characterCount) 位")
+                        .font(.caption2).foregroundStyle(theme.palette.secondaryText)
+                }
+                PickCatalogView(preparedCatalog: preparedCatalog, tag: tag, onCountChange: { characterCount = $0 })
+            }
+            .padding(20).frame(maxWidth: 700).frame(maxWidth: .infinity).playbackContentPadding()
         }
         .background { AppAtmosphere() }.foregroundStyle(theme.palette.primaryText)
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+        .styledNavigationTitle(tag.name)
         .toolbar(.visible, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                VStack(spacing: 1) {
-                    Text(tag.name).font(.system(.title, design: .serif).weight(.semibold))
-                        .foregroundStyle(theme.palette.primaryText).lineLimit(1).minimumScaleFactor(0.75)
-                    if let characterCount {
-                        Text("合计 \(characterCount) 位")
-                            .font(.caption2).foregroundStyle(theme.palette.secondaryText)
-                    }
-                }
-            }
-        }
     }
 }

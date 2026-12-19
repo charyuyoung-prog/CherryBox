@@ -126,7 +126,7 @@ struct PickTagEditor: View {
             }
             .background { AppAtmosphere() }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationTitle("标签管理").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("标签管理")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -210,7 +210,7 @@ struct PickTagEditor: View {
             .environment(\.editMode, .constant(.active))
             .scrollContentBackground(.hidden).background { AppAtmosphere() }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationTitle("标签排序").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("标签排序")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { sorting = false } } }
         }
     }
@@ -270,7 +270,7 @@ private struct PickTagCreateSheet: View {
                     if duplicate { Text("这个标签已存在，请返回标签库选择。") .font(.subheadline).foregroundStyle(theme.palette.secondaryText) }
                 }.padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 20).frame(maxWidth: 700).frame(maxWidth: .infinity)
             }.background { AppAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-                .navigationTitle("新建标签").navigationBarTitleDisplayMode(.inline)
+                .styledNavigationTitle("新建标签")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {

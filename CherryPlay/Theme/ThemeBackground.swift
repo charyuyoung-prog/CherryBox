@@ -2,6 +2,8 @@ import SwiftUI
 import UIKit
 
 struct VioletNightBackground: View {
+    static let violetEdge = Color(red: 0.29, green: 0.14, blue: 0.38)
+
     static var subtleOverlay: some View {
         VioletNightBackground()
             .compositingGroup()
@@ -11,16 +13,17 @@ struct VioletNightBackground: View {
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             }
     }
+    var glowRadius: CGFloat = 330
     @Environment(\.appTheme) private var theme
 
     var body: some View {
         LinearGradient(colors: [Color(red: 0.10, green: 0.13, blue: 0.28),
                                 Color(red: 0.17, green: 0.13, blue: 0.33),
-                                Color(red: 0.29, green: 0.14, blue: 0.38)],
+                                Self.violetEdge],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
             .overlay {
                 RadialGradient(colors: [theme.palette.accent.opacity(0.32), .clear],
-                               center: .init(x: 0.95, y: 0.85), startRadius: 15, endRadius: 330)
+                               center: .init(x: 0.95, y: 0.85), startRadius: 15, endRadius: glowRadius)
             }
     }
 }

@@ -64,9 +64,10 @@ nonisolated enum WorkInfoEditing {
         return formatter.string(from: date)
     }
     enum EditError: LocalizedError {
-        case name, duplicate, date, price, officialPrice, changed, legacySeries
+        case name, duplicate, date, price, officialPrice, changed, legacySeries, batchName
         var errorDescription: String? {
             switch self {
+            case .batchName: "该项目请通过专用入口或在作品详情中单独编辑。"
             case .name: "项目名称不能留空。作品名称、社团和 CV 请使用各自的编辑入口。"
             case .legacySeries: "系列字段已停用。请移除这项后再保存。"
             case .duplicate: "项目名称重复，请合并同一项目。"
@@ -132,12 +133,16 @@ nonisolated enum WorkInfoEditing {
 
     @MainActor static func saveStatisticsBatch(key: String, value: String, replaceExisting: Bool,
                                                inputs: [ContributorRenameStore.Input], in context: ModelContext) async throws -> Int {
+        guard !key.isEmpty, !reserved.contains(key),
+              !["サークル", "CV", "声優", "销售平台", "平台", "车牌"].contains(key) else {
+            throw EditError.batchName
+        }
         if key == "购入价" {
             guard PurchaseStatistics.price(value) != nil else { throw EditError.price }
         } else if key == DLsiteMetadataDraft.officialPriceField {
             try validateOfficialPrice(value)
-        } else {
-            guard ["发售日", "购入时间"].contains(key), date(value) != nil else { throw EditError.date }
+        } else if ["发售日", "购入时间", "更新日"].contains(key) {
+            guard date(value) != nil else { throw EditError.date }
         }
         let worker = Task.detached(priority: .userInitiated) {
             try inputs.compactMap { input -> (ContributorRenameStore.Input, Data)? in

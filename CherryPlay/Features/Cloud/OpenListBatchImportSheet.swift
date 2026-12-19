@@ -81,9 +81,8 @@ struct OpenListBatchImportSheet: View {
             }.onChange(of: finished) { _, done in
                 if done { scroll.scrollTo("batch.top", anchor: .top) }
             }.background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-                .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+                .styledNavigationTitle("批量建档与关联")
                 .toolbar {
-                    ToolbarItem(placement: .principal) { Text("批量建档与关联").font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.palette.primaryText) }
                     ToolbarItem(placement: .topBarLeading) {
                         Button { operation?.cancel(); dismiss() } label: { PageActionSymbol(symbol: "xmark", nightColor: theme.palette.primaryText).frame(width: 44, height: 44) }
                             .accessibilityLabel("取消").accessibilityIdentifier("openlist.batch.cancel")

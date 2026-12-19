@@ -65,14 +65,14 @@ nonisolated enum BackupArchive {
                        update: @Sendable (String, Double) -> Void) throws -> URL {
         var manifest = snapshot
         var sources: [String: URL] = [:]
-        let usesPreviews = manifest.version == 4 && manifest.isLightweight
+        let usesPreviews = manifest.version == 4 && manifest.isLightweight && manifest.omitsImages != true
         let previews = directory.appendingPathComponent("ImagePreviews", isDirectory: true)
         defer { if usesPreviews { try? FileManager.default.removeItem(at: previews) } }
         var legacyArtwork: [UUID: Set<String>] = [:]
         let legacyPortraits = Dictionary(grouping: (manifest.pickProfiles ?? []).compactMap {
             PickPhoto.read($0.customPhoto)
         }.filter { $0.assetFilename == nil }, by: \.workID)
-        for index in manifest.works.indices {
+        for index in manifest.works.indices where manifest.omitsImages != true {
             try check(progress)
             let work = manifest.works[index]
             if work.mediaDirectory.isEmpty { continue }
@@ -203,7 +203,8 @@ nonisolated enum BackupArchive {
         let overhead = try checkedSum(manifest.payloads.map { Int64($0.archivePath.utf8.count * 2 + 256) })
         try requireSpace(try checkedSum([total, overhead, Int64(estimatedIndex.count)]), at: library)
         let formatter = DateFormatter(); formatter.dateFormat = "yyyyMMdd-HHmmss"; formatter.locale = Locale(identifier: "en_US_POSIX")
-        let output = directory.appendingPathComponent("CherryBox-Backup-\(formatter.string(from: Date())).zip")
+        let name = manifest.omitsImages == true ? "CherryBox-Backup-NoImages" : "CherryBox-Backup"
+        let output = directory.appendingPathComponent("\(name)-\(formatter.string(from: Date())).zip")
         let archive = try Archive(url: output, accessMode: .create)
         var completed: Int64 = 0
         let payloads = manifest.payloads
@@ -299,9 +300,10 @@ nonisolated enum BackupArchive {
         return sources
     }
 
-    private static func previewImage(_ url: URL, in directory: URL, keepFormat: Bool) throws -> URL? {
+    static func previewImage(_ url: URL, in directory: URL, keepFormat: Bool, stillOnly: Bool = false) throws -> URL? {
         let originalSize = try imageSize(url)
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              !stillOnly || CGImageSourceGetCount(source) == 1,
               let format = CGImageSourceGetType(source),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,

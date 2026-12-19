@@ -150,7 +150,11 @@ nonisolated final class DecodedArtworkThumbnail: @unchecked Sendable {
 
     static func removeAll() {
         ArtworkDiskCache.invalidate()
-        queue.async { ArtworkDiskCache.removeAll() }
+        queue.async {
+            ArtworkDiskCache.removeAll()
+            // 一并清理旧版人物照片试用缓存。
+            try? FileManager.default.removeItem(at: URL.cachesDirectory.appendingPathComponent("CherryPlayDerived/PortraitTrial"))
+        }
         generation += 1
         MediaContentChanges.shared.didClearArtwork()
         cache.removeAllObjects()

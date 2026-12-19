@@ -10,7 +10,7 @@ struct WorkDocumentEditor: View {
     @State private var error: String?
     @State private var draggedID: String?
     @ScaledMetric(relativeTo: .subheadline) private var titleSize: CGFloat = 13
-    private let dragType = "com.cherrybox.player.document-draft-order"
+    private let dragType = "com.sophie.CherryPlay.document-draft-order"
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
@@ -56,7 +56,7 @@ struct WorkDocumentEditor: View {
                         }
                         .onDrop(of: [dragType], delegate: DraftOrderDrop(draggedID: $draggedID, targetID: path,
                             allowedIDs: Set(documents.map { WorkDocumentOrganization.path($0, root: work.mediaDirectory, archived: archivedPaths) })) { source in
-                                withAnimation { move(source, to: path) }
+                                withAnimation(.easeInOut(duration: 0.18)) { move(source, to: path) }
                             })
                         .accessibilityAction(named: "上移") { moveAdjacent(path, by: -1) }
                         .accessibilityAction(named: "下移") { moveAdjacent(path, by: 1) }
@@ -80,7 +80,7 @@ struct WorkDocumentEditor: View {
                 .environment(\.defaultMinListRowHeight, 44)
                 .foregroundStyle(theme.palette.primaryText)
                 .scrollContentBackground(.hidden).background { AppAtmosphere() }
-                .navigationTitle("编辑文档清单").navigationBarTitleDisplayMode(.inline)
+                .styledNavigationTitle("编辑文档清单")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) { Button("保存") {

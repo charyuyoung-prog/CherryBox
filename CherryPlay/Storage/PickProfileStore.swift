@@ -17,6 +17,22 @@ enum PickProfileError: LocalizedError {
 
 /// 人物整理与来源摘录的保存入口；资源准备集中处理，不修改故事原文件。
 enum PickProfileStore {
+    static func classificationProfile(for entry: PickEntry, existing: PickProfile?, in context: ModelContext) throws -> PickProfile {
+        let key = entry.id
+        guard existing != nil || !key.hasPrefix("manual:"),
+              existing?.trashedAt == nil, existing?.permanentlyDeleted != true,
+              existing?.mergedIntoCatalogID == nil else { throw PickProfileError.unavailable }
+        if let existing { return existing }
+        let profile = PickProfile(catalogID: key)
+        let ids = entry.workIDs
+        let related = try context.fetch(FetchDescriptor<Work>(predicate: #Predicate { ids.contains($0.id) }))
+        guard !related.isEmpty else { throw PickProfileError.unavailable }
+        profile.automaticIdentityName = PickCatalog.normalized(entry.usingSource(nil).name)
+        profile.linkedWorks = related
+        context.insert(profile)
+        return profile
+    }
+
     /// 只应用成员草稿相对初始选择的差异，一次保存增减，保留其他标签和并行改动。
     static func setTagMembership(_ tag: PickTag, initialIDs: Set<String>, selectedIDs: Set<String>,
                                  entries: [PickEntry], in context: ModelContext) throws {

@@ -48,7 +48,7 @@ struct WorkAudioPicker: View {
             }
             .scrollContentBackground(.hidden).background { AppAtmosphere() }
             .listStyle(.insetGrouped).listSectionSpacing(16)
-            .navigationTitle("加入播放列表").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("加入播放列表")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -84,9 +84,12 @@ struct WorkAudioPicker: View {
 
 struct WorkTracksDestinationPicker: View {
     let tracks: [Track]
+    var usesPlayerSheetStyle = false
+    var onClose: (() -> Void)? = nil
     let onSaved: () -> Void
     @Query(sort: \TrackCollection.position) private var lists: [TrackCollection]
     @Environment(\.modelContext) private var context
+    @Environment(\.appTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var error: String?
     @State private var creating = false
@@ -105,24 +108,16 @@ struct WorkTracksDestinationPicker: View {
         let destinations = lists.movingToFront { completedIDs.contains($0.id) }
         return LibraryNavigationStack {
             List {
-                Button("新建播放列表", systemImage: "plus") { creating = true }
-                ForEach(destinations) { list in
-                    let added = completedIDs.contains(list.id)
-                    Button {
-                        do { try CollectionStore.addTracks(tracks, to: list, context: context); dismiss(); onSaved() }
-                        catch { self.error = error.localizedDescription }
-                    } label: {
-                        HStack {
-                            Label(list.name, systemImage: "music.note.list")
-                            Spacer()
-                            if added { Text("已添加").font(.caption).foregroundStyle(.secondary) }
-                        }.frame(minHeight: 44)
-                    }.disabled(added)
+                if usesPlayerSheetStyle {
+                    destinationRows(destinations, completedIDs: completedIDs)
+                        .listRowBackground(PlayerSheetBackground.rowFill(for: theme))
+                } else {
+                    destinationRows(destinations, completedIDs: completedIDs)
                 }
-                if let error { Text(error).foregroundStyle(.red) }
             }
-            .navigationTitle("选择播放列表").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("返回") { dismiss() } } }
+            .styledNavigationTitle("选择播放列表")
+            .toolbar(usesPlayerSheetStyle ? .visible : .automatic, for: .navigationBar)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("返回", action: closePicker) } }
             .alert("新建播放列表", isPresented: $creating) {
                 TextField("名称", text: $name)
                 Button("取消", role: .cancel) { name = "" }
@@ -132,5 +127,28 @@ struct WorkTracksDestinationPicker: View {
                 }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+    }
+
+    private func closePicker() {
+        if let onClose { onClose() }
+        else { dismiss() }
+    }
+
+    @ViewBuilder private func destinationRows(_ destinations: [TrackCollection], completedIDs: Set<UUID>) -> some View {
+        Button("新建播放列表", systemImage: "plus") { creating = true }
+        ForEach(destinations) { list in
+            let added = completedIDs.contains(list.id)
+            Button {
+                do { try CollectionStore.addTracks(tracks, to: list, context: context); closePicker(); onSaved() }
+                catch { self.error = error.localizedDescription }
+            } label: {
+                HStack {
+                    Label(list.name, systemImage: "music.note.list")
+                    Spacer()
+                    if added { Text("已添加").font(.caption).foregroundStyle(.secondary) }
+                }.frame(minHeight: 44)
+            }.disabled(added)
+        }
+        if let error { Text(error).foregroundStyle(.red) }
     }
 }

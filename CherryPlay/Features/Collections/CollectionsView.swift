@@ -24,6 +24,7 @@ struct CollectionsView: View {
     @FocusState private var searchFocused: Bool
     @State private var showingSearch = false
     @State private var query = ""
+    @State private var searchIndex = ObservedPreparation([UUID: String]())
     @State private var showingCreate = false
     @State private var showingManagement = false
     @State private var showingSort = false
@@ -31,6 +32,11 @@ struct CollectionsView: View {
     @State private var saveError: String?
     @State private var currentPage = 1
     @State private var folderCovers: [UUID: URL] = [:]
+    @State private var folderCoverStacks: [UUID: [URL]] = [:]
+    @State private var preparedCoverRequests = ObservedPreparation([CoverRequest]())
+    @State private var coverSeed: UInt64 = .random(in: .min ... .max)
+    private struct SearchInput: Equatable { let kind: CollectionSection; let enabled: Bool; let works: [UUID]; let tracks: [UUID] }
+    private struct CoverInput: Equatable { let workLists: [PersistentIdentifier]; let trackLists: [PersistentIdentifier]; let seed: UInt64 }
 
     /// 两种数据库容器共用展示数据，不创建复制的作品或音轨。
     struct Folder: Identifiable {
@@ -58,12 +64,43 @@ struct CollectionsView: View {
             .navigationTitle("")
             .toolbar(.hidden, for: .navigationBar)
             .toolbarBackground(.hidden, for: .navigationBar)
-            .task(id: coverRequests) {
-                let requests = coverRequests
-                let loaded = await loadCollectionCovers(requests.map(\.work))
+            .prepareObserved(preparedCoverRequests, input: CoverInput(workLists: workLists.map(\.persistentModelID), trackLists: trackCollections.map(\.persistentModelID), seed: coverSeed)) { [workLists, trackCollections, seed = coverSeed] in
+                Self.makeCoverRequests(workLists: workLists, trackCollections: trackCollections, seed: seed)
+            }
+            .task(id: preparedCoverRequests.value) {
+                let requests = preparedCoverRequests.value
+                var seen = Set<UUID>()
+                let snapshots = requests.compactMap { seen.insert($0.work.id).inserted ? $0.work : nil }
+                let loaded = await loadCollectionCovers(snapshots)
                 guard !Task.isCancelled else { return }
-                folderCovers = requests.reduce(into: [:]) { result, request in
-                    result[request.folderID] = loaded[request.work.id]
+                var main: [UUID: URL] = [:], stacks: [UUID: [URL]] = [:]
+                for (id, members) in Dictionary(grouping: requests, by: \.folderID) {
+                    let primary = members.first(where: \.isPrimary).flatMap { loaded[$0.work.id] }
+                    main[id] = primary
+                    stacks[id] = FolderCoverSelection.urls(primary: primary, candidates: members.compactMap { loaded[$0.work.id] }, seed: FolderCoverSelection.rank(id.uuidString, seed: coverSeed))
+                }
+                folderCovers = main; folderCoverStacks = stacks
+            }
+            .prepareObserved(searchIndex, input: SearchInput(
+                kind: kind, enabled: showingSearch, works: workLists.map(\.id), tracks: trackCollections.map(\.id)
+            )) { [kind, showingSearch, workLists, trackCollections] in
+                guard showingSearch else { return [:] }
+                switch kind {
+                case .works:
+                    let members = workLists.map { ($0.id, $0.visibleItems.compactMap(\.work)) }
+                    let index = CollectionSearch.index(works: members.flatMap { $0.1 })
+                    return Dictionary(uniqueKeysWithValues: members.map { id, works in
+                        (id, works.compactMap { index[$0.id] }.joined(separator: "\n"))
+                    })
+                case .tracks:
+                    let members = trackCollections.map { ($0.id, $0.visibleItems.compactMap(\.track)) }
+                    var unique: [UUID: Track] = [:]
+                    for track in members.flatMap({ $0.1 }) { unique[track.id] = track }
+                    let index = CollectionSearch.index(works: [], tracks: Array(unique.values))
+                    return Dictionary(uniqueKeysWithValues: members.map { id, tracks in
+                        (id, tracks.compactMap { index[$0.id] }.joined(separator: "\n"))
+                    })
+                case .recent: return [:]
                 }
             }
             .onAppear {
@@ -123,22 +160,28 @@ struct CollectionsView: View {
     private struct CoverRequest: Equatable {
         let folderID: UUID
         let work: HomeGreetingCatalog.Snapshot
+        let isPrimary: Bool
     }
-    private var coverRequests: [CoverRequest] {
-        workLists.compactMap { list in list.coverWork.map { CoverRequest(folderID: list.id, work: .init($0)) } }
-        + trackCollections.compactMap { list in list.coverWork.map { CoverRequest(folderID: list.id, work: .init($0)) } }
+    private static func makeCoverRequests(workLists: [WorkList], trackCollections: [TrackCollection], seed: UInt64) -> [CoverRequest] {
+        var result: [CoverRequest] = []
+        func append(id: UUID, main: Work?, works: [Work]) {
+            var byID: [UUID: Work] = [:]
+            for work in works { byID[work.id] = work }
+            if let main { byID[main.id] = main }
+            let selected = FolderCoverSelection.workIDs(primary: main?.id, candidates: works.map(\.id), seed: FolderCoverSelection.rank(id.uuidString, seed: seed))
+            for workID in selected {
+                if let work = byID[workID] { result.append(CoverRequest(folderID: id, work: .init(work), isPrimary: workID == main?.id)) }
+            }
+        }
+        for list in workLists where !list.isDeleted { append(id: list.id, main: list.coverWork, works: list.visibleItems.compactMap(\.work)) }
+        for list in trackCollections where !list.isDeleted { append(id: list.id, main: list.coverWork, works: list.visibleItems.compactMap { $0.track?.work }) }
+        return result
     }
 
     private var heading: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text("收藏夹")
-                .font(.system(size: 36, weight: .regular, design: .rounded))
-                .tracking(3)
-                .padding(.vertical, 8)
-                .foregroundStyle(theme.palette.primaryText)
-                .shadow(color: theme.palette.primaryText.opacity(0.9), radius: 0, x: 0.6)
-                .shadow(color: theme.palette.primaryText.opacity(0.9), radius: 0, x: -0.6)
-            Spacer()
+        RosterPageHeading(toolSpacing: 2) {
+            RosterPageTitle(title: "收藏夹")
+        } tools: {
             if kind != .recent {
                 Button { newName = ""; saveError = nil; showingCreate = true } label: {
                     RosterToolIcon(symbol: "plus")
@@ -146,6 +189,11 @@ struct CollectionsView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("新建\(kind.title)")
             }
+            NavigationLink(value: LibraryRoute.repoTemplates) {
+                RosterToolIcon(symbol: "square.and.arrow.up")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Repo 模板")
             Button {
                 showingSearch.toggle()
                 if showingSearch { searchFocused = true } else { query = "" }
@@ -160,19 +208,7 @@ struct CollectionsView: View {
                 .accessibilityHint("切换为\(mode.next.title)")
             }
         }
-        .background(alignment: .topLeading) {
-            Image("RosterCornerBotanical")
-                .resizable().renderingMode(.template).scaledToFit()
-                .foregroundStyle(theme == .day ? theme.palette.accent : theme.palette.primaryText)
-                .frame(width: 300, height: 200)
-                .opacity(theme == .day ? 0.22 : 0.25)
-                .mask {
-                    LinearGradient(colors: [.white, .white, .clear], startPoint: .leading, endPoint: .trailing)
-                        .mask(LinearGradient(colors: [.white, .white, .clear], startPoint: .top, endPoint: .bottom))
-                }
-                .offset(x: -35, y: -58)
-                .allowsHitTesting(false).accessibilityHidden(true)
-        }
+
     }
 
     private var categories: some View {
@@ -182,8 +218,9 @@ struct CollectionsView: View {
     private var primaryCategories: some View {
         HStack(spacing: 4) {
             ForEach(CollectionSection.allCases) { option in
+                let label = option == .works ? "作品" : (option == .tracks ? "音轨" : option.title)
                 Button { kind = option } label: {
-                    Text(option.title)
+                    Text(label)
                         .font(.system(.headline, design: .serif).weight(kind == option ? .semibold : .medium))
                         .foregroundStyle(kind == option ? theme.palette.surface : theme.palette.secondaryText)
                         .frame(maxWidth: .infinity, minHeight: 46)
@@ -198,26 +235,29 @@ struct CollectionsView: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(kind == option ? "\(option.title)，当前分类" : option.title)
+                .accessibilityLabel(kind == option ? "\(label)，当前分类" : label)
                 .accessibilityAddTraits(kind == option ? .isSelected : [])
             }
         }
     }
 
     private var searchField: some View {
-        HStack {
-            TextField("搜索\(kind.title)名称", text: $query)
-                .focused($searchFocused).textInputAutocapitalization(.never).autocorrectionDisabled()
-            if !query.isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .accessibilityLabel("清除搜索")
-            }
-        }.padding(14).homeGlass(radius: 18, showsFlowers: false)
+        CollectionSearchField(prompt: searchPrompt, query: $query, focus: $searchFocused)
+    }
+
+    private var searchPrompt: String {
+        switch kind {
+        case .works: "搜索收藏夹、作品或音轨名等"
+        case .tracks: "搜索播放列表、作品或音轨名等"
+        case .recent: "搜索作品名、人物、CV、社团或音轨名"
+        }
     }
 
     private func controls(count: Int, hasFolders: Bool) -> some View {
         RosterControlsRow(enlarged: true, keepsSingleLine: true) {
-            folderSummary(count: count)
+            Button { showingSort.toggle() } label: { folderSummary(count: count) }
+                .popover(isPresented: $showingSort, attachmentAnchor: .point(.bottom), arrowEdge: .top) { sortingPanel }
+                .accessibilityLabel("选择排序方式")
         } tools: {
             folderTools(hasFolders: hasFolders)
         }.buttonStyle(.plain)
@@ -228,9 +268,7 @@ struct CollectionsView: View {
             Text("\(count) 个")
             Text("·").accessibilityHidden(true)
             Text(sort == .frequent ? listeningPeriod.sortTitle : sort.title)
-            if sort != .custom && sort != .random {
-                Image(systemName: descending ? "arrow.down" : "arrow.up").font(.caption2)
-            }
+            Image(systemName: "chevron.down").font(.caption2)
         }.font(.caption).foregroundStyle(theme.palette.secondaryText).lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .modifier(RosterSummaryFrame(enlarged: true))
@@ -240,31 +278,23 @@ struct CollectionsView: View {
         HStack(spacing: 4) {
             if sort == .random {
                 Button { randomSeedText = String(UInt64.random(in: 0...UInt64.max)) } label: {
-                    RosterToolIcon(symbol: "shuffle", subdued: true, enlarged: true)
+                    RosterToolIcon(symbol: "shuffle", subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
                 }
                 .accessibilityLabel("随机换一批")
             }
-            Button { showingManagement = true } label: { RosterToolIcon(symbol: "checklist", subdued: true, enlarged: true) }
+            Button { showingManagement = true } label: { RosterToolIcon(symbol: "checklist", subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth) }
                 .disabled(!hasFolders).accessibilityLabel("管理\(kind.title)")
-            Button { showingSort.toggle() } label: {
-                RosterToolIcon(symbol: "arrow.up.arrow.down", subdued: true, enlarged: true)
-            }
-            .popover(isPresented: $showingSort, attachmentAnchor: .point(.bottom), arrowEdge: .top) {
-                sortingPanel
-            }
-            .accessibilityLabel("排序方式：\(sort == .frequent ? listeningPeriod.sortTitle : sort.title)")
-            if sort != .random {
-                Button { descending.toggle() } label: {
-                    RosterToolIcon(symbol: descending ? "arrow.down" : "arrow.up", subdued: true, enlarged: true)
-                }.disabled(sort == .custom)
-                    .accessibilityLabel(descending ? "当前降序，切换升序" : "当前升序，切换降序")
-            }
+            Button { descending.toggle() } label: {
+                RosterToolIcon(symbol: descending ? "arrow.down" : "arrow.up", subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
+            }.disabled(sort == .custom || sort == .random)
+                .opacity(sort == .random ? 0.4 : 1)
+                .accessibilityLabel(descending ? "当前降序，切换升序" : "当前升序，切换降序")
         }.fixedSize(horizontal: true, vertical: false)
     }
 
     private var sortingPanel: some View {
         CompactOptionPopover(rowCount: CollectionSort.allCases.filter { $0 != .frequent }.count) {
-            ForEach(CollectionSort.allCases.filter { $0 != .frequent }) { option in
+            ForEach([CollectionSort.random, .name] + CollectionSort.allCases.filter { $0 != .frequent && $0 != .random && $0 != .name }) { option in
                 CompactOptionRow(title: option.title, selected: sort == option) {
                     sort = option
                     if option == .name { descending = false }
@@ -297,6 +327,9 @@ struct CollectionsView: View {
                             }
                         }
                     }
+                } else if mode == .grid {
+                    LibraryFolderCard(cover: folderCovers[folder.id], title: folder.name,
+                                      countText: folderMemberLabel(folder), covers: folderCoverStacks[folder.id] ?? [], statistics: folderStatistics(folder))
                 } else {
                     LibrarySeparatedCard(cover: folderCovers[folder.id], title: folder.name,
                                          subtitle: folderMemberLabel(folder), compact: mode == .compact,
@@ -326,7 +359,7 @@ struct CollectionsView: View {
             }
             .font(.subheadline).scrollContentBackground(.hidden).background { AppAtmosphere() }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationTitle("新建我的\(kind.title)").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("新建我的\(kind.title)")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { showingCreate = false; saveError = nil }
@@ -375,7 +408,7 @@ struct CollectionsView: View {
     }
     private func orderedFolders(from folders: [Folder]) -> [Folder] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matching = folders.filter { needle.isEmpty || $0.name.localizedStandardContains(needle) }
+        let matching = folders.filter { needle.isEmpty || $0.name.localizedStandardContains(needle) || searchIndex.value[$0.id]?.localizedStandardContains(needle) == true }
         if sort == .random {
             return CollectionMemberSort.randomized(matching, seed: UInt64(randomSeedText) ?? 42)
         }
@@ -442,7 +475,7 @@ private struct FolderOrderSheet: View {
                     Button("标记删除", role: .destructive) { removed.formUnion(selected); selected = [] }
                     Button("取消", role: .cancel) { }
                 } message: { Text("保存后仅删除文件夹及成员引用，作品、音轨和媒体保留。取消本页不会删除。") }
-                .navigationTitle(allowsRemoval ? "管理\(kind.title)" : "调整\(kind.title)顺序").navigationBarTitleDisplayMode(.inline)
+                .styledNavigationTitle(allowsRemoval ? "管理\(kind.title)" : "调整\(kind.title)顺序")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {

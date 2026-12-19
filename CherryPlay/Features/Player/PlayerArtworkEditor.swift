@@ -5,6 +5,7 @@ struct PlayerArtworkEditor: View {
     @Binding var placement: PlayerArtworkPlacement
     let onCancel: () -> Void
     let onSave: () -> Void
+    let loadLocalImages: () async -> [PlayerLocalArtworkChoice]
     var hasCoverImage = false
     var characters: [PlayerArtworkCharacter] = []
     var imageDisplaySize: CGSize? = nil
@@ -14,6 +15,11 @@ struct PlayerArtworkEditor: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     private var landscape: Bool { verticalSizeClass == .compact }
     @Environment(\.appTheme) private var theme
+    private var editorInk: Color {
+        theme == .day ? DaytimePlayerColors.coverToolbarInk : theme.palette.accent
+    }
+
+    @State private var showsLocalImages = false
     @State private var dragStart: CGSize?
     @State private var scaleStart: Double?
 
@@ -43,6 +49,7 @@ struct PlayerArtworkEditor: View {
                         }.accessibilityLabel("取消")
                         Spacer()
                         Text("调整封面").font(.headline)
+                            .foregroundStyle(theme == .day ? DaytimePlayerColors.coverPrimaryInk : editorInk)
                         Spacer()
                         Button(action: onSave) {
                             PageActionSymbol(symbol: "checkmark")
@@ -50,14 +57,14 @@ struct PlayerArtworkEditor: View {
                         }.accessibilityLabel("保存")
                     }.font(.subheadline.weight(.semibold)).frame(height: 52)
                         .padding(.horizontal, 14)
-                        .modifier(MiniPlayerGlass(radius: 26, backingOpacity: 0.08))
+                        .modifier(ArtworkEditorPanel(theme: theme, nightBackingOpacity: 0.08))
                     Spacer(minLength: 0)
                     if landscape { landscapeTools } else {
                     VStack(spacing: 8) {
                         HStack(spacing: 8) {
-                            imageSourceButton(.character, title: selectedCharacterName, icon: "person.crop.rectangle")
-                            imageSourceButton(.cover, title: "封面图", icon: "photo")
-                                .disabled(!hasCoverImage)
+                            cycleImageButton
+                                .frame(maxWidth: .infinity)
+                            localImagesButton
                         }
                         HStack(spacing: 12) {
                             Image(systemName: "minus.magnifyingglass")
@@ -72,7 +79,7 @@ struct PlayerArtworkEditor: View {
                                 Label("左转", systemImage: "rotate.left")
                                     .frame(maxWidth: .infinity).frame(height: 44).contentShape(Rectangle())
                             }
-                            Button { placement = PlayerArtworkPlacement(source: placement.selectedSource, characterID: placement.characterID) } label: {
+                            Button { placement = placement.defaultComposition } label: {
                                 Text("恢复默认")
                                     .frame(maxWidth: .infinity).frame(height: 44).contentShape(Rectangle())
                             }
@@ -81,10 +88,11 @@ struct PlayerArtworkEditor: View {
                                     .frame(maxWidth: .infinity).frame(height: 44).contentShape(Rectangle())
                             }
                         }.font(.subheadline)
-                    }.padding(14).modifier(MiniPlayerGlass(radius: 26, backingOpacity: 0.16))
+                    }.padding(14).modifier(ArtworkEditorPanel(theme: theme, nightBackingOpacity: 0.16))
                     }
                 }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
-            }.foregroundStyle(theme.palette.accent).tint(theme.palette.accent).buttonStyle(.plain)
+            }.foregroundStyle(editorInk)
+                .tint(editorInk).buttonStyle(.plain)
         }
     }
 
@@ -94,42 +102,102 @@ struct PlayerArtworkEditor: View {
 
     private var landscapeTools: some View {
         HStack(spacing: 12) {
-            Button {
-                placement = placement.cyclingImage(characters: characters, hasCover: hasCoverImage)
-            } label: {
-                Label(placement.selectedSource == .character ? selectedCharacterName : "封面图",
-                      systemImage: placement.selectedSource == .character ? "person.crop.rectangle" : "photo")
-                    .font(.subheadline).lineLimit(1).frame(width: 110, height: 44)
-            }.accessibilityLabel("切换下一张图片")
+            cycleImageButton
+            localImagesButton
             Slider(value: $placement.scale, in: 0.5...3).accessibilityLabel("封面缩放")
             Text(placement.scale.formatted(.percent.precision(.fractionLength(0))))
                 .font(.caption.monospacedDigit()).frame(width: 40)
             Button { placement.quarterTurns = (placement.quarterTurns + 3) % 4 } label: {
                 Image(systemName: "rotate.left").frame(width: 44, height: 44)
             }.accessibilityLabel("左转九十度")
-            Button { placement = PlayerArtworkPlacement(source: placement.selectedSource, characterID: placement.characterID) } label: {
+            Button { placement = placement.defaultComposition } label: {
                 Image(systemName: "arrow.counterclockwise").frame(width: 44, height: 44)
             }.accessibilityLabel("恢复默认")
             Button { placement.quarterTurns = (placement.quarterTurns + 1) % 4 } label: {
                 Image(systemName: "rotate.right").frame(width: 44, height: 44)
             }.accessibilityLabel("右转九十度")
         }.padding(.horizontal, 12).frame(height: 52)
-            .modifier(MiniPlayerGlass(radius: 26, backingOpacity: 0.16))
+            .modifier(ArtworkEditorPanel(theme: theme, nightBackingOpacity: 0.16))
     }
 
-    private func imageSourceButton(_ source: PlayerArtworkSource, title: String, icon: String) -> some View {
-        Button {
-            if source == .character {
-                placement = placement.cyclingImage(characters: characters, hasCover: hasCoverImage)
-            } else if placement.selectedSource != source {
-                placement = PlayerArtworkPlacement(source: source)
-            }
+    private var cycleImageButton: some View {
+        let isCover = placement.selectedSource == .cover
+        return Button {
+            placement = placement.cyclingImage(characters: characters, hasCover: hasCoverImage)
         } label: {
-            HStack(spacing: 6) {
-                Label(title, systemImage: icon)
-                if placement.selectedSource == source { Image(systemName: "checkmark") }
-            }.font(.subheadline).frame(maxWidth: .infinity).frame(height: 36)
-                .background(theme.palette.accent.opacity(placement.selectedSource == source ? 0.16 : 0.04), in: Capsule())
-        }.accessibilityAddTraits(placement.selectedSource == source ? [.isSelected] : [])
+            sourceLabel(
+                placement.selectedSource == .local ? "人物／封面" : (isCover ? "封面图" : selectedCharacterName),
+                icon: isCover ? "photo" : "person.crop.rectangle",
+                selected: placement.selectedSource != .local
+            )
+        }.accessibilityHint("切换下一张人物图或封面图")
+    }
+
+    private var localImagesButton: some View {
+        Button { showsLocalImages = true } label: {
+            sourceLabel("作品图片", icon: "photo.on.rectangle", selected: placement.selectedSource == .local)
+        }
+        .accessibilityAddTraits(placement.selectedSource == .local ? [.isSelected] : [])
+        .popover(isPresented: $showsLocalImages) {
+            PlayerLocalArtworkPicker(selectedPath: placement.localImagePath, load: loadLocalImages) { choice in
+                if placement.localImagePath != choice.path || placement.selectedSource != .local {
+                    placement = PlayerArtworkPlacement(source: .local, localImagePath: choice.path)
+                }
+                showsLocalImages = false
+            }
+        }
+    }
+
+    private func sourceLabel(_ title: String, icon: String, selected: Bool) -> some View {
+        HStack(spacing: 6) {
+            Label(title, systemImage: icon).lineLimit(1)
+            if selected { Image(systemName: "checkmark") }
+        }
+        .font(.subheadline)
+        .frame(maxWidth: landscape ? nil : .infinity)
+        .padding(.horizontal, landscape ? 8 : 0)
+        .frame(height: 36)
+        .background(editorInk.opacity(selected ? 0.16 : 0.04), in: Capsule())
+    }
+}
+
+private struct ArtworkEditorPanel: ViewModifier {
+    let theme: AppTheme
+    let nightBackingOpacity: Double
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if theme == .day {
+            content.background(.white, in: RoundedRectangle(cornerRadius: 26))
+        } else {
+            content.modifier(MiniPlayerGlass(radius: 26, backingOpacity: nightBackingOpacity))
+        }
+    }
+}
+
+private struct PlayerLocalArtworkPicker: View {
+    let selectedPath: String?
+    let load: () async -> [PlayerLocalArtworkChoice]
+    let onSelect: (PlayerLocalArtworkChoice) -> Void
+    @State private var choices: [PlayerLocalArtworkChoice]?
+
+    var body: some View {
+        CompactOptionPopover(rowCount: 0, width: 300, minimumHeight: 380) {
+            if let choices {
+                if choices.isEmpty {
+                    Text("本作暂无本地图片。").padding(12)
+                } else {
+                    WorkArtworkChoices(images: choices.map(\.url), selected: choices.first { $0.path == selectedPath }?.url) { url in
+                        if let choice = choices.first(where: { $0.url == url }) { onSelect(choice) }
+                    }.padding(6)
+                }
+            } else {
+                ProgressView("正在读取作品图片…").padding(12)
+            }
+        }
+        .task {
+            let images = await load()
+            guard !Task.isCancelled else { return }
+            choices = images
+        }
     }
 }

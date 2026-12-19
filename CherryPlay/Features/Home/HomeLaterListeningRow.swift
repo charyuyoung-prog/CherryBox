@@ -3,7 +3,11 @@ import UIKit
 
 /// 首页位于 ScrollView 内，行内处理横向滑动，竖向手势仍交给首页滚动。
 struct HomeLaterListeningRow: View {
-    let item: PlaybackQueueItem
+    let title: String
+    let cover: URL?
+    var showsPosition = true
+    var hidesTitle = false
+    var allowsInteraction = true
     let position: Int
     let subtitle: String
     let play: () -> Void
@@ -26,16 +30,16 @@ struct HomeLaterListeningRow: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .opacity(offset < 0 ? 1 : 0).allowsHitTesting(revealed)
+            .opacity(offset < 0 ? 1 : 0).allowsHitTesting(revealed && allowsInteraction)
             .accessibilityHidden(!revealed)
-            .accessibilityLabel("移出稍后再听：\(item.title)")
+            .accessibilityLabel("移出稍后再听：\(title)")
 
             HStack(spacing: 12) {
-                HomeRankNumber(position: position)
-                LocalArtwork(url: item.cover).frame(width: 48, height: 48)
+                if showsPosition { HomeRankNumber(position: position) }
+                LocalArtwork(url: cover).frame(width: 48, height: 48)
                     .clipShape(RoundedRectangle(cornerRadius: 8)).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.tail)
+                    Text(title).workNamePrivacy(applies: hidesTitle).font((showsPosition ? Font.subheadline : .footnote).weight(.medium)).lineLimit(1).truncationMode(.tail)
                     if !subtitle.isEmpty {
                         Text(subtitle).font(.caption).foregroundStyle(theme.palette.secondaryText)
                             .lineLimit(1).truncationMode(.tail)
@@ -46,7 +50,7 @@ struct HomeLaterListeningRow: View {
             .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
             .contentShape(Rectangle())
             .overlay {
-                HomeLaterGestureSurface(
+                if allowsInteraction { HomeLaterGestureSurface(
                     tap: { if revealed { revealed = false } else { play() } },
                     changed: { translation = $0 },
                     ended: { distance in
@@ -54,15 +58,18 @@ struct HomeLaterListeningRow: View {
                         else if distance > 24 { revealed = false }
                         translation = 0
                     }
-                ).accessibilityHidden(true)
+                ).accessibilityHidden(true) }
             }
             .offset(x: offset)
             .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
             .accessibilityHint("点按播放，向左滑动可移出稍后再听")
-            .accessibilityAction { play() }
-            .accessibilityAction(named: "移出稍后再听") { remove() }
+            .accessibilityAction { if allowsInteraction { play() } }
+            .accessibilityAction(named: "移出稍后再听") { if allowsInteraction { remove() } }
         }
         .clipped()
+        .onChange(of: allowsInteraction) {
+            if !allowsInteraction { revealed = false; translation = 0 }
+        }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: revealed)
     }
 
@@ -74,10 +81,13 @@ struct HomeLaterListeningRow: View {
 }
 
 /// 只识别横向拖动；纵向拖动不开始识别，让外层 ScrollView 接手。
-private struct HomeLaterGestureSurface: UIViewRepresentable {
+struct HomeLaterGestureSurface: UIViewRepresentable {
     let tap: () -> Void
     let changed: (CGFloat) -> Void
     let ended: (CGFloat) -> Void
+    var hold: ((CGPoint?, Bool) -> Void)? = nil
+    var allowsRightSwipe = true
+    var allowsLeftSwipe = true
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -89,6 +99,13 @@ private struct HomeLaterGestureSurface: UIViewRepresentable {
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
         tap.require(toFail: pan)
         view.addGestureRecognizer(tap)
+        if hold != nil {
+            let press = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pressed(_:)))
+            press.minimumPressDuration = 0.32
+            press.delegate = context.coordinator
+            tap.require(toFail: press)
+            view.addGestureRecognizer(press)
+        }
         return view
     }
 
@@ -105,6 +122,7 @@ private struct HomeLaterGestureSurface: UIViewRepresentable {
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
             let velocity = pan.velocity(in: pan.view)
+            guard velocity.x < 0 ? surface.allowsLeftSwipe : surface.allowsRightSwipe else { return false }
             return abs(velocity.x) > abs(velocity.y) * 1.3
         }
 
@@ -113,10 +131,26 @@ private struct HomeLaterGestureSurface: UIViewRepresentable {
             gestureRecognizer is UIPanGestureRecognizer && otherGestureRecognizer is UIPanGestureRecognizer
         }
 
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            gestureRecognizer is UILongPressGestureRecognizer && other.view is UIScrollView
+                && other is UIPanGestureRecognizer
+        }
+
+        @objc func pressed(_ recognizer: UILongPressGestureRecognizer) {
+            let location = recognizer.location(in: recognizer.view?.window)
+            switch recognizer.state {
+            case .began, .changed: surface.hold?(location, false)
+            case .ended: surface.hold?(location, true)
+            case .cancelled, .failed: surface.hold?(nil, true)
+            default: break
+            }
+        }
+
         @objc func tapped() { surface.tap() }
 
         @objc func pan(_ recognizer: UIPanGestureRecognizer) {
-            let distance = recognizer.translation(in: recognizer.view).x
+            let distance = recognizer.translation(in: recognizer.view?.window).x
             switch recognizer.state {
             case .changed: surface.changed(distance)
             case .ended: surface.ended(distance)

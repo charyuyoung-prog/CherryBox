@@ -115,6 +115,7 @@ import SwiftData
                 let localMappings = WorkMetadataArchive.read(w.overviewArchive)?.audioFilePaths
                 w.officialTitle = value.officialTitle; w.customTitle = value.customTitle; w.salesPlatform = value.salesPlatform
                 w.customSynopsis = value.customSynopsis; w.customCharacters = value.customCharacters
+                w.pickedListeningCategory = value.pickedListeningCategory
                 w.excludedAudioPaths = value.excludedAudioPaths; w.documentOrganization = value.documentOrganization
                 w.customCV = value.customCV; w.customCVAliases = value.customCVAliases; w.customRoleCVs = value.customRoleCVs
                 w.openListSource = value.openListSource; w.usesOpenList = value.usesOpenList ?? false
@@ -194,6 +195,7 @@ import SwiftData
                 profile.trashedAt = value.trashedAt; profile.permanentlyDeleted = value.permanentlyDeleted ?? false
                 profile.mergedIntoCatalogID = value.mergedIntoCatalogID; profile.trashName = value.trashName; profile.excludedWorkIDs = value.excludedWorkIDs
                 profile.isFavorite = value.isFavorite ?? false; profile.automaticIdentityName = value.automaticIdentityName
+                profile.pickedListeningCategory = value.pickedListeningCategory
                 profile.sourceWorkID = value.sourceWorkID; profile.customName = value.customName; profile.customActor = value.customActor
                 profile.customFields = value.customFields; profile.customIntroduction = value.customIntroduction; profile.silhouette = value.silhouette
                 profile.detailLayout = value.detailLayout
@@ -381,12 +383,19 @@ extension LightBackupRestore {
                 let counters = Dictionary(uniqueKeysWithValues: work.tracks.map {
                     ($0.id.uuidString, WorkListeningHistory.track(seconds: $0.playbackSeconds ?? 0, days: $0.listeningDays, last: $0.lastListenedAt))
                 })
-                let history = WorkListeningRecord.history(source)
+                let history = WorkListeningRecord.history(source, includesManual: false)
                 guard history.valid else { throw BackupError.invalid }
-                work.restoredListening = try BackupManifest.encoder().encode(WorkListeningRecord(history: history, counters: counters))
+                let entries = WorkListeningRecord.read(source.restoredListening)?.manualEntries?.map { entry in
+                    var entry = entry
+                    if let id = entry.trackID, let target = trackIDs[id] { entry.trackID = target }
+                    return entry
+                }
+                work.restoredListening = try BackupManifest.encoder().encode(
+                    WorkListeningRecord(history: history, counters: counters, manualEntries: entries))
             }
             if writable && categories.contains(.lists) {
                 work.favorite = source.favorite; work.isPinnedToHome = source.isPinnedToHome
+                work.pickedListeningCategory = source.pickedListeningCategory
             }
             if writable && categories.contains(.tags) { work.isHidden = source.isHidden }
             if writable && categories.contains(.images) {
@@ -469,6 +478,7 @@ extension LightBackupRestore {
                   handling != .newOnly || old == nil else { continue }
             var profile = old ?? source
             profile.isFavorite = categories.contains(.lists) ? source.isFavorite : old?.isFavorite
+            profile.pickedListeningCategory = categories.contains(.lists) ? source.pickedListeningCategory : old?.pickedListeningCategory
             if categories.contains(.metadata) {
                 profile.customName = source.customName; profile.customActor = source.customActor
                 profile.automaticIdentityName = source.automaticIdentityName

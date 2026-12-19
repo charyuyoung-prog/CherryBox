@@ -75,7 +75,7 @@ struct TrackCollectionTrackPicker: View {
             .scrollContentBackground(.hidden).background { AppAtmosphere() }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
             .searchable(text: $query, prompt: showsRecent ? "搜索音轨或作品名称" : WorkPickerRow.searchPrompt)
-            .navigationTitle("添加音轨").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("添加音轨")
             .prepareWorkPickerRows(works: works, query: $query, matches: $matchingWorks, enabled: !showsRecent)
             .onChange(of: works, initial: true) {
                 worksByID = Dictionary(works.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -154,7 +154,7 @@ private struct CollectionWorkTracksPicker: View {
         .font(.subheadline).textCase(nil).listSectionSpacing(16)
         .scrollContentBackground(.hidden).background { AppAtmosphere() }
         .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-        .navigationTitle(work.displayTitle).navigationBarTitleDisplayMode(.inline)
+        .styledNavigationTitle(work.displayTitle)
         .task {
             do {
                 let loaded = try await TrackStore.loadPresentation(for: work, context: context)

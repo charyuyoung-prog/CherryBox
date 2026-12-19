@@ -49,6 +49,12 @@ import SwiftData
             for item in try context.fetch(FetchDescriptor<TrackCollection>()) { context.delete(item) }
             for item in try context.fetch(FetchDescriptor<Track>()) { context.delete(item) }
             for item in try context.fetch(FetchDescriptor<Work>()) { context.delete(item) }
+            for item in try context.fetch(FetchDescriptor<DLsiteWatchRecord>()) { context.delete(item) }
+            for item in try context.fetch(FetchDescriptor<DLsiteWatchFolder>()) { context.delete(item) }
+            for item in try context.fetch(FetchDescriptor<DLsiteWatchTag>()) { context.delete(item) }
+            for item in try context.fetch(FetchDescriptor<DLsiteEditionSubscription>()) { context.delete(item) }
+            for item in try context.fetch(FetchDescriptor<DLsiteCreatorSubscription>()) { context.delete(item) }
+            for item in try context.fetch(FetchDescriptor<DLsiteWatchBudget>()) { context.delete(item) }
             for item in try context.fetch(FetchDescriptor<PickTagLibraryRecord>()) { context.delete(item) }
             try context.save()
         } catch { context.rollback(); throw error }

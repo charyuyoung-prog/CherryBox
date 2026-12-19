@@ -10,8 +10,11 @@ struct PickProfileCreateSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
     @Query private var works: [Work]
-    @State private var name = ""
-    @State private var occupation = ""
+    @State private var name: String
+    @State private var loadedSources: [PickSource] = []
+    @State private var linkedRolesReady = false
+    @State private var existingRole: PickEntry?
+    private let checksForExistingRole: Bool
     @State private var portrait = (PickSilhouette.allCases.randomElement() ?? .short).rawValue
     @State private var portraitAdjustment: ArtworkAdjustment?
     @State private var editingBuiltinPortrait = false
@@ -34,9 +37,11 @@ struct PickProfileCreateSheet: View {
     @State private var introduction = ""
     @State private var hasIntroduction = false
 
-    init(requiredWork: Work? = nil, onCreated: @escaping (PickEntry) -> Void = { _ in }) {
+    init(requiredWork: Work? = nil, initialName: String = "", onCreated: @escaping (PickEntry) -> Void = { _ in }) {
         self.requiredWork = requiredWork
         self.onCreated = onCreated
+        checksForExistingRole = !initialName.isEmpty
+        _name = State(initialValue: initialName)
         if let id = requiredWork?.id {
             _works = Query(filter: #Predicate<Work> { $0.id == id })
         } else {
@@ -50,7 +55,6 @@ struct PickProfileCreateSheet: View {
                 Group {
                 Section("人物名片") {
                     TextField("姓名或昵称", text: $name, axis: .vertical)
-                    TextField(PickProfileField.occupationLabel, text: $occupation, axis: .vertical)
                     if requiredWork != nil {
                         Picker("CV", selection: $roleCV) {
                             Text("自动匹配").tag(nil as WorkRoleCV.Assignment?)
@@ -113,7 +117,7 @@ struct PickProfileCreateSheet: View {
                 }.disabled(saving)
             }
             .tint(theme.palette.accent)
-            .navigationTitle(requiredWork == nil ? "新建人物名片" : "新建角色").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle(requiredWork == nil ? "新建人物名片" : "新建角色")
             .task(id: requiredWork?.mediaDirectory) {
                 if let directory = requiredWork?.mediaDirectory { await loadFolderImages(directory) }
             }
@@ -121,6 +125,8 @@ struct PickProfileCreateSheet: View {
                 guard let work = requiredWork else { return }
                 let loaded = await HomeGreetingCatalog.shared.load([HomeGreetingCatalog.Snapshot(work)], includingPeople: false)
                 guard !Task.isCancelled else { return }
+                loadedSources = loaded.sources
+                linkedRolesReady = true
                 let overview = loaded.sources.first?.overview ?? WorkOverview()
                 options = WorkRoleCV.options(overview: overview, customCV: work.customCV, aliases: work.customCVAliases)
                 sourceIntroductions = WorkIntroduction.characters(from: work.customCharacters ?? overview.characters)
@@ -129,6 +135,11 @@ struct PickProfileCreateSheet: View {
                     self.roleCV = nil
                 }
             }
+            .alert("本作已有同名人物", isPresented: Binding(get: { existingRole != nil }, set: { if !$0 { existingRole = nil } }),
+                   presenting: existingRole) { role in
+                Button("打开人物档案") { onCreated(role); dismiss() }
+                Button("继续编辑", role: .cancel) {}
+            } message: { role in Text(role.name) }
             .interactiveDismissDisabled(saving)
             .fileImporter(isPresented: $pickingImage, allowedContentTypes: [.image]) { result in
                 switch result {
@@ -151,15 +162,26 @@ struct PickProfileCreateSheet: View {
                         saveTask = Task {
                             defer { saving = false; saveTask = nil }
                             do {
+                                if checksForExistingRole, let work = requiredWork {
+                                    let profiles = try context.fetch(FetchDescriptor<PickProfile>())
+                                    let roles = WorkCharacterManager.roleIndex(sources: loadedSources, profiles: profiles, workID: work.id)
+                                    let normalized = PickCatalog.normalized(name)
+                                    if let match = roles.entries.first(where: {
+                                        roles.linkedIDs.contains($0.id) && PickCatalog.normalized($0.name) == normalized
+                                    }) {
+                                        existingRole = match
+                                        return
+                                    }
+                                }
                                 let entry = try await PickProfileStore.create(name: name, works: selected, silhouette: portrait,
                                     builtinAdjustment: portraitAdjustment, localImage: localImage?.file, roleCV: roleCV,
-                                    introduction: hasIntroduction ? introduction : nil, occupation: occupation, in: context)
+                                    introduction: hasIntroduction ? introduction : nil, in: context)
                                 onCreated(entry)
                                 dismiss()
                             } catch is CancellationError { }
                             catch { self.error = "未能创建名片。\n\(error.localizedDescription)" }
                         }
-                    }.disabled(saving || imageTask != nil || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (requiredWork == nil && selectedIDs.isEmpty))
+                    }.disabled(saving || (checksForExistingRole && !linkedRolesReady) || imageTask != nil || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (requiredWork == nil && selectedIDs.isEmpty))
                 }
             }
         }

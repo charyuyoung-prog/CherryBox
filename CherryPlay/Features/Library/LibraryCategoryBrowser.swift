@@ -10,7 +10,9 @@ struct LibraryCategoryBrowser: View {
     var mode: LibraryDisplayMode = .list
     var sort: LibrarySort = .title
     var descending = false
+    var informationRevision: UInt64 = 0
     var randomSeed: UInt64 = 42
+    var dateRange = RosterDateRange()
     var onPageChange: () -> Void = {}
     @AppStorage(BrowsePageSettings.key) private var itemsPerPage = 12
     @Environment(\.appTheme) private var theme
@@ -18,6 +20,15 @@ struct LibraryCategoryBrowser: View {
     @AppStorage(CategoryCoverPreferences.key) private var covers = ""
     @State private var currentPage = 1
     @State private var preparedListening = PreparedListening()
+    @State private var folderCovers = ObservedPreparation([LibraryCategoryFilter: [URL]]())
+    @State private var coverSeed: UInt64 = .random(in: .min ... .max)
+    private struct CoverInput: Equatable {
+        let ids: [PersistentIdentifier]
+        let category: LibraryCategory
+        let selected: String
+        let revision: UInt64
+        let seed: UInt64
+    }
     private var pageSize: Int { BrowsePageSettings.normalized(itemsPerPage) }
 
     private struct Entry {
@@ -136,11 +147,15 @@ struct LibraryCategoryBrowser: View {
             }
         }
         .browsePageTransition(page: currentPage, returnToTop: onPageChange)
-        .prepareListening(preparedListening, works: sort == .totalListening || sort == .listened ? works : [])
+        .prepareObserved(folderCovers, input: CoverInput(ids: works.map(\.persistentModelID), category: category, selected: covers, revision: informationRevision, seed: coverSeed)) { [works, information, category, covers, seed = coverSeed] in
+            Self.prepareFolderCovers(works: works, information: information, category: category, selected: covers, seed: seed)
+        }
+        .prepareListening(preparedListening, works: sort == .totalListening || sort == .listened ? works : [], range: sort == .totalListening ? dateRange : RosterDateRange())
         .onChange(of: category) { currentPage = 1 }
         .onChange(of: itemsPerPage) { currentPage = 1 }
         .onChange(of: query) { currentPage = 1 }
         .onChange(of: sort) { currentPage = 1 }
+        .onChange(of: dateRange) { currentPage = 1 }
         .onChange(of: descending) { currentPage = 1 }
         .onChange(of: randomSeed) { currentPage = 1 }
         .onChange(of: works.map(\.id)) { currentPage = 1 }
@@ -169,6 +184,9 @@ struct LibraryCategoryBrowser: View {
                         }
                         .homeGlass(radius: 18, showsFlowers: false)
                         .clipShape(RoundedRectangle(cornerRadius: 18))
+                } else if mode == .grid {
+                    LibraryFolderCard(cover: entry.cover, title: entry.name, countText: "\(entry.count) 部作品",
+                                      covers: folderCovers.value[entry.filter] ?? [], statistics: statistics(entry), spendingLine: spendingLine(entry))
                 } else {
                     LibrarySeparatedCard(cover: entry.cover, title: entry.name,
                                          subtitle: "\(entry.count) 部作品", compact: mode == .compact,
@@ -176,6 +194,25 @@ struct LibraryCategoryBrowser: View {
                 }
             }
         }.buttonStyle(.plain)
+    }
+
+    static func prepareFolderCovers(works: [Work], information: [UUID: LibraryWorkInfo], category: LibraryCategory, selected: String, seed: UInt64) -> [LibraryCategoryFilter: [URL]] {
+        let chosen = CategoryCoverPreferences.read(selected)
+        var groups: [LibraryCategoryFilter: [(UUID, URL)]] = [:]
+        var seen = Set<UUID>()
+        let sorted = works.filter { !$0.isDeleted && !$0.isHidden && $0.trashedAt == nil && seen.insert($0.id).inserted }.sorted {
+            $0.importedAt == $1.importedAt ? $0.id.uuidString < $1.id.uuidString : $0.importedAt > $1.importedAt
+        }
+        for work in sorted {
+            guard let info = information[work.id], let cover = info.cover else { continue }
+            for filter in info.categoryFilters(for: category) { groups[filter, default: []].append((work.id, cover)) }
+        }
+        return groups.mapValues { members in members.map(\.1) }.reduce(into: [:]) { result, pair in
+            let selectedID = chosen[CategoryCoverPreferences.identity(category, pair.key.coverName)]
+            let primary = groups[pair.key]?.first { $0.0 == selectedID }?.1 ?? pair.value.first
+            result[pair.key] = FolderCoverSelection.urls(primary: primary, candidates: pair.value,
+                seed: FolderCoverSelection.rank(pair.key.coverName, seed: seed))
+        }
     }
 
     private func entryWords(_ entry: Entry) -> some View {

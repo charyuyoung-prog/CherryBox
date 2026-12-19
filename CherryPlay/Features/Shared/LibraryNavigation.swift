@@ -10,6 +10,9 @@ enum LibraryRoute: Hashable {
     case workList(UUID)
     case trackCollection(UUID)
     case tag(TagTarget)
+    case repoTemplates
+    case repoEditor(RepoPickFormat)
+    case dlsiteWatchWork(String)
 
     struct PersonTarget: Hashable {
         let token: UUID
@@ -105,6 +108,9 @@ private struct LibraryRouteDestination: View {
         case .workList(let id): WorkListDestination(id: id)
         case .trackCollection(let id): TrackCollectionDestination(id: id)
         case .tag(let target): PickTagCollectionView(tag: target.tag, preparedCatalog: navigation.catalog(for: target))
+        case .repoTemplates: ToolboxRepoTemplates()
+        case .repoEditor(let format): RepoPickEditor(format: format)
+        case .dlsiteWatchWork(let code): DLsiteWatchDetailView(code: code)
         }
     }
 }

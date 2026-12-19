@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// 作品页与设定共用的正式添加入口，渠道直接调用现有导入流程。
 struct WorkAdditionView: View {
@@ -7,9 +6,6 @@ struct WorkAdditionView: View {
     let onManual: () -> Void
     @Environment(\.showHome) private var showHome
     @Environment(\.appTheme) private var theme
-    @State private var exportingTemplate = false
-    @State private var exportError: String?
-    private let templateDocument = WorkFolderTemplateDocument(text: WorkMetadataText.template)
     @ScaledMetric(relativeTo: .body) private var rowHeight = 52.0
     @ScaledMetric(relativeTo: .body) private var iconWidth = 18.0
     @ScaledMetric(relativeTo: .footnote) private var cardSpacing = 48.0
@@ -26,6 +22,10 @@ struct WorkAdditionView: View {
                         } label: { row("扫描资料库", symbol: "folder") }
                             .accessibilityIdentifier("addition.mediaScan")
                         Divider()
+                        NavigationLink {
+                            PendingWorkScanView(singleWork: true)
+                        } label: { row("导入单部作品", symbol: "folder.badge.plus") }
+                        Divider()
                         NavigationLink { [onClose, showHome] in OpenListConnectionView(onImportFinished: { onClose(); showHome() }) } label: { row("从 OpenList 导入", symbol: "cloud") }
                             .accessibilityIdentifier("addition.cloud")
                     }
@@ -38,17 +38,12 @@ struct WorkAdditionView: View {
                         } label: { row("扫描资料库（不导入媒体）", symbol: "doc.text.magnifyingglass") }
                             .accessibilityIdentifier("addition.archiveScan")
                     }
-                    WorkEditorAction("导出标准文件夹模板") { exportingTemplate = true }
-                        .accessibilityIdentifier("addition.exportTemplate")
                 }
                 .frame(maxWidth: 640, alignment: .leading).padding(20).frame(maxWidth: .infinity)
             }
             .background { HomeAtmosphere() }
-            .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("添加作品")
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Text("添加作品").font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.palette.primaryText)
-                }
                 ToolbarItem(placement: .topBarLeading) {
                     Button(action: onClose) {
                         PageActionSymbol(symbol: "chevron.left", nightColor: theme.palette.primaryText).frame(width: 44, height: 44)
@@ -57,13 +52,6 @@ struct WorkAdditionView: View {
             }
         }
         .buttonStyle(.plain).foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-        .fileExporter(isPresented: $exportingTemplate, document: templateDocument,
-                      contentType: .folder, defaultFilename: "作品文件夹模板") { result in
-            if case .failure(let error) = result { exportError = error.localizedDescription }
-        }
-        .alert("未能导出模板", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
-            Button("好", role: .cancel) { exportError = nil }
-        } message: { Text(exportError ?? "") }
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

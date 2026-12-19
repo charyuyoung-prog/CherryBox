@@ -47,12 +47,8 @@ struct InventoryFileReviewSheet: View {
             }
             .font(.subheadline).background { HomeAtmosphere() }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-            .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("核对文件变化")
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Text("核对文件变化")
-                        .font(.system(size: 20, weight: .semibold)).foregroundStyle(theme.palette.primaryText)
-                }
                 ToolbarItem(placement: .topBarLeading) {
                     Button { operation?.cancel(); dismiss() } label: {
                         PageActionSymbol(symbol: "xmark", nightColor: theme.palette.primaryText).frame(width: 44, height: 44)

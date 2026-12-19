@@ -1,30 +1,37 @@
 import SwiftUI
 import SwiftData
 
-/// 只读取现有收听记录；作品冠军、榜单与趋势共享同一批可见作品。
+/// 只读取现有收听记录；CV冠军、榜单与趋势共享同一批可见作品。
 struct ListeningStatisticsView: View {
-    @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     @AppStorage(ReviewExclusions.listeningKey) private var hiddenListening = ""
+    @AppStorage(ReviewExclusions.firstListeningDateKey) private var firstListeningDate = ""
+    @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     @Environment(\.appTheme) private var theme
+    @Environment(\.boxPageSelection) private var boxPageSelection
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Query(filter: #Predicate<Work> { !$0.isHidden && $0.trashedAt == nil }, sort: \Work.importedAt, order: .reverse) private var works: [Work]
     @State private var rankingDescending = true
-    @State private var kind: RankingKind = .works
+    @State private var kind: RankingKind = .actors
     @State private var sources = ListeningReviewSources()
     @State private var displayedReview: DisplayedReview?
     @State private var information: [UUID: LibraryWorkInfo] = [:]
-    @State private var championWork: Work?
-    @State private var showingChampion = false
+    @State private var workCodes: [UUID: String] = [:]
+    @State private var selectedChampion: ListeningRank?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var period: ReviewPeriod = .week
     @State private var selectedDate = Date()
-    @State private var showingCalendar = false
-    @State private var showingHeatmapDate = false
+    @State private var showingTrendDatePicker = false
+    @State private var section: ReviewSection = .calendar
+    @State private var calendarSelection = ListeningCalendarSelection()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var statisticsPeriod: ReviewPeriod = .week
     @State private var heatmapStart = ListeningHistory.calendar.date(byAdding: .month, value: -6, to: Date()) ?? Date()
     @State private var heatmapEnd = Date()
 
     private struct DisplayedReview {
         let exclusions: String
         let data: ListeningReviewData
+        let calendarRanks: [String: [ListeningReviewData.CalendarRank]]
     }
 
     private struct ReviewRequest: Equatable {
@@ -32,112 +39,81 @@ struct ListeningStatisticsView: View {
         let exclusions: String
     }
 
-    private enum ReviewGroup: String, CaseIterable, Identifiable {
-        case recent = "周", longer = "年", all = "累计"
-        var id: Self { self }
+    private struct InformationRequest: Equatable {
+        let sources: [HomeGreetingCatalog.Snapshot]
+        let salesPlatforms: [String?]
     }
-    private var group: ReviewGroup {
-        switch period {
-        case .day, .week: .recent
-        case .month, .year: .longer
-        case .all: .all
-        }
-    }
-    private var groupSelection: Binding<ReviewGroup> {
-        Binding(get: { group }, set: { period = $0 == .recent ? .week : ($0 == .longer ? .year : .all) })
-    }
+
     private var visibleWorks: [Work] { works.filter { !$0.isDeleted } }
     private var reviewData: ListeningReviewData? {
         displayedReview?.exclusions == hiddenListening ? displayedReview?.data : nil
     }
-    private var interval: DateInterval? { ListeningHistory.interval(period, at: selectedDate) }
+    private var interval: DateInterval? { section == .overview ? nil : ListeningHistory.interval(period, at: selectedDate) }
     var body: some View {
         let request = ReviewRequest(sources: .init(ids: visibleWorks.map(\.id), revision: sources.revision),
                                     exclusions: hiddenListening)
-        let totals = reviewData?.dailyTotals ?? [:]
-        let values = reviewData?.secondsByWork(during: interval) ?? [:]
-        let ranks = ListeningStatistics.ranking(visibleWorks, information: information, kind: kind, during: interval, descending: rankingDescending, secondsByWork: values)
-        let champion = kind == .works && rankingDescending ? ranks.first
-            : ListeningStatistics.ranking(visibleWorks, information: information, kind: .works, during: interval, secondsByWork: values).first
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: HomeSectionMetrics.spacing) {
-                periodControls
-                if period == .all { heatmapRangeControls }
-                else { dateControls }
-                if reviewData == nil {
-                    ProgressView("汇总收听记录…").frame(maxWidth: .infinity)
-                } else {
-                    championCard(champion)
-                    if group == .recent {
-                        ListeningReviewChart(title: period == .week ? "本周" : "近7日",
-                            dates: ListeningHistory.chartDays(period, at: selectedDate), totals: totals, monthly: false,
-                            selectedDate: selectedDate, selectedPeriod: $period)
-                    } else if period == .month {
-                        ListeningReviewChart(title: "本月",
-                            dates: ListeningHistory.chartDays(.month, at: trendEndDate), totals: totals, monthly: false,
-                            selectedDate: selectedDate, selectedPeriod: $period)
-                    } else if period == .year {
-                        ListeningReviewChart(title: "近6月",
-                            dates: ListeningHistory.chartMonths(at: trendEndDate), totals: totals, monthly: true,
-                            selectedDate: selectedDate, selectedPeriod: $period)
-                    } else {
-                        ListeningReviewHeatmap(startingAt: heatmapStart, endingAt: heatmapEnd, totals: totals)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: HomeSectionMetrics.spacing) {
+                if let boxPageSelection {
+                    BoxPageHeading(selection: boxPageSelection) {
+                        TrailSummaryButton()
                     }
-                    reviewMetrics(totals: totals, total: values.values.reduce(0, +))
-                    rankingCard(ranks)
+                }
+                ReviewSectionControls(options: ReviewSection.allCases, section: section, select: selectSection)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, HomeSectionMetrics.spacing)
+            .frame(maxWidth: 760).frame(maxWidth: .infinity)
+            GeometryReader { viewport in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: HomeSectionMetrics.spacing) {
+                        ZStack(alignment: .topLeading) {
+                            VStack(alignment: .leading, spacing: HomeSectionMetrics.spacing) {
+                                if section == .calendar {
+                                    ListeningReviewCalendar(selection: calendarSelection, review: reviewData,
+                                                            calendarRanks: displayedReview?.exclusions == hiddenListening ? displayedReview?.calendarRanks : nil,
+                                                            works: visibleWorks, information: information)
+                                } else {
+                                    statisticsContent
+                                }
+                            }
+                            .compositingGroup()
+                            .id(section)
+                            .transition(reduceMotion ? .identity : .opacity)
+                        }
+                    }
+                    .padding(.horizontal, 20).padding(.vertical, HomeSectionMetrics.spacing)
+                    .frame(maxWidth: 760).frame(maxWidth: .infinity).playbackContentPadding()
+                    .frame(minHeight: max(viewport.size.height, calendarSelection.minimumContentHeight), alignment: .top)
+                    .onGeometryChange(for: CGFloat.self) { geometry in
+                        -geometry.frame(in: .named("listeningReviewScroll")).minY
+                    } action: { offset in
+                        calendarSelection.recordScrollOffset(offset)
+                    }
+                }
+                .coordinateSpace(name: "listeningReviewScroll")
+                .onChange(of: viewport.size.height, initial: true) { _, height in
+                    calendarSelection.viewportHeight = height
                 }
             }
-            .padding(.horizontal, 20).padding(.vertical, HomeSectionMetrics.spacing).frame(maxWidth: 760).frame(maxWidth: .infinity).playbackContentPadding()
+        }
+        .allowsHitTesting(!showingTrendDatePicker)
+        .accessibilityHidden(showingTrendDatePicker)
+        .overlay {
+            if showingTrendDatePicker {
+                ReviewTrendDatePicker(date: $selectedDate, period: period, dismiss: { showingTrendDatePicker = false })
+            }
         }
         .background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText)
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Text("收听回顾").font(.system(.title2, design: .serif).weight(.semibold))
-                    .foregroundStyle(theme.palette.primaryText)
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { showingCalendar = true } label: {
-                    Image(systemName: "calendar").frame(minWidth: 44, minHeight: 44)
-                }.accessibilityLabel("收听日历")
-            }
-        }
-        .sheet(isPresented: $showingCalendar) {
-            ListeningReviewCalendar(selectedDate: $selectedDate, review: reviewData, works: visibleWorks,
-                                    information: information)
-        }
-        .sheet(isPresented: $showingHeatmapDate) {
+        .styledNavigationTitle(boxPageSelection == nil ? "收听回顾" : "")
+        .toolbar(boxPageSelection == nil ? .visible : .hidden, for: .navigationBar)
+        .sheet(item: $selectedChampion) { entry in
             LibraryNavigationStack {
-                Form {
-                    DatePicker("开始日期", selection: $heatmapStart, in: ...heatmapEnd, displayedComponents: .date)
-                    DatePicker("结束日期", selection: $heatmapEnd, in: heatmapStart...Date(), displayedComponents: .date)
-                }
-                    .scrollContentBackground(.hidden)
-                    .environment(\.locale, Locale(identifier: "zh_CN"))
-                    .background { HomeAtmosphere() }
-                    .navigationTitle("热力图范围").navigationBarTitleDisplayMode(.inline)
+                LibraryView(importedWork: .constant(nil), categoryFilter: LibraryCategoryFilter(category: .actors, name: entry.name))
                     .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button("近半年") {
-                                heatmapEnd = Date()
-                                heatmapStart = ListeningHistory.calendar.date(byAdding: .month, value: -6, to: heatmapEnd) ?? heatmapEnd
-                            }
-                        }
-                        ToolbarItem(placement: .confirmationAction) { Button("完成") { showingHeatmapDate = false } }
+                        ToolbarItem(placement: .cancellationAction) { Button("返回回顾") { selectedChampion = nil } }
                     }
-            }.presentationDetents([.medium, .large])
-        }
-        .sheet(isPresented: $showingChampion) {
-            LibraryNavigationStack {
-                Group {
-                    if let championWork { WorkDetailDestination(workID: championWork.id) }
-                }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("返回回顾") { showingChampion = false } }
-                }
-            }
-            .presentationDetents([.large])
+            }.presentationDetents([.large])
         }
         .task(id: request) {
             let expected = request.sources.revision
@@ -145,166 +121,162 @@ struct ListeningStatisticsView: View {
                   sources.revision == expected else { return }
             guard let loaded = try? await ListeningReviewCache.shared.load(input),
                   let data = try? await loaded.review.excludingFromReview(ReviewExclusions.decode(request.exclusions)),
+                  let calendarRanks = try? await data.calendarRanks(),
                   !Task.isCancelled, sources.revision == expected else { return }
-            displayedReview = DisplayedReview(exclusions: request.exclusions, data: data)
+            displayedReview = DisplayedReview(exclusions: request.exclusions, data: data, calendarRanks: calendarRanks)
         }
-        .task(id: visibleWorks.map(HomeGreetingCatalog.Snapshot.init)) {
+        .task(id: InformationRequest(sources: visibleWorks.map(HomeGreetingCatalog.Snapshot.init),
+                                     salesPlatforms: visibleWorks.map(\.salesPlatform))) {
             let inputs = HomeGreetingCatalog.Snapshot.unique(visibleWorks)
             let loaded = await HomeGreetingCatalog.shared.load(inputs, includingPeople: false, includingInformation: true)
             guard !Task.isCancelled else { return }
             information = loaded.information
+            let codes = visibleWorks.reduce(into: [UUID: String]()) { codes, work in
+                codes[work.id] = WorkSalesIdentityStore.identity(for: work)?.code
+            }
+            if workCodes != codes { workCodes = codes }
         }
     }
 
-    private var periodControls: some View {
-        HStack(spacing: 10) {
-            ForEach(ReviewGroup.allCases) { option in
-                Button { groupSelection.wrappedValue = option } label: {
-                    reviewTab(option)
-                }.buttonStyle(.plain)
-                    .accessibilityLabel("\(option.rawValue)收听回顾")
-                    .accessibilityAddTraits(group == option ? .isSelected : [])
-            }
-        }.frame(maxWidth: .infinity)
+    private func selectSection(_ option: ReviewSection) {
+        guard section != option else { return }
+        withTransaction(reduceMotion ? reviewCalendarSelectionTransaction() : reviewSectionTransitionTransaction()) {
+            calendarSelection.reserveCurrentScrollOffset()
+            if section == .statistics { statisticsPeriod = period }
+            section = option
+            if option == .statistics { period = statisticsPeriod }
+            if option == .overview { period = .all }
+        }
     }
 
-    private var dateControls: some View {
-        HStack(spacing: 8) {
-            Button { shiftDate(-1) } label: {
-                Image(systemName: "chevron.left").frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("上一\(period.title)")
-            Text(dateTitle).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
-                .frame(maxWidth: .infinity)
-            Button { shiftDate(1) } label: {
-                Image(systemName: "chevron.right").frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("下一\(period.title)").disabled(!canMoveForward)
-        }.padding(.horizontal, 10).padding(.vertical, 4).homeGlass(radius: 18)
-    }
-
-    private var heatmapRangeControls: some View {
-        let calendar = ListeningHistory.calendar
-        let startYear = calendar.component(.year, from: heatmapStart)
-        let endYear = calendar.component(.year, from: heatmapEnd)
-        let range = "\(startYear)年" + monthDay(heatmapStart) + " — "
-            + (startYear == endYear ? "" : "\(endYear)年") + monthDay(heatmapEnd)
-        return Button { showingHeatmapDate = true } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "calendar").frame(width: 44, height: 44)
-                Text(range).lineLimit(1).minimumScaleFactor(0.7)
-                    .frame(maxWidth: .infinity)
-                Image(systemName: "chevron.down").font(.caption2).frame(width: 44, height: 44)
-            }.font(.subheadline.weight(.medium))
-                .padding(.horizontal, 10).padding(.vertical, 4)
-                .homeGlass(radius: 18)
-        }.buttonStyle(.plain).accessibilityLabel("热力图范围，\(range)")
-            .accessibilityHint("选择开始日期和结束日期")
-    }
-
-    @ViewBuilder private func reviewTab(_ option: ReviewGroup) -> some View {
-        let selected = group == option
-        let label = Text(option.rawValue).font(.subheadline.weight(selected ? .semibold : .medium))
-            .foregroundStyle(theme.palette.primaryText)
-            .frame(maxWidth: .infinity).frame(height: 44)
-        if #available(iOS 26, *), !reduceTransparency {
-            label.glassEffect(.regular.tint(selected ? theme.palette.accent.opacity(0.26) : .clear).interactive(), in: Capsule())
-                .overlay { Capsule().strokeBorder(theme.palette.accent.opacity(selected ? 0.5 : 0.08), lineWidth: 1) }
+    @ViewBuilder private var statisticsContent: some View {
+        let totals = reviewData?.dailyTotals ?? [:]
+        let values = reviewData?.secondsByWork(during: interval) ?? [:]
+        let usesTreemap = section == .overview && kind != .works
+        let ranks = ListeningStatistics.ranking(visibleWorks, information: information, kind: kind, during: interval,
+                                                descending: usesTreemap || rankingDescending, secondsByWork: values)
+        let champion = kind == .actors && rankingDescending ? ranks.first
+            : ListeningStatistics.ranking(visibleWorks, information: information, kind: .actors,
+                                          during: interval, secondsByWork: values).first
+        if reviewData == nil {
+            ProgressView("汇总收听记录…").frame(maxWidth: .infinity)
         } else {
-            label
-                .background {
-                    if reduceTransparency { Capsule().fill(theme.palette.surface) }
-                    else { Capsule().fill(.ultraThinMaterial) }
-                    Capsule().fill(theme.palette.accent.opacity(selected ? 0.22 : 0.04))
-                }
-                .overlay { Capsule().strokeBorder(theme.palette.accent.opacity(selected ? 0.5 : 0.12), lineWidth: 1) }
+            if section == .statistics { championCard(champion) }
+            if section == .statistics {
+                ListeningReviewChart(dates: reviewTrendDates(period, at: selectedDate), totals: totals, monthly: period == .year,
+                                     selectedDate: $selectedDate, selectedPeriod: $period, showingDate: $showingTrendDatePicker)
+            } else {
+                ListeningReviewHeatmap(startingAt: $heatmapStart, endingAt: $heatmapEnd, totals: totals)
+            }
+            if section == .overview {
+                overviewMetrics(totals: totals, values: values)
+            } else {
+                reviewMetrics(totals: totals, values: values)
+            }
+            rankingCard(ranks)
         }
     }
 
     @ViewBuilder private func championCard(_ champion: ListeningRank?) -> some View {
-        if let champion, let work = visibleWorks.first(where: { champion.workIDs.contains($0.id) }) {
-            let periodSeconds = champion.seconds
-            Button {
-                // 点击时固定资料快照，避免导航过渡中反复解析并重建目的页。
-                championWork = work
-                showingChampion = true
-            } label: {
+        if let champion {
+            Button { selectedChampion = champion } label: {
                 ZStack(alignment: .topTrailing) {
                     LocalArtwork(url: champion.cover)
-                    LinearGradient(stops: [
-                        .init(color: .black.opacity(0.20), location: 0),
-                        .init(color: .clear, location: 0.4),
-                        .init(color: .black.opacity(0.18), location: 0.55),
-                        .init(color: .black.opacity(0.88), location: 1)
-                    ], startPoint: .top, endPoint: .bottom)
-                    Image(systemName: "crown.fill")
-                        .font(.system(size: 23, weight: .medium))
+                    LinearGradient(colors: [.black.opacity(0.08), .clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
+                    Image(systemName: "crown.fill").font(.system(size: 23, weight: .medium))
                         .foregroundStyle(Color(red: 1, green: 0.86, blue: 0.55))
-                        .padding(12)
-                        .background(.ultraThinMaterial.opacity(0.8), in: Circle())
-                        .padding(16)
-                }
-                .frame(height: 208).frame(maxWidth: .infinity)
-                .overlay(alignment: .bottomLeading) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(ListeningHistory.hoursMinutes(periodSeconds, compact: true))
-                            .font(.system(.title, design: .rounded).weight(.medium)).monospacedDigit()
-                            .lineLimit(1).minimumScaleFactor(0.6)
-                        Text(period == .all ? "累计收听" : "\(period.title)收听").font(.caption).foregroundStyle(theme.palette.secondaryText.opacity(0.8))
-                    }
-                    .foregroundStyle(theme.palette.primaryText.opacity(0.8))
-                    .padding(.horizontal, 14).padding(.vertical, 11)
-                    .background((theme == .day ? theme.palette.backgroundTop : theme.palette.surface)
-                        .opacity(reduceTransparency ? 1 : 0.62), in: RoundedRectangle(cornerRadius: 14))
-                    .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(theme.palette.border.opacity(0.4), lineWidth: 0.5) }
-                    .padding(16)
-                }
-                .homeGlass(radius: 22, artwork: true)
-                .clipShape(RoundedRectangle(cornerRadius: 22))
-                // 封面的裁切只限制显示；点击边界也必须限定在卡片内。
-                .contentShape(RoundedRectangle(cornerRadius: 22))
+                        .padding(12).background(.ultraThinMaterial.opacity(0.8), in: Circle()).padding(16)
+                }.frame(height: ReviewChampionCardLayout.height(for: typeSize)).frame(maxWidth: .infinity)
+                    .overlay(alignment: .bottomLeading) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("\(period.title)收冠 CV").font(.caption).foregroundStyle(theme.palette.secondaryText.opacity(0.8))
+                            Text(champion.name).font(.system(.title2, design: .serif).weight(.semibold)).lineLimit(2)
+                            Text("\(ListeningHistory.reviewDuration(champion.seconds, compact: true)) · \(champion.workIDs.count) 部")
+                                .font(.subheadline).monospacedDigit()
+                        }.foregroundStyle(theme.palette.primaryText.opacity(0.8))
+                            .padding(.horizontal, 14).padding(.vertical, 11)
+                            .background((theme == .day ? theme.palette.backgroundTop : theme.palette.surface)
+                                .opacity(reduceTransparency ? 1 : 0.62), in: RoundedRectangle(cornerRadius: 14))
+                            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(theme.palette.border.opacity(0.4), lineWidth: 0.5) }
+                            .padding(16)
+                    }.homeGlass(artwork: true).clipShape(RoundedRectangle(cornerRadius: 22))
+                    .contentShape(RoundedRectangle(cornerRadius: 22))
             }.buttonStyle(.plain)
-                .accessibilityLabel("\(period.title)收听最多：\(work.presentedTitle(showCode: showWorkCodes))，收听\(ListeningStatistics.time(periodSeconds))")
-                .accessibilityHint("打开作品资料")
+                .accessibilityLabel("\(period.title)收听最多的CV，\(champion.name)，\(ListeningHistory.reviewDuration(champion.seconds))，查看CV作品")
         } else {
-            ReviewEmptyChampionCard(
-                title: "等待收听冠军",
-                message: reviewData?.hasListened == true
-                    ? "这段时间还没有收听记录，换个周期看看吧。"
-                    : "第一段收听开始后，这里会自动展示你的收听冠军。",
-                symbol: "headphones")
+            ReviewEmptyChampionCard(title: "等待收冠 CV", message: "这段时间暂无CV收听排行。", symbol: "headphones")
         }
     }
 
-    private func reviewMetrics(totals: [String: Double], total: Double) -> some View {
+    private func overviewMetrics(totals: [String: Double], values: [UUID: Double]) -> some View {
+        let calendar = ListeningHistory.calendar
+        let today = calendar.startOfDay(for: Date())
+        let days = totals.filter { $0.value > 0 }.compactMap { ListeningHistory.date($0.key) }
+            .filter { $0 <= today }.sorted()
+        let first = ListeningHistory.date(firstListeningDate) ?? days.first
+        let elapsed = first.map { max(0, calendar.dateComponents([.day], from: $0, to: today).day ?? 0) }
+        let listened = values.filter { $0.value > 0 }
+        let cv = Set(listened.keys.flatMap { information[$0]?.names(for: .actors) ?? [] })
+        let datedTotal = totals.values.reduce(0, +)
+        let average = days.isEmpty ? 0 : datedTotal / Double(days.count)
+        let todaySeconds = totals[ListeningHistory.key(today), default: 0]
+        let previousDays = days.count - (todaySeconds > 0 ? 1 : 0)
+        let previousAverage = previousDays > 0 ? (datedTotal - todaySeconds) / Double(previousDays) : 0
+        let change = average - previousAverage
+        let comparison = previousDays == 0 ? "暂无昨日对比" : abs(change) < 60 ? "较昨日持平"
+            : "较昨日" + (change > 0 ? "增长" : "下降") + ListeningHistory.reviewDuration(abs(change), compact: true)
+        var longest = 0
+        var streak = 0
+        var previous: Date?
+        for day in days {
+            streak = previous.flatMap { calendar.dateComponents([.day], from: $0, to: day).day } == 1 ? streak + 1 : 1
+            longest = max(longest, streak)
+            previous = day
+        }
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 2), spacing: 10) {
+            ReviewDetailMetricCard("听歌时长", value: ListeningHistory.reviewDuration(values.values.reduce(0, +), compact: true),
+                           detail: elapsed.map { "距首次收听已\($0)天" } ?? "暂无首次收听日期")
+            ReviewDetailMetricCard("作品", value: "\(listened.count) 部", detail: "\(cv.count) 位CV")
+            ReviewDetailMetricCard("平均时长", value: ListeningHistory.reviewDuration(average, compact: true), detail: comparison)
+            ReviewDetailMetricCard("收听天数", value: "\(days.count) 天", detail: "最长连续收听\(longest)天")
+        }
+    }
+
+    private func reviewMetrics(totals: [String: Double], values: [UUID: Double]) -> some View {
+        let calendar = ListeningHistory.calendar
         let previous = ListeningHistory.interval(period, at: ListeningHistory.shifted(selectedDate, period: period, by: -1))
-        let previousTotal = period == .all ? 0 : ListeningStatistics.total(totals, during: previous)
-        let difference = total - previousTotal
-        let days = interval.map { ListeningHistory.elapsedDays($0) } ?? totals.values.filter { $0 > 0 }.count
-        let averageTotal = period == .all ? totals.values.reduce(0, +) : total
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
-            metric(period == .all ? "累计时长" : "总收听时长", value: ListeningHistory.hoursMinutes(total, compact: true), icon: "headphones")
-            if period == .all {
-                metric("收听天数", value: "\(days) 天", icon: "calendar")
-            } else {
-                metric("较\(period.previousTitle)", value: (difference > 0 ? "+" : (difference < 0 ? "−" : "")) + ListeningHistory.hoursMinutes(abs(difference), compact: true),
-                       icon: difference > 0 ? "arrow.up.right" : (difference < 0 ? "arrow.down.right" : "minus"))
-            }
-            metric(period == .all ? "记录日均" : "日均时长", value: ListeningHistory.hoursMinutes(days > 0 ? averageTotal / Double(days) : 0, compact: true), icon: "sun.horizon")
+        let previousTotal = ListeningStatistics.total(totals, during: previous)
+        let total = values.values.reduce(0, +)
+        let days = totals.compactMap { key, seconds -> Date? in
+            guard seconds > 0, let day = ListeningHistory.date(key), day <= Date(),
+                  interval.map({ day >= $0.start && day < $0.end }) == true else { return nil }
+            return day
+        }.sorted()
+        let elapsed = interval.map { ListeningHistory.elapsedDays($0) } ?? 0
+        let previousElapsed = previous.map { ListeningHistory.elapsedDays($0) } ?? 0
+        let average = elapsed > 0 ? total / Double(elapsed) : 0
+        let previousAverage = previousElapsed > 0 ? previousTotal / Double(previousElapsed) : 0
+        let listened = values.filter { $0.value > 0 }
+        let cv = Set(listened.keys.flatMap { information[$0]?.names(for: .actors) ?? [] })
+        var longest = 0
+        var streak = 0
+        var previousDay: Date?
+        for day in days {
+            streak = previousDay.flatMap { calendar.dateComponents([.day], from: $0, to: day).day } == 1 ? streak + 1 : 1
+            longest = max(longest, streak)
+            previousDay = day
         }
-    }
-
-    private func metric(_ title: String, value: String, icon: String) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: icon).font(.subheadline).foregroundStyle(theme.palette.accent)
-            Text(value).font(.system(.title3, design: .rounded).weight(.semibold)).monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.5)
-            Text(title).font(.caption2).foregroundStyle(theme.palette.secondaryText)
-                .lineLimit(1).minimumScaleFactor(0.7)
+        let previousTitle = period == .year ? "上年" : period.previousTitle
+        func comparison(_ difference: Double) -> String {
+            if difference == 0 { return "比\(previousTitle)持平" }
+            return "比\(previousTitle)" + (difference > 0 ? "多" : "少") + ListeningHistory.reviewDuration(abs(difference), compact: true)
         }
-        .padding(8).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .aspectRatio(1, contentMode: .fit).homeGlass(radius: 16)
-        .accessibilityElement(children: .combine)
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 2), spacing: 10) {
+            ReviewDetailMetricCard("听歌时长", value: ListeningHistory.reviewDuration(total, compact: true), detail: comparison(total - previousTotal))
+            ReviewDetailMetricCard("收听天数", value: "\(days.count) 天", detail: "最长连续收听\(longest)天")
+            ReviewDetailMetricCard("作品", value: "\(listened.count) 部", detail: "\(cv.count) 位CV")
+            ReviewDetailMetricCard("平均时长", value: ListeningHistory.reviewDuration(average, compact: true), detail: comparison(average - previousAverage))
+        }
     }
 
     private var rankingOrderButton: some View {
@@ -314,29 +286,40 @@ struct ListeningStatisticsView: View {
     private func rankingCard(_ rankings: [ListeningRank]) -> some View {
         // 在行闭包外汇总一次，避免每行读取 count 时重新遍历全库音轨。
         // 榜单只展示排名；详情入口仅保留冠军卡。
-        let entries = Array(rankings.prefix(8))
+        let entries = Array(rankings.prefix(10))
         let lastIndex = entries.count - 1
-        return HomeSection(title: "收听排行", showsFlowers: false, accessory: { rankingOrderButton }) {
+        let usesTreemap = section == .overview && kind != .works
+        return HomeSection(title: "收听排行", showsFlowers: false, titleStyle: .headline, compactHeading: true, accessory: {
+            if !usesTreemap { rankingOrderButton }
+        }) {
             VStack(spacing: HomeSectionMetrics.spacing) {
                 Picker("榜单分类", selection: $kind) {
-                    Text("作品").tag(RankingKind.works)
-                    Text("社团").tag(RankingKind.circles)
                     Text("CV").tag(RankingKind.actors)
+                    Text("社团").tag(RankingKind.circles)
+                    Text("作品").tag(RankingKind.works)
                 }.pickerStyle(.segmented)
                 VStack(spacing: 12) {
                     if entries.isEmpty {
                         Text(kind == .works ? "暂无作品收听排行" : "暂无\(kind == .actors ? "CV" : "社团")收听排行")
                             .font(.subheadline).foregroundStyle(theme.palette.secondaryText)
                             .frame(maxWidth: .infinity).padding(.vertical, 24)
+                    } else if usesTreemap {
+                        ReviewContributorTreemap(entries: entries.map { entry in
+                            .init(id: entry.id, name: entry.name, cover: entry.cover, value: entry.seconds,
+                                  valueLabel: ListeningHistory.reviewDuration(entry.seconds, compact: true))
+                        }, kind: kind == .actors ? .cv : .circle, metric: "累计收听时长")
+                        .id(kind)
                     } else {
                         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                            let code = entry.workIDs.first.flatMap { workCodes[$0] }
+                            let name = showWorkCodes && kind == .works ? code ?? entry.name : entry.name
                             HStack(spacing: 12) {
                                 HomeRankNumber(position: index + 1)
                                 LocalArtwork(url: entry.cover, maximumPixels: 192).frame(width: 64, height: 48)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                                 VStack(alignment: .leading, spacing: 5) {
-                                    Text(entry.name).font(.subheadline.weight(.semibold)).lineLimit(2)
-                                    Text(ListeningStatistics.time(entry.seconds)).font(.caption).foregroundStyle(theme.palette.secondaryText)
+                                    Text(name).font(.subheadline.weight(.semibold)).lineLimit(2)
+                                    Text(ListeningHistory.reviewDuration(entry.seconds)).font(.caption).foregroundStyle(theme.palette.secondaryText)
                                 }
                                 Spacer(minLength: 0)
                             }.padding(.vertical, 5)
@@ -349,33 +332,4 @@ struct ListeningStatisticsView: View {
         }
     }
 
-    private var dateTitle: String {
-        let calendar = ListeningHistory.calendar
-        let year = calendar.component(.year, from: selectedDate)
-        let month = calendar.component(.month, from: selectedDate)
-        return switch period {
-        case .day: monthDay(selectedDate)
-        case .week:
-            if let interval { monthDay(interval.start) + " — " + monthDay(interval.end.addingTimeInterval(-1)) }
-            else { "本周" }
-        case .month: "\(year)年\(month)月"
-        case .year: "\(year)年"
-        case .all: "\(year)年" + monthDay(selectedDate)
-        }
-    }
-    private func monthDay(_ date: Date) -> String {
-        let calendar = ListeningHistory.calendar
-        return "\(calendar.component(.month, from: date))月\(calendar.component(.day, from: date))日"
-    }
-    private var trendEndDate: Date {
-        guard period == .month || period == .year, let interval else { return selectedDate }
-        return min(Date(), interval.end.addingTimeInterval(-1))
-    }
-    private var canMoveForward: Bool {
-        let next = ListeningHistory.shifted(selectedDate, period: period, by: 1)
-        return (ListeningHistory.interval(period, at: next)?.start ?? next) <= Date()
-    }
-    private func shiftDate(_ offset: Int) {
-        selectedDate = min(Date(), ListeningHistory.shifted(selectedDate, period: period, by: offset))
-    }
 }

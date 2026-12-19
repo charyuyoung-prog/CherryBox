@@ -23,7 +23,7 @@ enum LibraryStore {
         let library = try WorkFiles.privateLibraryURL()
         let database = library.appendingPathComponent("Database", isDirectory: true)
         try manager.createDirectory(at: database, withIntermediateDirectories: true)
-        let schema = Schema([Work.self, Track.self, WorkList.self, WorkListItem.self, TrackCollection.self, TrackCollectionItem.self, PickProfile.self, PickTagLibraryRecord.self])
+        let schema = Schema([Work.self, Track.self, WorkList.self, WorkListItem.self, TrackCollection.self, TrackCollectionItem.self, PickProfile.self, PickTagLibraryRecord.self, DLsiteWatchRecord.self, DLsiteWatchFolder.self, DLsiteWatchTag.self, DLsiteWatchBudget.self, DLsiteCreatorSubscription.self, DLsiteEditionSubscription.self])
         let configuration = ModelConfiguration(
             "CherryPlay",
             schema: schema,
@@ -106,7 +106,10 @@ enum LibraryStore {
             try Task.checkCancellation()
         }
         archivedDocuments = try await WorkDocumentStore.archiveImages(descriptionImages, owner: work.id)
-        if !archivedDocuments.isEmpty { archive.documentImages = archivedDocuments }
+        if !archivedDocuments.isEmpty {
+            archive.documentImages = archivedDocuments
+            archive.dlsiteDocumentImagePaths = archivedDocuments.keys.sorted()
+        }
         var audioPresentation: WorkPresentation?
         if !audioURLs.isEmpty, let directory = createdDirectory {
             let scope = WorkMetadataArchive.read(work.overviewArchive)

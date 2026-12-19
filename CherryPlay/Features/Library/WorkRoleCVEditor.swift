@@ -116,7 +116,7 @@ struct WorkRoleCVEditor: View {
             .font(.subheadline).scrollContentBackground(.hidden).background { AppAtmosphere() }
             .foregroundStyle(theme.palette.primaryText)
             .tint(theme.palette.accent)
-            .navigationTitle("角色 CV 对应").navigationBarTitleDisplayMode(.inline)
+            .styledNavigationTitle("角色 CV 对应")
             .onAppear {
                 if expectedManualIDs == nil {
                     expectedManualIDs = Set(WorkRoleCVStore.manualRoles(for: work, overview: overview, profiles: profiles).map(\.id))
