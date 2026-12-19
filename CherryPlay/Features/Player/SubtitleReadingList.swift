@@ -88,6 +88,7 @@ struct SubtitleReadingList: UIViewRepresentable {
     var inline = false
     var alignment: NSTextAlignment = .left
     var singleCaption = false
+    var centersCueAtFocus = false
     var threeSegments = false
     var coveredBottom: CGFloat = 0
     var singleTopInset: CGFloat = 0
@@ -292,6 +293,7 @@ struct SubtitleReadingList: UIViewRepresentable {
                 || (next.singleCaption && previousSize.height != next.size.height)
             let geometryChanged = metricsChanged || previousSize.height != next.size.height
                 || previousAnchor != next.anchor || input.topAlignedFocus != next.topAlignedFocus
+                || input.centersCueAtFocus != next.centersCueAtFocus
                 || input.singleCaptionBottomY != next.singleCaptionBottomY
             let forced = documentChanged || lastTrackID != next.trackID || lastSeekRevision != next.seekRevision
             let resumed = next.followsPlayback && !wasFollowing
@@ -374,7 +376,7 @@ struct SubtitleReadingList: UIViewRepresentable {
                 let rect = table.rectForRow(at: IndexPath(row: row, section: 0))
                 // 默认样式将文字中心对齐阅读位置，留白不计入文字高度。
                 let gap = row == heights.count - 1 ? 0 : next.cueSpacing
-                let cueAnchor = next.inline || next.singleCaption ? 0.5 : next.anchor
+                let cueAnchor = next.inline || next.singleCaption || next.centersCueAtFocus ? 0.5 : next.anchor
                 let desired = next.topAlignedFocus ? rect.minY - 12
                     : rect.minY + (rect.height - gap) * cueAnchor - next.size.height * next.anchor
                 let maximum = max(0, table.contentSize.height-next.size.height)

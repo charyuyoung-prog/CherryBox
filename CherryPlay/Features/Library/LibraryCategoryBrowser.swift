@@ -11,6 +11,7 @@ struct LibraryCategoryBrowser: View {
     var sort: LibrarySort = .title
     var descending = false
     var informationRevision: UInt64 = 0
+    let coverSeed: UInt64
     var randomSeed: UInt64 = 42
     var dateRange = RosterDateRange()
     var onPageChange: () -> Void = {}
@@ -21,7 +22,6 @@ struct LibraryCategoryBrowser: View {
     @State private var currentPage = 1
     @State private var preparedListening = PreparedListening()
     @State private var folderCovers = ObservedPreparation([LibraryCategoryFilter: [URL]]())
-    @State private var coverSeed: UInt64 = .random(in: .min ... .max)
     private struct CoverInput: Equatable {
         let ids: [PersistentIdentifier]
         let category: LibraryCategory

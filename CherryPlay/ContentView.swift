@@ -49,13 +49,15 @@ struct ContentView: View {
     private var hasMiniPlayer: Bool {
         player.currentTrack != nil && (player.isPlaying || player.currentTime < player.duration)
     }
-    private var compactBottomBar: Bool { bottomBarCollapsed && hasMiniPlayer && selectedTab != Self.playerPage }
+    private var showsPlayer: Bool { selectedTab == Self.playerPage }
+    private var underlyingTab: Int { showsPlayer ? previousTab : selectedTab }
+    private var compactBottomBar: Bool { bottomBarCollapsed && hasMiniPlayer }
     private var bottomBarClearance: CGFloat { hasMiniPlayer ? 124 : 68 }
     @State private var tabReselectionRequest = 0
 
     @ViewBuilder private var bottomBar: some View {
-        if selectedTab != Self.playerPage && !keyboardVisible && !playbackInputActive {
-            BottomPlaybackBar(selectedTab: selectedTab, compact: compactBottomBar,
+        if !keyboardVisible && !playbackInputActive {
+            BottomPlaybackBar(selectedTab: underlyingTab, compact: compactBottomBar,
                               hasMiniPlayer: hasMiniPlayer, cardExpanded: playbackCardExpanded,
                               expandCard: { setPlaybackCardExpanded(true) },
                               openPlayer: { changeTab(to: Self.playerPage) },
@@ -66,7 +68,7 @@ struct ContentView: View {
 
     private var playbackCard: some View {
         Group {
-            if playbackCardExpanded, hasMiniPlayer, selectedTab != Self.playerPage,
+            if playbackCardExpanded, hasMiniPlayer,
                !keyboardVisible, !playbackInputActive, let track = player.currentTrack {
                 ExpandedPlaybackCard(track: track, openPlayer: { changeTab(to: Self.playerPage) },
                                      collapse: { setPlaybackCardExpanded(false) })
@@ -127,10 +129,12 @@ struct ContentView: View {
     }
 
     private func applyTab(_ tab: Int, openingWorkID: UUID? = nil) {
-        withTransaction(playerPopupTransaction) {
+        let transaction = showsPlayer ? Transaction(animation: nil) : playerPopupTransaction
+        withTransaction(transaction) {
             if let openingWorkID { openWorkRoute(openingWorkID) }
             if tab == Self.playerPage {
                 previousTab = selectedTab
+            } else if showsPlayer {
                 bottomBarCollapsed = false
             }
             selectedTab = tab
@@ -148,7 +152,7 @@ struct ContentView: View {
     }
 
     private var tabs: some View {
-        TabView(selection: Binding(get: { selectedTab == Self.playerPage ? previousTab : selectedTab },
+        TabView(selection: Binding(get: { underlyingTab },
                                    set: { changeTab(to: $0) })) {
             ListeningTrailView()
                 .toolbar(.hidden, for: .tabBar)
@@ -181,7 +185,7 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var playerPage: some View {
-        if selectedTab == Self.playerPage {
+        if showsPlayer {
             PlayerView(openStory: { changeTab(to: 1, openingWorkID: $0) }) { changeTab(to: previousTab) }
             .background {
                 PlayerOrientationActivation { scene in
@@ -189,6 +193,8 @@ struct ContentView: View {
                     AppOrientation.update(playerVisible: true, in: scene)
                 }.frame(width: 0, height: 0)
             }
+            .environment(\.playbackContentClearance, 0)
+            .transition(reducePlaybackCardMotion ? .identity : .asymmetric(insertion: .identity, removal: .opacity))
         }
     }
 
@@ -205,10 +211,6 @@ struct ContentView: View {
         let tags = tagCache.read(definitions: tagLibraries.first?.definitions, order: tagLibraries.first?.tagOrder,
                                  deleted: tagLibraries.first?.deletedTagIDs, categories: tagLibraries.first?.categoryTexts)
         return tabs
-        .opacity(selectedTab == Self.playerPage ? 0 : 1)
-        .accessibilityHidden(selectedTab == Self.playerPage)
-        .allowsHitTesting(selectedTab != Self.playerPage)
-        .overlay { playerPage }
         .toolbar(.hidden, for: .tabBar)
         .onPreferenceChange(BoxPickDinderVisible.self) { dinderVisible = $0 }
         .overlay(alignment: .bottom) {
@@ -221,7 +223,7 @@ struct ContentView: View {
             if !dinderVisible { playbackCard }
         }
         .overlay(alignment: .bottomTrailing) {
-            if showsFloatingTools, selectedTab != Self.playerPage, !keyboardVisible, !playbackInputActive, !dinderVisible {
+            if showsFloatingTools, !keyboardVisible, !playbackInputActive, !dinderVisible {
                 FloatingDisplayTools(appearance: appearanceSelection,
                                      bottomClearance: bottomBarClearance + 8,
                                      playbackCardClearance: playbackCardExpanded && hasMiniPlayer ? expandedPlaybackClearance : 0)
@@ -229,6 +231,12 @@ struct ContentView: View {
             }
         }
         .simultaneousGesture(collapseGesture)
+        .accessibilityHidden(showsPlayer)
+        .allowsHitTesting(!showsPlayer)
+        .overlay {
+            playerPage
+                .animation(reducePlaybackCardMotion ? nil : .easeInOut(duration: 0.20), value: showsPlayer)
+        }
         .background(theme.palette.backgroundBottom.ignoresSafeArea())
         .background { ThemeWindowBackground(color: theme.palette.backgroundBottom, appearance: appearance).frame(width: 0, height: 0) }
         .animation(nil, value: appearance)
@@ -242,7 +250,7 @@ struct ContentView: View {
                 }
             }.frame(width: 0, height: 0)
         }
-        .environment(\.playbackContentClearance, selectedTab == Self.playerPage ? 0 : bottomBarClearance)
+        .environment(\.playbackContentClearance, bottomBarClearance)
         .environment(\.setPlaybackInputActive, { playbackInputActive = $0 })
         .environment(\.appTheme, theme)
         .environment(\.purchaseUnit, PurchaseUnit(code: purchaseUnitCode))

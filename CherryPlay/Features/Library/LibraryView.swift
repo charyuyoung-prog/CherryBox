@@ -12,8 +12,10 @@ struct LibraryView: View {
     @State private var navigation = LibraryNavigation()
     @Environment(LibraryNavigation.self) private var parentNavigation: LibraryNavigation?
     @State private var category: LibraryTab = .works
+    @State private var categoryCoverSeed: UInt64 = .random(in: .min ... .max)
     @AppStorage(BrowsePageSettings.key) private var itemsPerPage = 12
     @Environment(\.appTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.purchaseUnit) private var purchaseUnit
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
@@ -383,18 +385,12 @@ struct LibraryView: View {
             }
         }
         .onChange(of: categoryShowsCharacters) { quickPlayback.cancelQuickPlayback() }
-        .onChange(of: category) {
-            if category != .works && audioFilter == .withoutCharacters { audioFilter = .all }
-            quickPlayback.cancelQuickPlayback()
-            dateRange = RosterDateRange(); showingDateFilter = false
-            currentPage = 1
-        }
         .onChange(of: rosterSort) { rosterDescending = rosterSort.defaultDescending; dateRange = RosterDateRange() }
         .onChange(of: openRosterRequest, initial: true) {
             guard categoryFilter == nil, openRosterRequest > 0 else { return }
             if showingPick { setPickPresented(false) }
             navigation.popToRoot()
-            category = openRosterCategory
+            selectCategory(openRosterCategory)
             searchQueries.removeAll(); expandedSearches.removeAll()
             rosterTags.removeAll(); currentPage = 1
         }
@@ -441,7 +437,7 @@ struct LibraryView: View {
         return browserUpdates(eligible: eligible, page: page, countText: countText, favoriteIDs: favoriteIDs)
         .prepareObserved(trackSearchIndex, input: searchWorkIDs, producer: prepareTrackSearch)
         .workImportFlow(isPresented: $showingFileImporter) { work in
-            category = .works
+            selectCategory(.works)
             searchQueries[.works] = ""
             currentPage = 1
             importedWork = work
@@ -478,65 +474,84 @@ struct LibraryView: View {
                     }
                     if showingSearch { searchField.padding(.top, 8) }
                     Color.clear.frame(height: 0).id("libraryTop")
-                    if categoryFilter == nil && category != .characters {
-                        controls(countText: countText).padding(.vertical, AppLayout.browserControlsSpacing)
-                    } else if !categoryShowsCharacters && (categoryFilter != nil || category != .characters) {
-                        controls(countText: countText).padding(.bottom, 10)
-                    }
-                    if showsCharacterCards {
-                        PickCatalogView(preparedCatalog: PreparedPickCatalog(entries: automaticPeople, sources: sources,
-                                                                             loading: !informationLoaded || !peopleLoaded, unreadable: unreadableSources),
-                                        sharedPeople: preparedPeople, onQuickPlay: beginQuickPlayback, query: query,
-                                        rosterMode: rosterMode, dateRange: dateRange, onDateFilter: { showingDateFilter = true }, workInformation: information,
-                                        workScopeIDs: categoryShowsCharacters ? Set(authorWorks.map(\.id)) : nil,
-                                        roleCVFilter: categoryShowsCharacters && categoryFilter?.category == .actors && categoryFilter?.isUnassigned == false ? categoryFilter?.name : nil,
-                                        favoritesOnly: rosterFavoritesOnly,
-                                        favoriteFilter: $rosterFavoritesOnly,
-                                        rosterTags: $rosterTags, rosterSort: $rosterSort, rosterDescending: $rosterDescending,
-                                        randomSeed: rosterRandomSeed, audioFilter: audioFilter,
-                                        audioMatchingWorkIDs: audioFilter == .all ? nil : Set(works.filter { matchesAudio($0) }.map(\.id)),
-                                        onPageChange: { proxy.scrollTo("libraryTop", anchor: .top) })
-                            .padding(.top, AppLayout.browserControlsSpacing)
-                    } else if works.isEmpty {
-                        ContentUnavailableView {
-                            Label("还没有作品", systemImage: "square.grid.2x2")
-                                .foregroundStyle(theme.palette.primaryText)
-                        } description: {
-                            Text(categoryFilter == nil && category == .works
-                                 ? "点击右上角加号添加作品。"
-                                 : "前往「作品」页或「设定 → 数据存储与备份 → 添加作品」。")
-                                .foregroundStyle(theme.palette.secondaryText)
-                        }
-                    } else if !informationLoaded || (supportsRoleSearch && !peopleLoaded && !query.isEmpty)
-                        || (audioFilter.checksLocalAudio && localAudioMatches?.request != localAudioRequest)
-                        || (filtersWithoutCharacters && (!peopleLoaded || !preparedPeople.ready)) {
-                        ProgressView("正在读取本地资料…").frame(maxWidth: .infinity).padding(.vertical, 32)
-                    } else if eligible.isEmpty && (rosterFavoritesOnly || audioFilter != .all) {
-                        ContentUnavailableView("没有符合条件的作品", systemImage: "line.3.horizontal.decrease",
-                            description: Text("试试调整作品或最爱人物筛选。"))
-                    } else if !showingWorks {
-                        LibraryCategoryBrowser(category: librarySection, works: eligible, information: information,
-                                               query: query, mode: mode, sort: indexSort, descending: indexDescending,
-                                               informationRevision: informationRevision,
-                                               randomSeed: libraryRandomSeed, dateRange: dateRange,
-                                               onPageChange: { proxy.scrollTo("libraryTop", anchor: .top) })
-                            .padding(.top, 0)
-                    } else if page.items.isEmpty {
-                        if !workFieldRequest.needle.isEmpty, fieldMatches?.request != workFieldRequest {
-                            ProgressView("正在搜索作品资料…").frame(maxWidth: .infinity).padding(.vertical, 32)
-                        } else {
-                            ContentUnavailableView.search(text: query)
-                        }
-                    } else {
-                        workPage(page.items)
-                        pager(page)
+                    ZStack(alignment: .topLeading) {
+                        categoryContent(eligible: eligible, page: page, countText: countText, proxy: proxy)
+                            .browsePageTransition(page: categoryFilter == nil ? currentPage : 1) {}
+                            .id(category)
+                            .transition(reduceMotion ? .identity : .opacity)
                     }
                 }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: category)
                 .padding(.horizontal, 20).padding(.top, categoryFilter == nil ? 16 : 8).padding(.bottom, 24)
                 .frame(maxWidth: 760).frame(maxWidth: .infinity).playbackContentPadding()
             }
-            .browsePageTransition(page: currentPage) { proxy.scrollTo("libraryTop", anchor: .top) }
+            .onChange(of: currentPage) {
+                guard categoryFilter == nil else { return }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
+                    proxy.scrollTo("libraryTop", anchor: .top)
+                }
+            }
+            .browsePageTransition(page: categoryFilter == nil ? 1 : currentPage) { proxy.scrollTo("libraryTop", anchor: .top) }
         }
+    }
+
+    private func categoryContent(eligible: [Work], page: BrowsePage<Work>, countText: String, proxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if categoryFilter == nil && category != .characters {
+                controls(countText: countText).padding(.vertical, AppLayout.browserControlsSpacing)
+            } else if !categoryShowsCharacters && (categoryFilter != nil || category != .characters) {
+                controls(countText: countText).padding(.bottom, 10)
+            }
+            if showsCharacterCards {
+                PickCatalogView(preparedCatalog: PreparedPickCatalog(entries: automaticPeople, sources: sources,
+                                                                     loading: !informationLoaded || !peopleLoaded, unreadable: unreadableSources),
+                                sharedPeople: preparedPeople, onQuickPlay: beginQuickPlayback, query: query,
+                                rosterMode: rosterMode, dateRange: dateRange, onDateFilter: { showingDateFilter = true }, workInformation: information,
+                                workScopeIDs: categoryShowsCharacters ? Set(authorWorks.map(\.id)) : nil,
+                                roleCVFilter: categoryShowsCharacters && categoryFilter?.category == .actors && categoryFilter?.isUnassigned == false ? categoryFilter?.name : nil,
+                                favoritesOnly: rosterFavoritesOnly,
+                                favoriteFilter: $rosterFavoritesOnly,
+                                rosterTags: $rosterTags, rosterSort: $rosterSort, rosterDescending: $rosterDescending,
+                                randomSeed: rosterRandomSeed, audioFilter: audioFilter,
+                                audioMatchingWorkIDs: audioFilter == .all ? nil : Set(works.filter { matchesAudio($0) }.map(\.id)),
+                                onPageChange: { proxy.scrollTo("libraryTop", anchor: .top) })
+                    .padding(.top, AppLayout.browserControlsSpacing)
+            } else if works.isEmpty {
+                ContentUnavailableView {
+                    Label("还没有作品", systemImage: "square.grid.2x2")
+                        .foregroundStyle(theme.palette.primaryText)
+                } description: {
+                    Text(categoryFilter == nil && category == .works
+                         ? "点击右上角加号添加作品。"
+                         : "前往「作品」页或「设定 → 数据存储与备份 → 添加作品」。")
+                        .foregroundStyle(theme.palette.secondaryText)
+                }
+            } else if !informationLoaded || (supportsRoleSearch && !peopleLoaded && !query.isEmpty)
+                || (audioFilter.checksLocalAudio && localAudioMatches?.request != localAudioRequest)
+                || (filtersWithoutCharacters && (!peopleLoaded || !preparedPeople.ready)) {
+                ProgressView("正在读取本地资料…").frame(maxWidth: .infinity).padding(.vertical, 32)
+            } else if eligible.isEmpty && (rosterFavoritesOnly || audioFilter != .all) {
+                ContentUnavailableView("没有符合条件的作品", systemImage: "line.3.horizontal.decrease",
+                    description: Text("试试调整作品或最爱人物筛选。"))
+            } else if !showingWorks {
+                LibraryCategoryBrowser(category: librarySection, works: eligible, information: information,
+                                       query: query, mode: mode, sort: indexSort, descending: indexDescending,
+                                       informationRevision: informationRevision, coverSeed: categoryCoverSeed,
+                                       randomSeed: libraryRandomSeed, dateRange: dateRange,
+                                       onPageChange: { proxy.scrollTo("libraryTop", anchor: .top) })
+                    .padding(.top, 0)
+            } else if page.items.isEmpty {
+                if !workFieldRequest.needle.isEmpty, fieldMatches?.request != workFieldRequest {
+                    ProgressView("正在搜索作品资料…").frame(maxWidth: .infinity).padding(.vertical, 32)
+                } else {
+                    ContentUnavailableView.search(text: query)
+                }
+            } else {
+                workPage(page.items)
+                pager(page)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func beginQuickPlayback(_ ids: [UUID]) {
@@ -651,10 +666,22 @@ struct LibraryView: View {
         }
     }
 
+    private func selectCategory(_ option: LibraryTab) {
+        guard category != option else { return }
+        if option != .works && audioFilter == .withoutCharacters { audioFilter = .all }
+        quickPlayback.cancelQuickPlayback()
+        dateRange = RosterDateRange()
+        showingDateFilter = false
+        currentPage = 1
+        category = option
+    }
+
     private var primaryCategories: some View {
         HStack(spacing: 4) {
             ForEach(LibraryTab.allCases) { option in
-                Button { category = option } label: {
+                Button {
+                    selectCategory(option)
+                } label: {
                     Text(option.title)
                         .font(.system(.headline, design: .serif).weight(category == option ? .semibold : .medium))
                         .foregroundStyle(category == option ? theme.palette.surface : theme.palette.secondaryText)

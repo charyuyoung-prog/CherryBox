@@ -13,6 +13,7 @@ struct CollectionsView: View {
     @AppStorage(BrowsePageSettings.key) private var itemsPerPage = 12
     @Environment(\.modelContext) private var context
     @Environment(\.appTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query private var workLists: [WorkList]
     @Query private var trackCollections: [TrackCollection]
     @AppStorage("collections.kind") private var kind: CollectionSection = .works
@@ -57,7 +58,6 @@ struct CollectionsView: View {
         return LibraryNavigationStack {
             ScrollViewReader { proxy in
                 collectionContent(proxy: proxy, folders: folders, ordered: ordered, page: page)
-                    .browsePageTransition(page: currentPage) { proxy.scrollTo("collectionsTop", anchor: .top) }
             }
             .background { HomeAtmosphere() }
             .foregroundStyle(theme.palette.primaryText)
@@ -107,7 +107,6 @@ struct CollectionsView: View {
                 if UserDefaults.standard.string(forKey: "collections.kind") == "pick" { kind = .works }
                 if sort == .frequent { sort = .updated }
             }
-            .onChange(of: kind) { query = ""; currentPage = 1 }
             .onChange(of: itemsPerPage) { currentPage = 1 }
             .onChange(of: query) { currentPage = 1 }
             .onChange(of: descending) { currentPage = 1 }
@@ -122,40 +121,58 @@ struct CollectionsView: View {
     }
 
     private func collectionContent(proxy: ScrollViewProxy, folders: [Folder], ordered: [Folder], page: BrowsePage<Folder>) -> some View {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    heading
-                    categories.padding(.top, AppLayout.browserRowSpacing)
-                    if showingSearch { searchField.padding(.top, 8) }
-                    Color.clear.frame(height: 0).id("collectionsTop")
-                    if kind == .recent {
-                        RecentPlaybackView(query: query, onPageChange: { proxy.scrollTo("collectionsTop", anchor: .top) }).padding(.top, AppLayout.browserSecondarySpacing)
-                    } else {
-                        controls(count: ordered.count, hasFolders: !folders.isEmpty).padding(.vertical, AppLayout.browserControlsSpacing)
-                        if folders.isEmpty {
-                            ContentUnavailableView("还没有\(kind.title)", systemImage: kind.symbol,
-                                description: Text("点击右上角 ＋，新建我的\(kind.title)。"))
-                        } else if ordered.isEmpty {
-                            ContentUnavailableView.search(text: query)
-                        } else if mode == .list {
-                            LazyVStack(spacing: AppLayout.workListSpacing) {
-                                ForEach(page.items) { folder in
-                                    folderLink(folder)
-                                }
-                            }
-                        } else {
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
-                                                     count: mode == .compact ? 3 : 2), alignment: .leading, spacing: 16) {
-                                ForEach(page.items) { folderLink($0) }
-                            }
-                        }
-                        BrowsePager(page: $currentPage, count: page.count)
-                    }
-                }.padding(.horizontal, AppLayout.pageHorizontalInset).padding(.top, 16).padding(.bottom, 24)
-                    .frame(maxWidth: 760).frame(maxWidth: .infinity).playbackContentPadding()
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                heading
+                categories.padding(.top, AppLayout.browserRowSpacing)
+                if showingSearch { searchField.padding(.top, 8) }
+                Color.clear.frame(height: 0).id("collectionsTop")
+                ZStack(alignment: .topLeading) {
+                    sectionContent(proxy: proxy, folders: folders, ordered: ordered, page: page)
+                        .browsePageTransition(page: currentPage) {}
+                        .id(kind)
+                        .transition(reduceMotion ? .identity : .opacity)
+                }
             }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: kind)
+                .padding(.horizontal, AppLayout.pageHorizontalInset).padding(.top, 16).padding(.bottom, 24)
+                .frame(maxWidth: 760).frame(maxWidth: .infinity).playbackContentPadding()
+        }
+        .onChange(of: currentPage) {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
+                proxy.scrollTo("collectionsTop", anchor: .top)
+            }
+        }
     }
 
+    private func sectionContent(proxy: ScrollViewProxy, folders: [Folder], ordered: [Folder], page: BrowsePage<Folder>) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if kind == .recent {
+                RecentPlaybackView(query: query, onPageChange: { proxy.scrollTo("collectionsTop", anchor: .top) }).padding(.top, AppLayout.browserSecondarySpacing)
+            } else {
+                controls(count: ordered.count, hasFolders: !folders.isEmpty).padding(.vertical, AppLayout.browserControlsSpacing)
+                if folders.isEmpty {
+                    ContentUnavailableView("还没有\(kind.title)", systemImage: kind.symbol,
+                        description: Text("点击右上角 ＋，新建我的\(kind.title)。"))
+                } else if ordered.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                } else if mode == .list {
+                    LazyVStack(spacing: AppLayout.workListSpacing) {
+                        ForEach(page.items) { folder in
+                            folderLink(folder)
+                        }
+                    }
+                } else {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
+                                             count: mode == .compact ? 3 : 2), alignment: .leading, spacing: 16) {
+                        ForEach(page.items) { folderLink($0) }
+                    }
+                }
+                BrowsePager(page: $currentPage, count: page.count)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
     private struct CoverRequest: Equatable {
         let folderID: UUID
@@ -219,7 +236,12 @@ struct CollectionsView: View {
         HStack(spacing: 4) {
             ForEach(CollectionSection.allCases) { option in
                 let label = option == .works ? "作品" : (option == .tracks ? "音轨" : option.title)
-                Button { kind = option } label: {
+                Button {
+                    guard kind != option else { return }
+                    query = ""
+                    currentPage = 1
+                    kind = option
+                } label: {
                     Text(label)
                         .font(.system(.headline, design: .serif).weight(kind == option ? .semibold : .medium))
                         .foregroundStyle(kind == option ? theme.palette.surface : theme.palette.secondaryText)

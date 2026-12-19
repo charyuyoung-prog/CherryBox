@@ -15,6 +15,7 @@ struct FullScreenSubtitles: View {
     var fontSizeOverride: CGFloat? = nil
     var horizontalInset: CGFloat? = nil
     var focusY: CGFloat? = nil
+    var centersCueAtFocus = false
     var readingAnchorOverride: CGFloat? = nil
     var locatorBottomInset: CGFloat = 0
     var singleTopInset: CGFloat = 0
@@ -56,7 +57,7 @@ struct FullScreenSubtitles: View {
                         leadingInset: horizontalInset ?? (landscape ? 16 : 8),
                         anchor: (focusY ?? inlineFocusY).map { min(0.95, max(0.05, $0 / max(1, size.height))) } ?? readingAnchor,
                         inline: inline, alignment: captionAlignment ?? (inline ? (landscape ? .justified : .center) : .left),
-                        singleCaption: singleCaption, threeSegments: threeSegments, coveredBottom: coveredBottom, singleTopInset: singleTopInset, topAlignedFocus: topAlignedFocus,
+                        singleCaption: singleCaption, centersCueAtFocus: centersCueAtFocus, threeSegments: threeSegments, coveredBottom: coveredBottom, singleTopInset: singleTopInset, topAlignedFocus: topAlignedFocus,
                         usesSoftSubtitleGlow: usesDefaultPlayerStyling || usesSoftSubtitleGlow,
                         stabilizesBrowseOpacity: topAlignedFocus || usesSoftSubtitleGlow,
                         inactiveTextOpacityScale: inactiveTextOpacityScale, tracksBrowseFocus: tracksBrowseFocus,

@@ -162,7 +162,7 @@ struct PlayerView: View {
     @State private var normalControlsVisible = true
     @State private var subtitleControlsVisible = true
     @AppStorage("player.fullScreenControlsCanHide") private var fullScreenControlsCanHide = true
-    @AppStorage("player.subtitleCLandscapeTitleHidden") private var subtitleCLandscapeTitleHidden = false
+    @AppStorage("player.subtitleCLandscapeTitleHidden") private var subtitleCTitleHidden = false
     @State private var panel: PlayerPanel?
     @State private var workPanel: PlayerWorkPanel?
     @State private var readingDocument: URL?
@@ -239,11 +239,18 @@ struct PlayerView: View {
         .background { playerPagingBackground }
         .environment(\.usesNeutralPlayerControls, coverToolbarInk != nil)
         .environment(\.usesThemeColorsForSubtitleGlow, coverColors.isEmpty)
+        .opacity(isReadyToPresent ? 1 : 0)
+        .allowsHitTesting(isReadyToPresent)
+        .accessibilityHidden(!isReadyToPresent)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.20), value: isReadyToPresent)
         .task(id: coverColorSource) {
-            guard let source = coverColorSource else { return }
-            let colors = await BoxPickArtworkGlass.spatialColors(source.url)
+            if let source = coverColorSource {
+                let colors = await BoxPickArtworkGlass.spatialColors(source.url)
+                guard !Task.isCancelled, source == coverColorSource else { return }
+                loadedCoverColors = (source, colors)
+            }
             guard !Task.isCancelled else { return }
-            loadedCoverColors = (source, colors)
+            isReadyToPresent = true
         }
     }
 
@@ -490,6 +497,7 @@ struct PlayerView: View {
         let revision: UInt64?
     }
 
+    @State private var isReadyToPresent = false
     @State private var loadedCoverColors: (source: CoverColorSource, colors: [Color])?
 
     private var coverColorSource: CoverColorSource? {
@@ -1069,17 +1077,19 @@ struct PlayerView: View {
         .padding(.top, 8)
     }
 
+    private enum SubtitleStudySpace: Hashable { case portraitPage }
+
     @ViewBuilder private func subtitleStudyLayout(_ track: PlayingTrack) -> some View {
         if landscape {
             GeometryReader { geometry in
                 let readingWidth = min(540, max(0, geometry.size.width - 224))
                 VStack(spacing: 12) {
-                    if !subtitleCLandscapeTitleHidden {
+                    if !subtitleCTitleHidden {
                         subtitleStudyHeader(track).frame(width: readingWidth)
                     }
                     HStack(spacing: 0) {
                         subtitleToggleZone(width: max(0, (geometry.size.width - 32 - readingWidth) / 2), height: nil)
-                        subtitleStudyReading.frame(width: readingWidth)
+                        subtitleStudyReading().frame(width: readingWidth)
                         subtitleToggleZone(width: max(0, (geometry.size.width - 32 - readingWidth) / 2), height: nil)
                     }
                     .frame(maxHeight: .infinity)
@@ -1095,28 +1105,51 @@ struct PlayerView: View {
                 }
             }
         } else {
-            VStack(spacing: 12) {
-                subtitleTopBar(workID: track.workID)
-                    .opacity(controlsVisible ? 1 : 0)
-                    .allowsHitTesting(controlsVisible)
-                    .accessibilityHidden(!controlsVisible)
-                subtitleStudyHeader(track)
-                subtitleStudyReading
-                subtitlePlaybackRow()
-                    .opacity(controlsVisible ? 1 : 0)
-                    .allowsHitTesting(controlsVisible)
-                    .accessibilityHidden(!controlsVisible)
+            GeometryReader { page in
+                let lineHeight = UIFont.systemFont(ofSize: subtitleFontSize, weight: .semibold).lineHeight
+                VStack(spacing: 12) {
+                    subtitleTopBar(workID: track.workID)
+                        .opacity(controlsVisible ? 1 : 0)
+                        .allowsHitTesting(controlsVisible)
+                        .accessibilityHidden(!controlsVisible)
+                    if !subtitleCTitleHidden {
+                        subtitleStudyHeader(track)
+                    }
+                    VStack(spacing: 0) {
+                        GeometryReader { reading in
+                            let readingTop = reading.frame(in: .named(SubtitleStudySpace.portraitPage)).minY
+                            let focusY = page.size.height / 2 - lineHeight - readingTop
+                            subtitleStudyReading(focusY: focusY)
+                        }
+                        Button(action: toggleControls) {
+                            Color.clear
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 44 + lineHeight)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .allowsHitTesting(fullScreenControlsCanHide)
+                        .accessibilityHidden(!fullScreenControlsCanHide)
+                        .accessibilityLabel(controlsVisible ? "隐藏工具栏" : "显示工具栏")
+                    }
+                    subtitlePlaybackRow()
+                        .opacity(controlsVisible ? 1 : 0)
+                        .allowsHitTesting(controlsVisible)
+                        .accessibilityHidden(!controlsVisible)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .coordinateSpace(name: SubtitleStudySpace.portraitPage)
         }
     }
 
-    @ViewBuilder private var subtitleStudyReading: some View {
+    @ViewBuilder private func subtitleStudyReading(focusY: CGFloat? = nil) -> some View {
         if showsInlineSubtitles {
             FullScreenSubtitles(onToggleControls: toggleControls,
                                 captionAlignment: activeSubtitleLayout == .centeredSingle ? .center : .left,
                                 fontSizeOverride: subtitleFontSize, horizontalInset: 8,
+                                focusY: focusY, centersCueAtFocus: focusY != nil,
                                 readingAnchorOverride: landscape ? 0.42 : nil,
                                 usesLightInk: usesRoseBackdrop, usesSoftSubtitleGlow: true, inactiveTextOpacityScale: 0.85,
                                 tracksBrowseFocus: true)
@@ -1313,7 +1346,7 @@ struct PlayerView: View {
         case .main:
             (player.videoPlayer == nil && style != .subtitlesC ? 5 : 4)
                 + (!landscape && player.canEditSubtitles ? 1 : 0)
-                + (landscape && style == .subtitlesC ? 1 : 0)
+                + (style == .subtitlesC ? 1 : 0)
         case .subtitleSizes:
             PlaybackDefaultPreferences.subtitleFontSizeOptions.count + 1
         }
@@ -1353,9 +1386,9 @@ struct PlayerView: View {
                             }
                         }
                         visibilityOption
-                        if landscape && style == .subtitlesC {
-                            CompactOptionRow(title: "隐藏标题", symbol: "eye.slash", selected: subtitleCLandscapeTitleHidden) {
-                                subtitleCLandscapeTitleHidden.toggle()
+                        if style == .subtitlesC {
+                            CompactOptionRow(title: "隐藏标题", symbol: "eye.slash", selected: subtitleCTitleHidden) {
+                                subtitleCTitleHidden.toggle()
                                 playerMenuPresentation.wrappedValue = false
                             }
                         }
