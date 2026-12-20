@@ -4,6 +4,11 @@ CherryBox 是一款IOS上的音声播放器，支持按作品编号（RJ／BJ）
 
 [Downloads](#downloads) · [功能与使用说明](#功能与使用说明) · [下载与安装](#下载与安装) · [OpenList](#使用-openlist可选) · [备份与换签名](#备份与换签名) · [声明](#声明)
 
+欢迎分享使用 CherryBox 时的感受！
+这是我的第一个独立开发作品，目前还有很多不成熟的地方，也在慢慢摸索和完善中。
+无论是Bug反馈、功能建议，还是界面与交互方面的意见，都欢迎留言 ♡
+[提交意见反馈](https://github.com/charyuyoung-prog/CherryBox/issues/new)
+
 ## Downloads
 
 建议使用 **iOS 26 或更新版本**，以体验原生 Liquid Glass 界面效果。工程最低部署目标为 iOS 17.0，旧版系统兼容性待验证。
