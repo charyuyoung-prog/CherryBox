@@ -9,9 +9,9 @@ CherryBox 是一款IOS上的音声播放器，支持按作品编号（RJ／BJ）
 这是我的第一个独立开发作品，目前还有很多不成熟的地方，也在慢慢摸索和完善中。
 
 无论是Bug反馈、功能建议，还是界面与交互方面的意见，都欢迎留言 ♡
-**
+
 p.s.因为开发过程中使用的手机屏幕是promax，只考虑到了大屏幕的舒适度。因此希望能得到小屏幕手机显示比例相关的反馈！
-**
+
 [提交意见反馈](https://github.com/charyuyoung-prog/CherryBox/issues/new)
 
 ## Downloads
