@@ -12,7 +12,7 @@ CherryBox 是一款IOS上的音声播放器，支持按作品编号（RJ／BJ）
 
 [提交意见反馈](https://github.com/charyuyoung-prog/CherryBox/issues/new)
 
-更新预告：12.27会更新一个小版本。包括简化播放播放器工具栏，优化悬浮字幕样式等等。敬请关注🌹
+更新预告：12.27会更新一个小版本。包括简化播放播放器工具栏，优化悬浮字幕样式等等。
 
 ## Downloads
 
