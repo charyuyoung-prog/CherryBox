@@ -1862,11 +1862,11 @@ struct PlayerView: View {
         VStack(alignment: .leading, spacing: landscape ? 1 : layout.visual(4)) {
             Text(track.title)
                 .font(.system(size: defaultTrackTitleFontSize, weight: layout.prefersLighterInk ? .semibold : .bold))
-                .foregroundStyle(ink.trackTitle)
+                .foregroundStyle(theme == .day ? DaytimePlayerColors.coverPrimaryInk : ink.trackTitle)
                 .shadow(color: usesRoseBackdrop ? DaytimePlayerColors.glow.opacity(0.24) : .clear, radius: 4)
             if let workTitle = defaultPlayerWorkTitle(track) {
                 PlayerWorkTitle(text: workTitle,
-                                color: ink.secondaryText,
+                                color: theme == .day ? .white : ink.secondaryText,
                                 pointSize: workTitleFontSize, weight: .regular, scrollSpeed: 20, scrollPause: 10)
             }
         }
