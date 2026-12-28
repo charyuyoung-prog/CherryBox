@@ -691,11 +691,12 @@ enum PlayerCoverTint {
 
     static func highlight(from samples: [Color], theme: AppTheme) -> Color? {
         guard let hue = coverHue(in: samples) else { return nil }
-        if theme == .night { return Color(hue: hue, saturation: 0.24, brightness: 0.96) }
+        let saturation = (theme == .night ? 0.24 : 0.75) * 0.85
+        if theme == .night { return Color(hue: hue, saturation: saturation, brightness: 0.96) }
         // 黄绿在浅底上更显亮，按绿色分量压低亮度，蓝紫则适当提亮。
         let green = min(1, max(0, 2 - abs(hue * 6 - 2)))
         let blue = min(1, max(0, 2 - abs(hue * 6 - 4)))
-        return Color(hue: hue, saturation: 0.75, brightness: 0.48 - 0.10 * green + 0.05 * blue)
+        return Color(hue: hue, saturation: saturation, brightness: 0.48 - 0.10 * green + 0.05 * blue)
     }
 
     static func badge(from samples: [Color]) -> Color? {
