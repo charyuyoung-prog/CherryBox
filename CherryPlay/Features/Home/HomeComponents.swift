@@ -29,12 +29,14 @@ struct HomeRankingOrderButton: View {
 /// 首页指名榜、待听列表与回顾排行共用序号的字体、颜色及宽度。
 struct HomeRankNumber: View {
     let position: Int
+    var metrics: AppLayout.Metrics = .reference
     @Environment(\.appTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         Text(String(position)).font(.system(.headline, design: .rounded)).monospacedDigit()
             .foregroundStyle(position == 1 ? theme.palette.accent : theme.palette.secondaryText)
             .lineLimit(1).minimumScaleFactor(0.5)
-            .frame(width: 22)
+            .frame(width: typeSize.isAccessibilitySize ? nil : metrics.visual(22))
     }
 }
 
@@ -235,26 +237,73 @@ struct HomeSection<Accessory: View, Content: View>: View {
     var showsFlowers = true
     var titleStyle: Font.TextStyle = .title2
     var compactHeading = false
-    private let sectionInset = HomeSectionMetrics.spacing
+    var homeMetrics: AppLayout.Metrics? = nil
+    private var metrics: AppLayout.Metrics { homeMetrics ?? .reference }
+    @ScaledMetric(relativeTo: .title2) private var headingScale: CGFloat = 1
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var sectionInset: CGFloat { metrics.visual(HomeSectionMetrics.spacing) }
+
+    private var headingFont: Font {
+        guard metrics.visualScale < 1, titleStyle == .title2 else {
+            return .system(titleStyle, design: .rounded).weight(.bold)
+        }
+        return .system(size: metrics.text(22, minimum: 19, dynamicScale: headingScale),
+                       weight: metrics.prefersLighterInk ? .semibold : .bold, design: .rounded)
+    }
     @ViewBuilder let accessory: () -> Accessory
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compactHeading ? 10 : sectionInset) {
-            HStack(alignment: .top, spacing: 12) {
-                Text(title).font(.system(titleStyle, design: .rounded).weight(.bold)).italic().tracking(0.6)
-                    .accessibilityAddTraits(.isHeader)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .layoutPriority(1)
-                Spacer(minLength: 0)
-                accessory().font(.caption)
+        VStack(alignment: .leading, spacing: compactHeading ? metrics.visual(10) : sectionInset) {
+            let header = Text(title).font(headingFont).italic().tracking(metrics.visual(0.6))
+                .accessibilityAddTraits(.isHeader)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+            if typeSize.isAccessibilitySize && homeMetrics != nil {
+                VStack(alignment: .leading, spacing: metrics.visual(10)) {
+                    header
+                    accessory().font(.caption)
+                }
+            } else {
+                HStack(alignment: .top, spacing: metrics.visual(12)) {
+                    header
+                    Spacer(minLength: 0)
+                    accessory().font(.caption)
+                }
             }
             content()
         }
         .padding([.horizontal, .bottom], sectionInset)
-        .padding(.top, compactHeading ? 12 : sectionInset)
+        .padding(.top, compactHeading ? metrics.visual(12) : sectionInset)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .homeGlass(showsFlowers: showsFlowers)
+        .homeGlass(radius: metrics.visual(22), showsFlowers: showsFlowers)
+    }
+}
+
+/// 保留原题头基线，角标的点击留白独立于可见玻璃。
+struct HomeSectionActionLabel: View {
+    let title: String
+    var showsChevron = false
+    @Environment(\.appTheme) private var theme
+    @Environment(\.appLayout) private var metrics
+
+    var body: some View {
+        let height = metrics.visual(26)
+        let inset = (AppLayout.interactionHeight - height) / 2
+        HStack(spacing: metrics.visual(4)) {
+            Text(title)
+            if showsChevron {
+                Image(systemName: "chevron.right").accessibilityHidden(true)
+            }
+        }
+        .font(.caption2.weight(.medium))
+        .foregroundStyle(theme.palette.secondaryText)
+        .padding(.horizontal, metrics.visual(10))
+        .frame(minWidth: AppLayout.interactionHeight, minHeight: height)
+        .homeGlass(radius: height / 2, showsFlowers: false, softEdges: true)
+        .padding(.vertical, inset)
+        .contentShape(Rectangle())
+        .padding(.vertical, -inset)
     }
 }
 
@@ -265,20 +314,22 @@ struct HomeArtworkCard<Content: View>: View {
     var leadingFraction: CGFloat = 0.43
     var contentPadding: CGFloat = 12
     @ViewBuilder let content: () -> Content
+    @Environment(\.appLayout) private var metrics
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: 0) {
             if typeSize.isAccessibilitySize {
-                LocalArtwork(url: cover).frame(height: 180)
+                LocalArtwork(url: cover).frame(height: metrics.visual(180))
                     .mask(LinearGradient(colors: [.white, .white, .clear], startPoint: .top, endPoint: .bottom))
                     .accessibilityHidden(true)
             }
             if typeSize.isAccessibilitySize {
                 content().frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(contentPadding)
+                    .padding(metrics.visual(contentPadding))
             } else {
-                HomeArtworkLayout(minimumHeight: minimumHeight, leadingFraction: leadingFraction, padding: contentPadding) {
+                HomeArtworkLayout(minimumHeight: metrics.visual(minimumHeight), leadingFraction: leadingFraction,
+                                  padding: metrics.visual(contentPadding)) {
                     content().frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -301,22 +352,24 @@ struct HomeArtworkCard<Content: View>: View {
                 .accessibilityHidden(true)
             }
         }
-        .homeGlass(radius: 16, artwork: true)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .homeGlass(radius: metrics.visual(16), artwork: true)
+        .clipShape(RoundedRectangle(cornerRadius: metrics.visual(16)))
     }
 }
 
 /// 根据完整卡片宽度测量右侧文字，避免链接标签按内容宽度收缩。
-private struct HomeArtworkLayout: Layout {
+struct HomeArtworkLayout: Layout {
     let minimumHeight: CGFloat
     let leadingFraction: CGFloat
     let padding: CGFloat
+    var fillsProposedHeight = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = max(1, proposal.width ?? 320)
         let contentWidth = max(1, width * (1 - leadingFraction) - padding)
         let height = subviews.first?.sizeThatFits(.init(width: contentWidth, height: nil)).height ?? 0
-        return CGSize(width: width, height: max(minimumHeight, height + padding * 2))
+        let naturalHeight = max(minimumHeight, height + padding * 2)
+        return CGSize(width: width, height: fillsProposedHeight ? max(naturalHeight, proposal.height ?? 0) : naturalHeight)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -332,4 +385,71 @@ private struct HomeArtworkLayout: Layout {
 /// 首页的静态氛围光，为玻璃提供粉、酒红与暖金色的透射背景。
 struct HomeAtmosphere: View {
     var body: some View { AppAtmosphere() }
+}
+
+/// 「本日出勤」以及相关页共用的横向卡片间距。
+struct HomeHorizontalShelf<Content: View>: View {
+    let metrics: AppLayout.Metrics
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: metrics.visual(12)) { content() }
+        }
+    }
+}
+
+struct HomeDutyPortraitCard: View {
+    let entry: PickEntry
+    let metrics: AppLayout.Metrics
+    var compactHeight = false
+    enum Appearance: String {
+        case leading = "主角"
+        case supporting = "出场"
+    }
+    var appearance: Appearance? = nil
+    @Environment(\.appTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .headline) private var personTitleScale: CGFloat = 1
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            PickPortrait(cover: entry.cover, silhouette: entry.silhouette, photo: entry.photo,
+                         photoURL: entry.photoURL, builtinAdjustment: entry.builtinAdjustment)
+            PortraitGlassFade()
+            VStack(alignment: .leading, spacing: metrics.visual(8)) {
+                Text(entry.name)
+                    .font(metrics.visualScale == 1 ? .system(.headline, design: .serif).weight(.semibold)
+                          : .system(size: metrics.text(17, minimum: 15, dynamicScale: personTitleScale),
+                                    weight: metrics.prefersLighterInk ? .medium : .semibold, design: .serif))
+                    .tracking(metrics.visual(0.4)).lineLimit(2)
+                if !entry.leadingActor.isEmpty {
+                    Text("CV · \(entry.leadingActor)").font(.caption2).lineLimit(1)
+                }
+            }
+            .foregroundStyle(theme.palette.primaryText)
+            .padding(metrics.visual(12))
+        }
+        .frame(width: metrics.visual(typeSize.isAccessibilitySize ? 230 : 150),
+               height: metrics.visual(typeSize.isAccessibilitySize ? (compactHeight ? 282 : 310) : (compactHeight ? 188 : 218)))
+        .overlay(alignment: .topLeading) {
+            if let appearance {
+                let leading = appearance == .leading
+                let ink = leading ? PickTagColor.rose.ink(for: theme) : PickTagColor.lavender.ink(for: theme)
+                Text(appearance.rawValue).font(.caption2.weight(leading ? .bold : .medium))
+                    .foregroundStyle(ink)
+                    .padding(.horizontal, metrics.visual(8)).padding(.vertical, metrics.visual(4))
+                    .background(ink.opacity(leading ? 0.22 : 0.10), in: Capsule())
+                    .background(.thinMaterial, in: Capsule())
+                    .overlay {
+                        Capsule().strokeBorder(ink.opacity(leading ? 0.46 : 0.20), lineWidth: metrics.stroke(0.75))
+                    }
+                    .padding(metrics.visual(8))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: metrics.visual(18)))
+        .padding(metrics.visual(5)).homeGlass(radius: metrics.visual(23), artwork: true, showsFlowers: false)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("打开人物名片")
+    }
 }

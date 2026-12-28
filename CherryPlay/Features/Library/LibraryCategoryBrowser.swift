@@ -3,6 +3,7 @@ import SwiftData
 
 /// 索引只使用传入的作品范围；筛选、计数和进入详情沿用同一范围。
 struct LibraryCategoryBrowser: View {
+    @Environment(\.appLayout) private var adaptive
     let category: LibraryCategory
     let works: [Work]
     let information: [UUID: LibraryWorkInfo]
@@ -70,7 +71,7 @@ struct LibraryCategoryBrowser: View {
             for work in related where sort == .totalSpending {
                 guard let info = information[work.id], info.purchased != nil || info.price != nil else { continue }
                 spending.count += 1
-                if let price = info.price { spending.pricedCount += 1; spending.spending += price }
+                if let price = info.attributedPrice(for: category) { spending.pricedCount += 1; spending.spending += price }
             }
             return Entry(filter: filter, count: related.count,
                          cover: selectedCovers[CategoryCoverPreferences.identity(category, filter.coverName)]
@@ -122,7 +123,7 @@ struct LibraryCategoryBrowser: View {
         let pageCount = max(1, (results.count + pageSize - 1) / pageSize)
         let page = min(max(1, currentPage), pageCount)
         let pageEntries = Array(results.dropFirst((page - 1) * pageSize).prefix(pageSize))
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: adaptive.visual(12)) {
             if results.isEmpty {
                 if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ContentUnavailableView {
@@ -135,11 +136,11 @@ struct LibraryCategoryBrowser: View {
                 } else { ContentUnavailableView.search(text: query) }
             } else {
                 if mode == .list {
-                    LazyVStack(spacing: 12) {
+                    LazyVStack(spacing: adaptive.visual(12)) {
                         ForEach(pageEntries, id: \.filter) { entry in entryLink(entry) }
                     }
                 } else {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: mode == .compact ? 3 : 2), spacing: 16) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: adaptive.visual(12), alignment: .top), count: mode == .compact ? 3 : 2), spacing: adaptive.visual(16)) {
                         ForEach(pageEntries, id: \.filter) { entry in entryLink(entry) }
                     }
                 }
@@ -166,11 +167,11 @@ struct LibraryCategoryBrowser: View {
             Group {
                 if mode == .list {
                     entryWords(entry)
-                        .padding(.leading, 104).padding(.trailing, 12).padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+                        .padding(.leading, adaptive.visual(104)).padding(.trailing, adaptive.visual(12)).padding(.vertical, adaptive.visual(8))
+                        .frame(maxWidth: .infinity, minHeight: adaptive.visual(72), alignment: .leading)
                         .background {
                             GeometryReader { geometry in
-                                LocalArtwork(url: entry.cover).frame(width: 100, height: geometry.size.height)
+                                LocalArtwork(url: entry.cover).frame(width: adaptive.visual(100), height: geometry.size.height)
                                     .mask {
                                         LinearGradient(stops: [
                                             .init(color: .white, location: 0),
@@ -179,11 +180,11 @@ struct LibraryCategoryBrowser: View {
                                             .init(color: .clear, location: 0.90),
                                             .init(color: .clear, location: 1)
                                         ], startPoint: .leading, endPoint: .trailing)
-                                    }.offset(x: -4).accessibilityHidden(true)
+                                    }.offset(x: -adaptive.visual(4)).accessibilityHidden(true)
                             }
                         }
-                        .homeGlass(radius: 18, showsFlowers: false)
-                        .clipShape(RoundedRectangle(cornerRadius: 18))
+                        .homeGlass(radius: adaptive.visual(18), showsFlowers: false)
+                        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(18)))
                 } else if mode == .grid {
                     LibraryFolderCard(cover: entry.cover, title: entry.name, countText: "\(entry.count) 部作品",
                                       covers: folderCovers.value[entry.filter] ?? [], statistics: statistics(entry), spendingLine: spendingLine(entry))

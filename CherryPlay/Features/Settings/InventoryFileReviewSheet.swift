@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct InventoryFileReviewSheet: View {
+    @Environment(\.appLayout) private var adaptive
     let work: Work
     let stamp: LibraryInventoryScan.Stamp
     let onAccepted: () -> Void
@@ -19,9 +20,9 @@ struct InventoryFileReviewSheet: View {
     var body: some View {
         LibraryNavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(stamp.path).font(.system(size: 16))
+                VStack(alignment: .leading, spacing: adaptive.visual(24)) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(8)) {
+                        Text(stamp.path).appFormFont(.body)
                             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                         if let preview {
                             note("当前文件时长 \(preview.currentDuration.formatted(.number.precision(.fractionLength(1)))) 秒")
@@ -32,18 +33,18 @@ struct InventoryFileReviewSheet: View {
                         if busy { ProgressView("正在核对文件") }
                         if let error { note(error).textSelection(.enabled) }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(adaptive.visual(20))
                     .background { HomeSettingsCardSurface(radius: 12) }
                     if preview != nil {
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: adaptive.visual(12)) {
                             Toggle("这是同一段录音", isOn: $confirmed)
                             Toggle("同步当前文件时长", isOn: $updatesDuration)
                             if updatesDuration { note("播放位置超出新时长时，将调整到结尾。") }
                         }.disabled(busy)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(adaptive.visual(20))
                             .background { HomeSettingsCardSurface(radius: 12) }
                     }
-                }.playbackContentPadding().padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity)
+                }.playbackContentPadding().padding(adaptive.visual(20)).frame(maxWidth: 640).frame(maxWidth: .infinity)
             }
             .font(.subheadline).background { HomeAtmosphere() }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
@@ -75,7 +76,7 @@ struct InventoryFileReviewSheet: View {
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+        Text(text).appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
     }
 

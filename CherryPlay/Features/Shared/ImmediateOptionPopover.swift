@@ -5,6 +5,10 @@ struct ImmediateOptionPopover<Content: View>: UIViewControllerRepresentable {
     @Binding var isPresented: Bool
     let size: CGSize
     @ViewBuilder var content: () -> Content
+    @Environment(\.appLayout) private var layout
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @ScaledMetric(relativeTo: .subheadline) private var dynamicScale: CGFloat = 1
     func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
     func makeCoordinator() -> Coordinator { Coordinator(isPresented: $isPresented) }
     func updateUIViewController(_ controller: UIViewController, context: Context) {
@@ -16,15 +20,19 @@ struct ImmediateOptionPopover<Content: View>: UIViewControllerRepresentable {
             }
             return
         }
+        let root = HostedContent(content: content(), layout: layout, typeSize: typeSize)
+        let preferredSize = CGSize(width: layout.popoverWidth(size.width, accessibility: typeSize.isAccessibilitySize),
+                                   height: layout.popoverHeight(size.height * max(1, dynamicScale),
+                                                                compactHeight: verticalSizeClass == .compact))
         if let host = context.coordinator.host {
-            host.rootView = content()
-            host.preferredContentSize = size
+            host.rootView = root
+            host.preferredContentSize = preferredSize
             return
         }
-        let host = UIHostingController(rootView: content())
+        let host = UIHostingController(rootView: root)
         host.view.backgroundColor = .clear
         host.modalPresentationStyle = .popover
-        host.preferredContentSize = size
+        host.preferredContentSize = preferredSize
         guard let popover = host.popoverPresentationController else { return }
         popover.sourceView = controller.view
         popover.sourceRect = controller.view.bounds
@@ -44,9 +52,19 @@ struct ImmediateOptionPopover<Content: View>: UIViewControllerRepresentable {
             controller.present(host, animated: true)
         }
     }
+    struct HostedContent: View {
+        let content: Content
+        let layout: AppLayout.Metrics
+        let typeSize: DynamicTypeSize
+
+        var body: some View {
+            content.environment(\.appLayout, layout).environment(\.dynamicTypeSize, typeSize)
+        }
+    }
+
     final class Coordinator: NSObject, UIPopoverPresentationControllerDelegate {
         var isPresented: Binding<Bool>
-        var host: UIHostingController<Content>?
+        var host: UIHostingController<HostedContent>?
         init(isPresented: Binding<Bool>) { self.isPresented = isPresented }
         func adaptivePresentationStyle(for controller: UIPresentationController) -> UIModalPresentationStyle { .none }
         func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {

@@ -3,6 +3,7 @@ import SwiftData
 
 /// 编辑本作品已识别及关联手动角色的 CV 对应；选择保留为草稿，保存一次写入。
 struct WorkRoleCVEditor: View {
+    @Environment(\.appLayout) private var adaptive
     let work: Work
     let overview: WorkOverview
     let focusRoleID: String?
@@ -11,6 +12,7 @@ struct WorkRoleCVEditor: View {
     private let expectedCV: String?
     private let expectedAliases: Data?
     private let expectedRoles: Data?
+    private let leadNames: Set<String>
     @State private var assignments: [String: WorkRoleCV.Assignment]
     @State private var error: String?
     @State private var restored = false
@@ -27,6 +29,7 @@ struct WorkRoleCVEditor: View {
         self.focusRoleID = focusRoleID
         expectedArchive = work.overviewArchive; expectedCV = work.customCV
         expectedAliases = work.customCVAliases; expectedRoles = work.customRoleCVs
+        leadNames = Set(WorkSupportingCast.credits(for: work, overview: overview).filter { !$0.supporting }.map(\.name))
         _assignments = State(initialValue: WorkRoleCV.read(work.customRoleCVs))
     }
     private func choose(_ assignment: WorkRoleCV.Assignment?, for id: String) {
@@ -38,7 +41,9 @@ struct WorkRoleCVEditor: View {
             + WorkRoleCVStore.manualRoles(for: work, overview: overview, profiles: profiles)
     }
     private var options: [WorkRoleCV.Option] {
-        WorkRoleCV.options(overview: overview, customCV: expectedCV, aliases: expectedAliases)
+        WorkRoleCV.options(overview: overview, customCV: expectedCV, aliases: expectedAliases).filter {
+            leadNames.contains(WorkRoleCV.actor($0.assignment, overview: overview, customCV: expectedCV, aliases: expectedAliases))
+        }
     }
     private var legacyRecords: [WorkLegacyCV.Record] {
         WorkLegacyCV.records(for: work, overview: overview, profiles: profiles)
@@ -54,9 +59,9 @@ struct WorkRoleCVEditor: View {
             Form {
                 Section {
                     ForEach(roles.filter { !hasFocus || $0.id == focusRoleID }) { role in
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: adaptive.visual(6)) {
                             Button { choosingRole = role.id } label: {
-                                HStack(spacing: 8) {
+                                HStack(spacing: adaptive.visual(8)) {
                                     Text(role.id.hasPrefix("manual:") ? "\(role.name)（手动角色）" : role.name)
                                     Spacer(minLength: 8)
                                     Text(assignments[role.id].map { WorkRoleCV.actor($0, overview: overview, customCV: draftCV, aliases: expectedAliases) } ?? "跟随资料对应")
@@ -65,9 +70,10 @@ struct WorkRoleCVEditor: View {
                                 }.frame(minHeight: 44).contentShape(Rectangle())
                             }.buttonStyle(.plain)
                             .popover(isPresented: Binding(get: { choosingRole == role.id }, set: { if !$0 { choosingRole = nil } })) {
-                                CompactOptionPopover(rowCount: options.count + 3, width: 180) {
-                                    CompactOptionRow(title: "跟随资料对应", selected: assignments[role.id] == nil) { choose(nil, for: role.id) }
-                                    CompactOptionRow(title: "未确定", selected: assignments[role.id] == .unknown) { choose(.unknown, for: role.id) }
+                                CompactOptionPopover(rowCount: options.count + 2, width: 180) {
+                                    if leadNames.contains(role.actor) {
+                                        CompactOptionRow(title: "跟随资料对应", selected: assignments[role.id] == nil) { choose(nil, for: role.id) }
+                                    }
                                     ForEach(options) { option in
                                         CompactOptionRow(title: option.title, selected: assignments[role.id] == option.assignment) { choose(option.assignment, for: role.id) }
                                     }
@@ -78,7 +84,7 @@ struct WorkRoleCVEditor: View {
                             }
                             Text("资料对应：\(role.actor.isEmpty ? "未确定" : role.actor)")
                                 .font(.caption).foregroundStyle(theme.palette.secondaryText)
-                        }.padding(.vertical, 4)
+                        }.padding(.vertical, adaptive.visual(4))
                     }
                     if roles.isEmpty { Text("本作品尚无角色，请先管理关联角色或核对作品资料。") }
                 } header: { Text("本作品角色") }
@@ -88,7 +94,7 @@ struct WorkRoleCVEditor: View {
                         Button("核对旧人物 CV") { reviewsLegacy = true }.disabled(roles.isEmpty)
                         ForEach(roles.filter { legacyChoices[$0.id] != nil }) { role in
                             if let choice = legacyChoices[role.id] {
-                                VStack(alignment: .leading, spacing: 6) {
+                                VStack(alignment: .leading, spacing: adaptive.visual(6)) {
                                     Text("\(role.name) → \(WorkRoleCV.actor(choice.assignment, overview: overview, customCV: draftCV, aliases: expectedAliases))")
                                     Text("旧记录：\(choice.record.name) · \(choice.oldName)\(choice.addName ? "（补充到本作 CV）" : "")")
                                         .font(.caption).foregroundStyle(theme.palette.secondaryText)
@@ -101,12 +107,14 @@ struct WorkRoleCVEditor: View {
                         Text("加入后仍是草稿，本页保存才生效。旧名片记录保留；取消此迁移会让该角色跟随资料对应。")
                     }
                 }
-                Section {
-                    Button(focusRoleID == nil ? "恢复全部资料对应" : "恢复此角色资料对应") {
-                        if let focusRoleID { assignments[focusRoleID] = nil; legacyChoices[focusRoleID] = nil }
-                        else { assignments = [:]; legacyChoices = [:]; restored = true }
-                    }
-                }.listRowBackground(theme.editorSurface)
+                if focusRoleID == nil || roles.contains(where: { $0.id == focusRoleID && leadNames.contains($0.actor) }) {
+                    Section {
+                        Button(focusRoleID == nil ? "恢复全部资料对应" : "恢复此角色资料对应") {
+                            if let focusRoleID { assignments[focusRoleID] = nil; legacyChoices[focusRoleID] = nil }
+                            else { assignments = [:]; legacyChoices = [:]; restored = true }
+                        }
+                    }.listRowBackground(theme.editorSurface)
+                }
                 if options.isEmpty { Section { Text("本作品尚无可用 CV，请先编辑作品 CV。").font(.footnote) } }
                 if let data = expectedRoles, !WorkRoleCV.valid(data) {
                     Section { Text("旧对应记录无法读取。可取消保留，或恢复全部资料对应后保存。").foregroundStyle(.red) }
@@ -125,6 +133,10 @@ struct WorkRoleCVEditor: View {
             .sheet(isPresented: $reviewsLegacy) {
                 WorkLegacyCVSheet(records: legacyRecords, roles: roles, options: options,
                     names: WorkCV.names(overview: overview, customCV: expectedCV, customCVAliases: expectedAliases)) { choice in
+                    guard !choice.addName, options.contains(where: { $0.assignment == choice.assignment }) else {
+                        error = "请先把这位 CV 添加到本作主演名单。"
+                        return
+                    }
                     legacyChoices[choice.roleID] = choice
                     assignments[choice.roleID] = choice.assignment
                 }

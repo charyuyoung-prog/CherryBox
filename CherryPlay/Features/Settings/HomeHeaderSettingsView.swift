@@ -3,6 +3,7 @@ import SwiftUI
 /// 草稿先在原样题头中预览，保存后才更新首页。
 struct HomeHeaderSettingsView: View {
     @Environment(\.appTheme) private var theme
+    @Environment(\.appLayout) private var metrics
     @Environment(\.dismiss) private var dismiss
     @Environment(\.setPlaybackInputActive) private var setPlaybackInputActive
     @AppStorage(HomeHeaderPreferences.titleKey) private var savedTitle = "Cherry"
@@ -19,10 +20,10 @@ struct HomeHeaderSettingsView: View {
             VStack(alignment: .leading, spacing: 24) {
                 HomeWelcomeBanner(title: title, greeting: greeting, invitation: invitation, usesSettingsFontTrial: true)
                     .coordinateSpace(name: "homeScroll")
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                    .padding(8)
+                    .clipShape(RoundedRectangle(cornerRadius: metrics.visual(16)))
+                    .padding(metrics.visual(8))
                     .background {
-                        RoundedRectangle(cornerRadius: 24)
+                        RoundedRectangle(cornerRadius: metrics.visual(24))
                             .fill(theme.palette.accent.opacity(0.045))
                     }
                     .accessibilityElement(children: .ignore)
@@ -39,7 +40,7 @@ struct HomeHeaderSettingsView: View {
                     title = "Cherry"; greeting = "欢迎回来。"; invitation = "今天...想见谁呢？"
                 } label: {
                     Text("恢复默认")
-                        .font(.system(size: 16, weight: .regular))
+                        .appFormFont(.body)
                         .foregroundStyle(theme == .day ? Color.white : theme.palette.backgroundBottom)
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background(theme.palette.accent, in: Capsule())
@@ -48,7 +49,7 @@ struct HomeHeaderSettingsView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("home.header.reset")
             }
-            .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 20)
+            .padding(metrics.pageInset)
             .frame(maxWidth: 640).frame(maxWidth: .infinity).playbackContentPadding()
         }
         .scrollDismissesKeyboard(.immediately)
@@ -56,7 +57,7 @@ struct HomeHeaderSettingsView: View {
         .onDisappear { setPlaybackInputActive(false) }
         .background { HomeAtmosphere() }
         .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-        .font(.system(size: 16, weight: .regular))
+        .appFormFont(.body)
         .styledNavigationTitle("首页题头").navigationBarBackButtonHidden()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { cancelButton }
@@ -91,9 +92,9 @@ struct HomeHeaderSettingsView: View {
     }
 
     private func caption(_ text: String, identifier: String) -> some View {
-        Text(text).font(.system(size: 13, weight: .regular))
+        Text(text).appFormFont(.note)
             .foregroundStyle(theme.palette.secondaryText)
-            .frame(height: 16, alignment: .leading)
+            .frame(minHeight: 16, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier(identifier)
     }

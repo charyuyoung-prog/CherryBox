@@ -3,11 +3,14 @@ import SwiftData
 
 /// 统一管理首页模块；保存后生效，取消保留原顺序、开关和已有编辑内容。
 struct HomeModuleSettingsView: View {
+    @Environment(\.appLayout) private var adaptive
     @Environment(\.appTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(HomeModulePreferences.key) private var saved = ""
     @AppStorage(HomeModulePreferences.hiddenKey) private var savedHidden = ""
+    @AppStorage(HomeHeaderPreferences.enabledKey) private var savedHeaderEnabled = true
+    @State private var headerEnabled = true
     @AppStorage(HomeFrequentWorksPreferences.key) private var savedFrequent = ""
     @State private var frequentDraft = HomeFrequentWorksPreferences()
     @AppStorage(HomeGreetingPreferences.key) private var savedGreeting = ""
@@ -16,6 +19,7 @@ struct HomeModuleSettingsView: View {
     @State private var hidden: Set<HomeModulePreferences.Module> = []
     @State private var loaded = false
     @State private var editing: HomeModulePreferences.Module?
+    @ScaledMetric(relativeTo: .headline) private var titleScale: CGFloat = 1
     @ScaledMetric(relativeTo: .body) private var tileHeight = 80.0
     @State private var error: String?
     @State private var tileFrames: [HomeModulePreferences.Module: CGRect] = [:]
@@ -26,10 +30,10 @@ struct HomeModuleSettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: adaptive.visual(24)) {
+                VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                     sectionHeading("首页内容")
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: adaptive.visual(8)) {
                         ForEach(visibleModules) { module in
                             ZStack {
                                 moduleTile(module)
@@ -49,22 +53,22 @@ struct HomeModuleSettingsView: View {
                             }
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: tileHeight * 3 + 16, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, minHeight: tileHeight * 3 + adaptive.visual(16), alignment: .topLeading)
                     .overlay {
                         if visibleModules.isEmpty {
                             Text("从下方加入首页内容")
-                                .font(.system(size: 13))
+                                .appFormFont(.note)
                                 .foregroundStyle(theme.palette.secondaryText)
                         }
                     }
                     .coordinateSpace(name: "home.module.board")
                     .onPreferenceChange(HomeModuleTileFrames.self) { tileFrames = $0 }
-                    .padding(8)
+                    .padding(adaptive.visual(8))
                     .background { sectionBackdrop }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("home.modules.contentBoard")
                 }
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                     sectionHeading("可选模块")
                     // 以全部标签测量固定占位，显隐变化不拉伸间距或移动下方按钮。
                     LazyVGrid(columns: tagColumns, alignment: .leading, spacing: 0) {
@@ -83,8 +87,8 @@ struct HomeModuleSettingsView: View {
                         }
                     }
                     // 点击槽上下各多6px；抵消首尾空白，让可见标签距外框均为8px。
-                    .padding(.vertical, -6)
-                    .padding(8)
+                    .padding(.vertical, adaptive.visual(-6))
+                    .padding(adaptive.visual(8))
                     .background { sectionBackdrop }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("home.modules.availableBoard")
@@ -92,9 +96,10 @@ struct HomeModuleSettingsView: View {
                 Button {
                     draft = HomeModulePreferences.selectableModules
                     hidden = [.greeting, .frequent]
+                    headerEnabled = true
                 } label: {
                     Text("恢复默认")
-                        .font(.system(size: 16, weight: .regular))
+                        .appFormFont(.body)
                         .foregroundStyle(theme == .day ? Color.white : theme.palette.backgroundBottom)
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background(theme.palette.accent, in: Capsule())
@@ -104,7 +109,7 @@ struct HomeModuleSettingsView: View {
                 .accessibilityIdentifier("home.modules.reset")
                 .accessibilityHint("恢复默认顺序与模块显隐，点勾号后保存")
             }
-            .padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity)
+            .padding(adaptive.visual(20)).frame(maxWidth: 640).frame(maxWidth: .infinity)
             .playbackContentPadding()
         }
         .scrollDisabled(dragging != nil)
@@ -113,7 +118,7 @@ struct HomeModuleSettingsView: View {
         }
         .background { HomeAtmosphere() }
         .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-        .font(.system(size: 16, weight: .regular))
+        .appFormFont(.body)
         .styledNavigationTitle("首页模块").navigationBarBackButtonHidden()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -134,6 +139,7 @@ struct HomeModuleSettingsView: View {
             guard !loaded else { return }
             draft = HomeModulePreferences.read(saved)
             hidden = HomeModulePreferences.hidden(savedHidden, order: saved)
+            headerEnabled = HomeModulePreferences.headerEnabled(savedHeaderEnabled, legacyHidden: savedHidden)
             frequentDraft = HomeFrequentWorksPreferences.read(savedFrequent)
             let greeting = HomeGreetingPreferences.readForHome(savedGreeting, legacy: legacyGreeting)
             if !greeting.enabled { hidden.insert(.greeting) }
@@ -163,26 +169,26 @@ struct HomeModuleSettingsView: View {
     }
 
     private var columns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+        Array(repeating: GridItem(.flexible(), spacing: adaptive.visual(8)), count: 3)
     }
 
     private var tagColumns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+        Array(repeating: GridItem(.flexible(), spacing: adaptive.visual(8)), count: 4)
     }
 
     private var visibleModules: [HomeModulePreferences.Module] { [.header] + draft.filter { !hidden.contains($0) } }
     private var availableModules: [HomeModulePreferences.Module] { draft.filter { hidden.contains($0) } }
 
     private var sectionBackdrop: some View {
-        RoundedRectangle(cornerRadius: 12)
+        RoundedRectangle(cornerRadius: adaptive.visual(12))
             .fill(theme.palette.accent.opacity(0.045))
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 
     private func sectionHeading(_ title: String) -> some View {
-        Text(title).font(.system(size: 13))
+        Text(title).appFormFont(.note)
         .foregroundStyle(theme.palette.secondaryText)
-        .frame(height: 16)
+        .frame(minHeight: 16)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("home.modules.heading." + title)
         .accessibilityAddTraits(.isHeader)
@@ -196,13 +202,13 @@ struct HomeModuleSettingsView: View {
             if module == .frequent { editing = module }
         } label: {
             Text(moduleTitle(module))
-                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: titleScale), weight: .medium, design: .rounded))
                 .lineLimit(1)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, adaptive.visual(10))
                 .frame(maxWidth: .infinity)
                 .frame(height: 32)
                 .background(theme.palette.accent.opacity(theme == .day ? 0.16 : 0.18),
-                            in: RoundedRectangle(cornerRadius: 8))
+                            in: RoundedRectangle(cornerRadius: adaptive.visual(8)))
                 .frame(height: 44)
                 .contentShape(Rectangle())
         }
@@ -213,42 +219,52 @@ struct HomeModuleSettingsView: View {
 
     private func moduleTile(_ module: HomeModulePreferences.Module) -> some View {
         Text(stackedTitle(moduleTitle(module)))
-            .font(.system(size: 17, weight: .bold, design: .rounded))
+            .font(.system(size: adaptive.text(17, minimum: 15, dynamicScale: titleScale), weight: adaptive.prefersLighterInk ? .semibold : .bold, design: .rounded))
             .lineSpacing(2)
             .multilineTextAlignment(.leading)
             .foregroundStyle(theme.palette.primaryText.opacity(0.78))
-            .padding(.leading, 12)
+            .padding(.leading, adaptive.visual(12))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .frame(height: tileHeight)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(8)))
         .background { HomeSettingsCardSurface(radius: 8) }
         .overlay(alignment: .bottomTrailing) {
             Image(systemName: moduleSilhouette(module))
-                .font(.system(size: 52, weight: .regular))
+                .font(.system(size: adaptive.symbol(52), weight: .regular))
                 .symbolRenderingMode(.monochrome)
                 .foregroundStyle(theme.palette.accent.opacity(theme == .day ? 0.05 : 0.035))
-                .frame(width: 56, height: 56)
+                .frame(width: adaptive.visual(56), height: adaptive.visual(56))
                 .offset(x: 6, y: 8)
                 .allowsHitTesting(false).accessibilityHidden(true)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .contentShape(RoundedRectangle(cornerRadius: 8))
+        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(8)))
+        .contentShape(RoundedRectangle(cornerRadius: adaptive.visual(8)))
         .overlay(alignment: .topTrailing) {
-            if module != .header {
-                Button {
-                    hidden.insert(module)
-                } label: {
-                    SettingsSymbol(symbol: "xmark", size: 10, weight: .regular)
-                        .frame(width: 20, height: 20)
-                        .background(theme.palette.primaryText.opacity(0.06), in: Circle())
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
+            Button {
+                if module == .header { headerEnabled.toggle() }
+                else { hidden.insert(module) }
+            } label: {
+                Group {
+                    if module == .header {
+                        Circle().strokeBorder(lineWidth: 1.2)
+                            .overlay {
+                                if headerEnabled { Circle().fill().padding(adaptive.visual(3)) }
+                            }
+                            .frame(width: adaptive.visual(16), height: adaptive.visual(16))
+                    } else {
+                        SettingsSymbol(symbol: "xmark", size: 10, weight: .regular)
+                    }
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(theme.palette.secondaryText)
-                .accessibilityLabel("移除" + moduleTitle(module))
-                .accessibilityIdentifier("home.modules.toggle." + module.rawValue)
+                .frame(width: adaptive.visual(20), height: adaptive.visual(20))
+                .background(theme.palette.primaryText.opacity(0.06), in: Circle())
+                .frame(width: adaptive.controlWidth(32), height: adaptive.controlWidth(32))
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(module == .header && headerEnabled ? theme.palette.accent : theme.palette.secondaryText)
+            .accessibilityLabel(module == .header ? "显示首页题头" : "移除" + moduleTitle(module))
+            .accessibilityValue(module == .header ? (headerEnabled ? "已开启" : "已关闭") : "")
+            .accessibilityIdentifier(module == .header ? "home.modules.headerEnabled" : "home.modules.toggle." + module.rawValue)
         }
         .overlay(alignment: .bottomTrailing) {
             if module == .header || module == .greeting || module == .frequent {
@@ -256,9 +272,9 @@ struct HomeModuleSettingsView: View {
                     editing = module
                 } label: {
                     SettingsSymbol(symbol: "pencil", size: 10, weight: .regular)
-                        .frame(width: 20, height: 20)
+                        .frame(width: adaptive.visual(20), height: adaptive.visual(20))
                         .background(theme.palette.primaryText.opacity(0.06), in: Circle())
-                        .frame(width: 32, height: 32)
+                        .frame(width: adaptive.controlWidth(32), height: adaptive.controlWidth(32))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -349,8 +365,11 @@ struct HomeModuleSettingsView: View {
         // 子页保存只同步自己的显隐，不提交管理页其余未保存的顺序和开关。
         var persisted = HomeModulePreferences.hidden(savedHidden)
         if enabled { persisted.remove(module) } else { persisted.insert(module) }
-        do { savedHidden = try HomeModulePreferences.encodedHidden(persisted) }
-        catch { self.error = error.localizedDescription }
+        do {
+            let visibility = try HomeModulePreferences.encodedHidden(persisted)
+            savedHeaderEnabled = HomeModulePreferences.headerEnabled(savedHeaderEnabled, legacyHidden: savedHidden)
+            savedHidden = visibility
+        } catch { self.error = error.localizedDescription }
     }
 
     private func save() {
@@ -363,6 +382,7 @@ struct HomeModuleSettingsView: View {
             let greetingValue = try greeting.encoded()
             let frequentValue = try frequentDraft.encoded()
             savedFrequent = frequentValue
+            savedHeaderEnabled = headerEnabled
             saved = order; savedHidden = visibility
             savedGreeting = greetingValue
             dismiss()
@@ -379,6 +399,7 @@ private struct HomeModuleTileFrames: PreferenceKey {
 }
 
 private struct HomeFrequentWorksSettingsView: View {
+    @Environment(\.appLayout) private var adaptive
     @Environment(\.appTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @Query(sort: [SortDescriptor(\WorkList.position), SortDescriptor(\WorkList.name)]) private var lists: [WorkList]
@@ -427,7 +448,7 @@ private struct HomeFrequentWorksSettingsView: View {
                     Button {
                         selectedListID = selected ? nil : list.id
                     } label: {
-                        HStack(spacing: 10) {
+                        HStack(spacing: adaptive.visual(10)) {
                             CollectionWorkLabel(title: list.name, cover: list.coverWork.flatMap { covers[$0.id] })
                             CollectionSelectionMark(selected: selected)
                         }
@@ -509,6 +530,7 @@ private struct HomeFrequentWorksSettingsView: View {
 }
 
 private struct HomeFrequentWorkOrderView: View {
+    @Environment(\.appLayout) private var adaptive
     @Environment(\.appTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var order: [UUID]
@@ -603,7 +625,7 @@ private struct HomeFrequentWorkOrderView: View {
     }
 
     private func workRow(_ work: Work, isDisplayed: Bool) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: adaptive.visual(10)) {
             CollectionWorkLabel(title: work.displayTitle, cover: covers[work.id], titleStyle: .footnote)
             if isDisplayed {
                 Image(systemName: "eye")

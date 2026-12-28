@@ -4,6 +4,7 @@ import Foundation
 nonisolated struct WorkSummaryArchive: Decodable, Equatable, Sendable {
     let fields: [String: String]
     let userFields: [String: String]?
+    let purchaseListeningGoal: PurchaseListeningGoal?
     let synopsis: String
     let characters: String
     let roleAliases: [String: String]?
@@ -18,12 +19,13 @@ nonisolated struct WorkSummaryArchive: Decodable, Equatable, Sendable {
     let imageFiles: [String]?
 
     private enum CodingKeys: String, CodingKey {
-        case fields, userFields, synopsis, characters, roleAliases, sourceNameAliases, imagePaths, mediaFiles, defaultCoverPath, coverImage, roleImages, coverFollowingRoleIDs, coverSelectionFrozen, legacyImageDirectory
+        case fields, userFields, purchaseListeningGoal, synopsis, characters, roleAliases, sourceNameAliases, imagePaths, mediaFiles, defaultCoverPath, coverImage, roleImages, coverFollowingRoleIDs, coverSelectionFrozen, legacyImageDirectory
     }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         fields = try values.decode([String: String].self, forKey: .fields)
         userFields = try values.decodeIfPresent([String: String].self, forKey: .userFields)
+        purchaseListeningGoal = try values.decodeIfPresent(PurchaseListeningGoal.self, forKey: .purchaseListeningGoal)
         synopsis = try values.decode(String.self, forKey: .synopsis)
         characters = try values.decode(String.self, forKey: .characters)
         roleAliases = try values.decodeIfPresent([String: String].self, forKey: .roleAliases)
@@ -46,6 +48,7 @@ nonisolated struct WorkSummaryArchive: Decodable, Equatable, Sendable {
     var overview: WorkOverview {
         var result = WorkOverview()
         result.fields = fields; result.userFields = userFields
+        result.purchaseListeningGoal = purchaseListeningGoal
         result.synopsis = synopsis; result.characters = characters
         result.roleAliases = roleAliases ?? [:]; result.sourceNameAliases = sourceNameAliases ?? [:]
         result.imagePaths = imagePaths ?? [:]; result.mediaFiles = imageFiles; result.defaultCoverPath = defaultCoverPath

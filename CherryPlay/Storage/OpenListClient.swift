@@ -14,13 +14,44 @@ nonisolated struct OpenListEntry: Identifiable, Sendable, Equatable, Codable {
 actor OpenListClient {
     let connection: OpenListConnection
     private var token: String?
+    private var archiveTree: (archive: OpenListEntry, items: [ArchiveItem])?
     private(set) var serverRefreshUnavailable = false
     init(connection: OpenListConnection) { self.connection = connection }
 
     func test() async throws { _ = try await list() }
 
     func list(path: [String] = [], refresh: Bool = false) async throws -> [OpenListEntry] {
-        let serverPath = try connection.serverPath(path)
+        try await list(path: path, route: "api/fs/list", serverPath: connection.serverPath(path), refresh: refresh)
+    }
+
+    func listArchive(_ archive: OpenListEntry, folder: [String]) async throws -> [OpenListEntry] {
+        guard folder.allSatisfy(OpenListConnection.validName) else { throw OpenListError.invalidAddress }
+        if archiveTree?.archive != archive {
+            let info = try await archiveInfo(archive)
+            archiveTree = info.content.map { (archive, $0) }
+        }
+        // 元数据树也包含 ZIP 中只有文件路径、没有单独目录记录的子目录。
+        if var items = archiveTree?.items, !items.isEmpty {
+            for name in folder {
+                guard let directory = items.first(where: { $0.name == name && $0.is_dir }) else { throw OpenListError.missing }
+                items = directory.children ?? []
+            }
+            var names = Set<String>()
+            return try items.map { item in
+                guard OpenListConnection.validName(item.name), item.size >= 0,
+                      names.insert(item.name).inserted else { throw OpenListError.incompleteListing }
+                return OpenListEntry(name: item.name, path: folder + [item.name], isDirectory: item.is_dir, size: item.size, modified: "")
+            }.sorted {
+                if $0.isDirectory != $1.isDirectory { return $0.isDirectory }
+                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+        }
+        return try await list(path: folder, route: "api/fs/archive/list", serverPath: connection.serverPath(archive.path),
+                              archivePath: "/" + folder.joined(separator: "/"))
+    }
+
+    private func list(path: [String], route: String, serverPath: String, archivePath: String? = nil,
+                      refresh: Bool = false) async throws -> [OpenListEntry] {
         var result: [OpenListEntry] = []
         var names = Set<String>()
         var expectedTotal: Int?
@@ -28,12 +59,13 @@ actor OpenListClient {
             try Task.checkCancellation()
             let forcing = refresh && page == 1 && !serverRefreshUnavailable
             var body: [String: Any] = ["path": serverPath, "password": "", "page": page, "per_page": 1000, "refresh": forcing]
+            if let archivePath { body["inner_path"] = archivePath }
             let response: Listing
-            do { response = try await call("api/fs/list", body: body) }
+            do { response = try await call(route, body: body) }
             catch OpenListError.forbidden where forcing {
                 // 只读账号可能禁止强制刷新；仍重新获取服务端可读清单，不扩大账号权限。
                 serverRefreshUnavailable = true; body["refresh"] = false
-                response = try await call("api/fs/list", body: body)
+                response = try await call(route, body: body)
             }
             guard response.total >= 0, response.total <= 20_000,
                   expectedTotal == nil || expectedTotal == response.total else { throw OpenListError.incompleteListing }
@@ -111,6 +143,37 @@ actor OpenListClient {
 
     func download(_ entry: OpenListEntry, to target: URL) async throws {
         let url = try await fileURL(entry)
+        try await download(url: url, size: entry.size, to: target) {
+            // 再核对服务端版本，变更或失联均不发布不确定的完整文件。
+            _ = try await self.fileURL(entry)
+        }
+    }
+
+    func downloadArchiveAudio(_ entry: OpenListEntry, in archive: OpenListEntry, to target: URL) async throws {
+        guard !entry.isDirectory, entry.size > 0, entry.path.last == entry.name,
+              entry.path.allSatisfy(OpenListConnection.validName) else { throw OpenListError.invalidResponse }
+        let info = try await archiveInfo(archive)
+        let base = try connection.endpoint()
+        let basePath = base.path.hasSuffix("/") ? base.path : base.path + "/"
+        guard var components = URLComponents(string: info.raw_url),
+              components.scheme == base.scheme, components.host?.lowercased() == base.host?.lowercased(),
+              components.port == base.port, components.user == nil, components.password == nil,
+              components.fragment == nil, components.query == nil,
+              ["ae/", "ad/"].contains(where: { components.path.hasPrefix(basePath + $0) })
+        else { throw OpenListError.unsafeFile }
+        components.queryItems = [URLQueryItem(name: "inner", value: "/" + entry.path.joined(separator: "/"))]
+        if !info.sign.isEmpty { components.queryItems?.append(URLQueryItem(name: "sign", value: info.sign)) }
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let url = components.url else { throw OpenListError.invalidResponse }
+        try await download(url: url, size: entry.size, to: target) {}
+    }
+
+    private func archiveInfo(_ archive: OpenListEntry) async throws -> ArchiveInfo {
+        try await call("api/fs/archive/meta", body: ["path": try connection.serverPath(archive.path)])
+    }
+
+    private func download(url: URL, size expectedSize: Int64, to target: URL,
+                          verify: () async throws -> Void) async throws {
         let config = sessionConfiguration()
         let session = URLSession(configuration: config, delegate: OpenListNoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
@@ -123,9 +186,8 @@ actor OpenListClient {
         try Self.checkHTTP(response)
         try Task.checkCancellation()
         let size = try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize
-        guard size.map(Int64.init) == entry.size else { throw OpenListError.changedFile }
-        // 再核对服务端版本，变更或失联均不发布不确定的完整文件。
-        _ = try await fileURL(entry)
+        guard size.map(Int64.init) == expectedSize else { throw OpenListError.changedFile }
+        try await verify()
         try Task.checkCancellation()
         guard !FileManager.default.fileExists(atPath: target.path) else { throw CocoaError(.fileWriteFileExists) }
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -202,6 +264,13 @@ actor OpenListClient {
     private struct Item: Decodable { let name: String; let is_dir: Bool; let size: Int64; let modified: String? }
     private struct Listing: Decodable { let content: [Item]?; let total: Int }
     private struct FileInfo: Decodable { let name: String; let is_dir: Bool; let size: Int64; let modified: String?; let raw_url: String }
+    private struct ArchiveInfo: Decodable { let raw_url: String; let sign: String; let content: [ArchiveItem]? }
+    private struct ArchiveItem: Decodable {
+        let name: String
+        let is_dir: Bool
+        let size: Int64
+        let children: [ArchiveItem]?
+    }
 }
 
 final class OpenListNoRedirect: NSObject, URLSessionTaskDelegate, Sendable {

@@ -402,8 +402,7 @@ nonisolated struct WorkPickerRow: Identifiable, Sendable {
         title = input.title
         let overview = source.overview
         cover = overview.cover
-        actors = WorkCV.names(overview: overview, customCV: source.customCV,
-                              customCVAliases: source.customCVAliases).joined(separator: "、")
+        actors = WorkSupportingCast.leadingNames(for: source).joined(separator: "、")
         let fields = overview.effectiveFields
         circle = fields["社团"] ?? fields["サークル"] ?? ""
         infoFields = includesInfoFields ? WorkInfoEditing.fields(overview) : [:]

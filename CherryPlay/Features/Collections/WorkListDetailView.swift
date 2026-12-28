@@ -22,6 +22,7 @@ private struct WorkPlaylistSelection: Identifiable {
 }
 
 struct WorkListDetailView: View {
+    @Environment(\.appLayout) private var adaptive
     let list: WorkList
     @AppStorage("collections.showWorkReviews") private var showsReviews = true
     @AppStorage("collections.workMemberDisplayMode") private var mode: LibraryDisplayMode = .list
@@ -70,7 +71,7 @@ struct WorkListDetailView: View {
         .overlay {
             if let entry = editingItem, let work = entry.work {
                 RosterPlaybackPanel(title: "编辑作品", maxWidth: 240, dismiss: { editingItem = nil }) {
-                    VStack(spacing: 4) {
+                    VStack(spacing: adaptive.visual(4)) {
                         CompactOptionRow(title: "编辑短评", symbol: "pencil") {
                             editingItem = nil
                             reviewing = entry
@@ -79,7 +80,7 @@ struct WorkListDetailView: View {
                             editingItem = nil
                             addingWorkToList = work
                         }
-                        CompactOptionRow(title: "添加到播放列表", symbol: "music.note.list") {
+                        CompactOptionRow(title: "添加到音轨收藏夹", symbol: "music.note.list") {
                             editingItem = nil
                             addingWorkTracks = WorkPlaylistSelection(work: work)
                         }
@@ -176,14 +177,14 @@ struct WorkListDetailView: View {
                     memberHeader(ordered)
                     memberStatus(ordered)
                 }
-                .padding(.top, 16).padding(.bottom, AppLayout.controlsRowSpacing - AppLayout.listSpacing / 2)
+                .padding(.top, adaptive.visual(16)).padding(.bottom, AppLayout.controlsRowSpacing - adaptive.visual(AppLayout.listSpacing) / 2)
                 .modifier(WorkListMemberRowStyle())
                 Color.clear.frame(height: 0).id("membersTop")
                     .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
                 ForEach(page.items) { entry in
                     if let work = entry.work {
                         memberRow(entry, work: work)
-                            .padding(.vertical, AppLayout.listSpacing / 2)
+                            .padding(.vertical, adaptive.visual(AppLayout.listSpacing) / 2)
                             .modifier(WorkListMemberRowStyle())
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button { removesItem = entry; confirmsRemove = true } label: {
@@ -199,7 +200,7 @@ struct WorkListDetailView: View {
                 VStack(spacing: 0) {
                     BrowsePager(page: $currentPage, count: page.count)
                 }
-                .padding(.bottom, 24).playbackContentPadding()
+                .padding(.bottom, adaptive.visual(24)).playbackContentPadding()
                 .modifier(WorkListMemberRowStyle())
             }
             .listStyle(.plain).listRowSpacing(0).environment(\.defaultMinListRowHeight, 0)
@@ -210,8 +211,8 @@ struct WorkListDetailView: View {
                     memberHeader(ordered)
                     Color.clear.frame(height: 0).id("membersTop")
                     memberStatus(ordered)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
-                                              count: mode == .compact ? 3 : 2), alignment: .leading, spacing: 16) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: adaptive.visual(12), alignment: .top),
+                                              count: mode == .compact ? 3 : 2), alignment: .leading, spacing: adaptive.visual(16)) {
                         ForEach(page.items) { entry in
                             if let work = entry.work {
                                 let id = work.id
@@ -229,7 +230,7 @@ struct WorkListDetailView: View {
                     }.padding(.top, AppLayout.controlsRowSpacing)
                     BrowsePager(page: $currentPage, count: page.count)
                 }
-                .padding(.horizontal, AppLayout.pageHorizontalInset).padding(.top, 16).padding(.bottom, 24)
+                .padding(.horizontal, adaptive.pageInset).padding(.top, adaptive.visual(16)).padding(.bottom, adaptive.visual(24))
                 .frame(maxWidth: 760).frame(maxWidth: .infinity).playbackContentPadding()
             }
         }
@@ -251,7 +252,7 @@ struct WorkListDetailView: View {
                                    cover: list.coverWork.flatMap { information[$0.id]?.cover })
             CollectionPlaybackActions(play: { startPlayback(shuffled: false) },
                                       shuffle: { startPlayback(shuffled: true) })
-                .disabled(working || ordered.isEmpty).padding(.top, AppLayout.rowSpacing)
+                .disabled(working || ordered.isEmpty).padding(.top, adaptive.visual(AppLayout.rowSpacing))
             CollectionMemberControls(count: "\(ordered.count) 部作品",
                                      options: [.random, .title, .added, .listOrder],
                                      sort: $memberSort, descending: $memberDescending,
@@ -275,7 +276,7 @@ struct WorkListDetailView: View {
     }
 
     private var toolbarButtons: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: adaptive.visual(8)) {
             Button { withTransaction(playerPopupTransaction) { mode = mode.next } } label: { RosterToolIcon(symbol: mode.symbol) }
                 .accessibilityLabel("展示方式：\(mode.title)").accessibilityHint("切换为\(mode.next.title)")
                 .accessibilityIdentifier("collection.work.displayMode")
@@ -418,10 +419,11 @@ struct WorkListDetailView: View {
 
 
 private struct WorkListMemberRowStyle: ViewModifier {
+    @Environment(\.appLayout) private var adaptive
     func body(content: Content) -> some View {
         content.frame(maxWidth: 760).frame(maxWidth: .infinity)
-            .listRowInsets(EdgeInsets(top: 0, leading: AppLayout.pageHorizontalInset,
-                                      bottom: 0, trailing: AppLayout.pageHorizontalInset))
+            .listRowInsets(EdgeInsets(top: 0, leading: adaptive.pageInset,
+                                      bottom: 0, trailing: adaptive.pageInset))
             .listRowBackground(Color.clear).listRowSeparator(.hidden)
     }
 }

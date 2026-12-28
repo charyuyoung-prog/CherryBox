@@ -3,6 +3,7 @@ import SwiftData
 
 /// 单作品更新直接使用已保存来源；更换位置由目录选择页调用，不再选择档案或下载。
 struct OpenListWorkSyncSheet: View {
+    @Environment(\.appLayout) private var adaptive
     let work: Work
     let connection: OpenListConnection
     let folder: [String]
@@ -18,14 +19,14 @@ struct OpenListWorkSyncSheet: View {
     @State private var phase = "正在读取目录…"
     var body: some View {
         LibraryNavigationStack {
-            VStack(alignment: .leading, spacing: 24) {
-                Text(work.displayTitle).font(.system(size: 16))
-                Text(folder.isEmpty ? "/" : folder.joined(separator: " / ")).font(.system(size: 13))
+            VStack(alignment: .leading, spacing: adaptive.visual(24)) {
+                Text(work.displayTitle).appFormFont(.body)
+                Text(folder.isEmpty ? "/" : folder.joined(separator: " / ")).appFormFont(.note)
                     .foregroundStyle(theme.palette.secondaryText).fixedSize(horizontal: false, vertical: true)
-                if busy { ProgressView(phase).font(.system(size: 13)).accessibilityIdentifier("openlist.sync.progress") }
-                if let error { Text(error).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText).accessibilityIdentifier("openlist.sync.error") }
+                if busy { ProgressView(phase).appFormFont(.note).accessibilityIdentifier("openlist.sync.progress") }
+                if let error { Text(error).appFormFont(.note).foregroundStyle(theme.palette.secondaryText).accessibilityIdentifier("openlist.sync.error") }
                 Spacer()
-            }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(adaptive.visual(20)).frame(maxWidth: .infinity, alignment: .leading)
                 .background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
                 .styledNavigationTitle(refresh ? "更新在线目录" : "关联在线目录")
                 .toolbar {

@@ -31,6 +31,7 @@ final class ImportCoordinator {
     private(set) var message = ""
     private(set) var progress = 0.0
     var error: String?
+    var metadataSummary: ImportMetadataSummary?
     private(set) var metadataNotice: String?
     private(set) var preview: ZIPImportPreview?
     private(set) var candidates: [Work] = []
@@ -100,7 +101,7 @@ final class ImportCoordinator {
     private func enrichZIP(_ overview: WorkOverview, code: String?) async throws -> (WorkOverview, PreparedWorkArtwork?) {
         guard let code else { return (overview, nil) }
         message = "正在采集 DLsite 作品资料"
-        let fetch = Task { try await DLsiteMetadataClient.enrichImport(overview, code: code) }
+        let fetch = Task { try await DLsiteMetadataClient.enrichImport(overview, code: code, summary: metadataSummary) }
         metadataTask = fetch
         defer { metadataTask = nil }
         let result = try await withTaskCancellationHandler { try await fetch.value } onCancel: { fetch.cancel() }

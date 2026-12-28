@@ -35,12 +35,15 @@ nonisolated struct PurchaseUnit: Equatable, Sendable {
 nonisolated struct PurchaseRecord: Identifiable, Sendable {
     let id: UUID
     let info: LibraryWorkInfo
+    let importedAt: Date
     let date: Date?
     let price: Decimal?
+    let listeningGoal: PurchaseListeningGoal?
 
-    init(id: UUID, overview: WorkOverview, customCV: String? = nil, customCVAliases: Data? = nil, preparedInformation: LibraryWorkInfo? = nil) {
+    init(id: UUID, overview: WorkOverview, source: PickSource? = nil, preparedInformation: LibraryWorkInfo? = nil) {
         self.id = id
-        info = preparedInformation ?? LibraryWorkInfo(overview: overview, customCV: customCV, customCVAliases: customCVAliases)
+        importedAt = source?.importedAt ?? .distantPast
+        info = preparedInformation ?? LibraryWorkInfo(overview: overview, source: source)
         // 原资料日期按 UTC 解析，这里恢复为本地日历日，避免时区改变购买日。
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -48,6 +51,7 @@ nonisolated struct PurchaseRecord: Identifiable, Sendable {
             ListeningHistory.date(ListeningHistory.key($0, calendar: utc))
         }
         price = PurchaseStatistics.price(overview.effectiveFields["购入价"])
+        listeningGoal = overview.purchaseListeningGoal
     }
     var hasPurchase: Bool { date != nil || price != nil }
 }
@@ -66,7 +70,13 @@ nonisolated struct PurchaseRank: Identifiable {
     let id: String
     let name: String
     var records: [PurchaseRecord]
-    var total: Decimal { records.compactMap(\.price).reduce(0, +) }
+    var category: LibraryCategory = .works
+    var total: Decimal {
+        records.reduce(0) { total, record in
+            guard let price = record.price else { return total }
+            return total + price / record.info.purchaseDivisor(for: category)
+        }
+    }
     var pricedCount: Int { records.filter { $0.price != nil }.count }
     var average: Decimal? { pricedCount > 0 ? total / Decimal(pricedCount) : nil }
     var cover: URL? { records.compactMap { $0.info.cover }.first }
@@ -79,6 +89,13 @@ nonisolated enum PurchaseSort: String, CaseIterable, Identifiable {
 }
 
 nonisolated enum PurchaseStatistics {
+    static func roundedAverage(_ amount: Decimal?) -> Decimal? {
+        guard var amount else { return nil }
+        var rounded = Decimal.zero
+        NSDecimalRound(&rounded, &amount, 0, .plain)
+        return rounded
+    }
+
     private static func unique(_ records: [PurchaseRecord]) -> [PurchaseRecord] {
         var seen = Set<UUID>()
         return records.filter { seen.insert($0.id).inserted }
@@ -166,7 +183,7 @@ nonisolated enum PurchaseStatistics {
             let names = category == .works ? [workTitles[record.id] ?? "未命名作品"] : record.info.names(for: category)
             for name in names {
                 let key = category == .works ? record.id.uuidString : name.precomposedStringWithCanonicalMapping
-                if groups[key] == nil { groups[key] = PurchaseRank(id: key, name: name, records: []) }
+                if groups[key] == nil { groups[key] = PurchaseRank(id: key, name: name, records: [], category: category) }
                 if groups[key]?.records.contains(where: { $0.id == record.id }) == false {
                     groups[key]?.records.append(record)
                 }

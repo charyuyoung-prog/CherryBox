@@ -3,6 +3,7 @@ import SwiftData
 
 /// 编辑草稿，保存后才更新首页；只引用现有人物，不改人物照片和资料。
 struct HomeGreetingSettingsView: View {
+    @Environment(\.appLayout) private var adaptive
     var initialEnabled: Bool? = nil
     var onSaved: ((Bool) -> Void)? = nil
     @Environment(\.appTheme) private var theme
@@ -35,8 +36,8 @@ struct HomeGreetingSettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: adaptive.visual(24)) {
+                VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                     sectionCaption("显示设置")
                     VStack(spacing: 0) {
                         Toggle("显示人物问候", isOn: $draft.enabled)
@@ -47,7 +48,7 @@ struct HomeGreetingSettingsView: View {
                             Spacer()
                             SettingsSegmentedControl(selection: $draft.source, values: [.fixed, .random],
                                 title: { $0 == .fixed ? "固定" : "随机" }, accessibilityTitle: { $0 == .fixed ? "固定" : "随机" },
-                                label: "显示方式", fontSize: 14).frame(width: 156)
+                                label: "显示方式", fontSize: 14).frame(width: adaptive.visual(156))
                         }.frame(minHeight: 52)
                         if draft.source == .fixed {
                             Divider()
@@ -55,7 +56,7 @@ struct HomeGreetingSettingsView: View {
                                 Text("固定样式")
                                 Spacer(minLength: 8)
                                 Button { choosingFixedPerson = true } label: {
-                                    HStack(spacing: 6) {
+                                    HStack(spacing: adaptive.visual(6)) {
                                         Text(draft.entries.firstIndex(where: { $0.id == draft.fixedPersonID }).map { styleTitle(draft.entries[$0], index: $0) } ?? "选择样式")
                                             .lineLimit(1)
                                         Image(systemName: "chevron.down").font(.caption2)
@@ -71,37 +72,37 @@ struct HomeGreetingSettingsView: View {
 
                             }.frame(minHeight: 52)
                         }
-                    }.padding(.horizontal, 20).homeGlass(radius: 12, showsFlowers: false)
+                    }.padding(.horizontal, adaptive.visual(20)).homeGlass(radius: adaptive.visual(12), showsFlowers: false)
                 }
                 Button {
                     editingEntry = .init(personID: "", message: "", styleID: UUID().uuidString, position: .right)
                 } label: {
-                    Text("添加样式").font(.system(size: 16))
+                    Text("添加样式").appFormFont(.body)
                         .foregroundStyle(theme == .day ? Color.white : theme.palette.backgroundBottom)
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background(theme.palette.accent, in: Capsule()).contentShape(Capsule())
                 }.disabled(loading || !draft.canAddStyle || people.isEmpty)
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                     sectionCaption("人物样式 · \(draft.entries.count)/8")
                     if showsLoading { ProgressView().frame(maxWidth: .infinity) }
                     if draft.entries.isEmpty && !loading {
                         Text("添加人物后，可设置对白、正计时或倒计时，并编辑文字和图片样式。")
-                            .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
-                            .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                            .appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
+                            .padding(adaptive.visual(20)).frame(maxWidth: .infinity, alignment: .leading)
                             .background { HomeSettingsCardSurface(radius: 12) }
                     }
                     if draft.entries.count > HomeGreetingPreferences.styleLimit {
                         Text("旧样式已全部保留；少于8个后可继续添加。")
-                            .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+                            .appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
                     }
-                    VStack(spacing: 8) {
+                    VStack(spacing: adaptive.visual(8)) {
                         ForEach(Array(draft.entries.enumerated()), id: \.element.id) { index, entry in
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: adaptive.visual(12)) {
+                                VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                                     Text(styleTitle(entry, index: index))
-                                        .font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                                        .appFormFont(.body, weight: .semibold).lineLimit(1)
                                     Text(entry.message.isEmpty ? "待编辑台词" : entry.displayMessage())
-                                        .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText).lineLimit(1)
+                                        .appFormFont(.note).foregroundStyle(theme.palette.secondaryText).lineLimit(1)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                                 HStack(spacing: 0) {
                                     Button { editingEntry = entry } label: {
@@ -111,20 +112,20 @@ struct HomeGreetingSettingsView: View {
                                     Button(role: .destructive) { remove(entry.id) } label: {
                                         styleActionSymbol("minus.circle")
                                     }.accessibilityLabel("移除样式")
-                                }.padding(.trailing, -10)
-                            }.padding(.horizontal, 20).padding(.vertical, 12).background { HomeSettingsCardSurface(radius: 12) }
+                                }.padding(.trailing, adaptive.visual(-10))
+                            }.padding(.horizontal, adaptive.visual(20)).padding(.vertical, adaptive.visual(12)).background { HomeSettingsCardSurface(radius: 12) }
                         }
-                    }.padding(8).background {
-                        RoundedRectangle(cornerRadius: 24).fill(theme.palette.accent.opacity(0.045))
+                    }.padding(adaptive.visual(8)).background {
+                        RoundedRectangle(cornerRadius: adaptive.visual(24)).fill(theme.palette.accent.opacity(0.045))
                     }
                 }
 
             }
-            .padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity).playbackContentPadding()
+            .padding(adaptive.visual(20)).frame(maxWidth: 640).frame(maxWidth: .infinity).playbackContentPadding()
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
         .background { HomeAtmosphere() }
-        .font(.system(size: 16)).buttonStyle(.plain)
+        .appFormFont(.body).buttonStyle(.plain)
         .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
         .styledNavigationTitle("人物问候").navigationBarBackButtonHidden()
         .toolbar {
@@ -229,7 +230,7 @@ struct HomeGreetingSettingsView: View {
             .frame(width: 44, height: 44).contentShape(Rectangle())
     }
     private func sectionCaption(_ title: String) -> some View {
-        Text(title).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+        Text(title).appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
             .frame(minHeight: 16).accessibilityAddTraits(.isHeader)
     }
     private func styleTitle(_ entry: HomeGreetingPreferences.Entry, index: Int) -> String {

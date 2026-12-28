@@ -3,6 +3,7 @@ import SwiftData
 
 /// 编辑只改草稿；取消不写入，保存失败保留输入。
 struct PickProfileEditor: View {
+    @Environment(\.appLayout) private var adaptive
     let entry: PickEntry
     let profile: PickProfile?
     let works: [Work]
@@ -73,13 +74,13 @@ struct PickProfileEditor: View {
     var body: some View {
         LibraryNavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: adaptive.visual(16)) {
                     settingsGroup("姓名") {
                         TextField("姓名或昵称", text: $name, axis: .vertical).frame(minHeight: 44)
                     }
                     settingsGroup("资料来源") {
                         Button { showingSources.toggle() } label: {
-                            HStack(spacing: 12) {
+                            HStack(spacing: adaptive.visual(12)) {
                                 Text("资料来源")
                                 Spacer(minLength: 8)
                                 Text(detachedSource != nil ? "已保存摘录" : (sourceID == nil ? "自动" : "已指定作品"))
@@ -113,13 +114,13 @@ struct PickProfileEditor: View {
                             .font(.footnote).foregroundStyle(theme.palette.secondaryText)
                     }
                     settingsGroup("人物资料") {
-                        HStack(spacing: 8) {
+                        HStack(spacing: adaptive.visual(8)) {
                             Text("字段名").frame(width: fieldNameWidth, alignment: .leading)
                             Text("内容")
                         }.font(.caption).foregroundStyle(theme.palette.secondaryText)
                         ForEach($fields) { field in
                             let id = field.wrappedValue.id
-                            HStack(alignment: .top, spacing: 4) {
+                            HStack(alignment: .top, spacing: adaptive.visual(4)) {
                                 fieldRow(field)
                                 orderMenu(label: field.wrappedValue.label.isEmpty ? "资料" : field.wrappedValue.label,
                                           canMoveUp: id != fields.first?.id, canMoveDown: id != fields.last?.id) { offset in
@@ -140,7 +141,7 @@ struct PickProfileEditor: View {
                     }
                     sectionOrder
                     if let error { Text(error).font(.footnote).foregroundStyle(.red) }
-                }.disabled(saving).font(.subheadline).padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 20)
+                }.disabled(saving).font(.subheadline).padding(.horizontal, adaptive.visual(16)).padding(.top, adaptive.visual(12)).padding(.bottom, adaptive.visual(20))
                     .frame(maxWidth: 700).frame(maxWidth: .infinity)
             }.background { AppAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
             .styledNavigationTitle("编辑人物资料")
@@ -236,15 +237,15 @@ struct PickProfileEditor: View {
 
     @ViewBuilder private func fieldRow(_ field: Binding<FieldDraft>) -> some View {
         if typeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: adaptive.visual(4)) {
                 fieldName(field).frame(minHeight: 44)
-                HStack(spacing: 8) {
+                HStack(spacing: adaptive.visual(8)) {
                     TextField("内容", text: field.value, axis: .vertical).frame(minHeight: 44)
                     if !field.wrappedValue.isDefaultOccupation { deleteField(field.wrappedValue) }
                 }
             }
         } else {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: adaptive.visual(8)) {
                 fieldName(field)
                     .frame(width: fieldNameWidth, alignment: .leading).frame(minHeight: 44)
                     .accessibilityLabel("资料名称")
@@ -282,11 +283,11 @@ struct PickProfileEditor: View {
     }
 
     private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: adaptive.visual(8)) {
             Text(title).font(.subheadline.weight(.semibold))
-            VStack(alignment: .leading, spacing: 12) { content() }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                .background(theme.editorSurface, in: RoundedRectangle(cornerRadius: 16))
+            VStack(alignment: .leading, spacing: adaptive.visual(12)) { content() }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(adaptive.visual(14))
+                .background(theme.editorSurface, in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
         }
     }
 

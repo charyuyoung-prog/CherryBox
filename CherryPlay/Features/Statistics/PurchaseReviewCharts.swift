@@ -9,6 +9,7 @@ enum PurchaseTrendMetric: String, CaseIterable, Identifiable {
 }
 
 struct PurchaseReviewChart: View {
+    @Environment(\.appLayout) private var adaptive
     let dates: [Date]
     let totals: [String: PurchaseDaySummary]
     let monthly: Bool
@@ -40,7 +41,7 @@ struct PurchaseReviewChart: View {
         let points = points
         let peak = points.map { value($0.summary) }.max() ?? 0
         let missing = points.reduce(0) { $0 + $1.summary.missingPrices }
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: adaptive.visual(16)) {
             ReviewTrendHeader(date: $selectedDate, period: $period, showingDate: $showingDate,
                               purchaseMetric: $metric)
             if period == .week {
@@ -71,15 +72,15 @@ struct PurchaseReviewChart: View {
                 }
                 .chartXAxis {
                     reviewDateAxis(dates: dates, monthly: monthly, color: theme.palette.secondaryText)
-                }.frame(height: 170)
+                }.frame(height: adaptive.visual(170))
             }
             if missing > 0 {
                 Text("\(missing) 部未填购入价")
                     .font(.caption).foregroundStyle(theme.palette.secondaryText)
             }
         }
-        .padding([.horizontal, .bottom], HomeSectionMetrics.spacing)
-        .padding(.top, 6)
+        .padding([.horizontal, .bottom], adaptive.visual(HomeSectionMetrics.spacing))
+        .padding(.top, adaptive.visual(6))
         .frame(maxWidth: .infinity, alignment: .leading)
         .homeGlass(showsFlowers: false)
     }
@@ -109,14 +110,15 @@ private func purchaseHeatColor(_ summary: PurchaseDaySummary, theme: AppTheme) -
 }
 
 private struct PurchaseHeatLegend: View {
+    @Environment(\.appLayout) private var adaptive
     @Environment(\.appTheme) private var theme
     @Environment(\.purchaseUnit) private var purchaseUnit
     var body: some View {
         let labels = ["无", "有购买"] + ["<1k", "1k+", "3k+", "5k+"].map { purchaseUnit.label($0) }
-        HStack(spacing: 6) {
+        HStack(spacing: adaptive.visual(6)) {
             ForEach(0..<6) { level in
-                VStack(spacing: 5) {
-                    RoundedRectangle(cornerRadius: 3)
+                VStack(spacing: adaptive.visual(5)) {
+                    RoundedRectangle(cornerRadius: adaptive.visual(3))
                         .fill(purchaseHeatColor(PurchaseDaySummary(count: level == 0 ? 0 : 1, pricedCount: level == 0 ? 0 : 1,
                             spending: [0, 0, 1, 1000, 3000, 5000][level]), theme: theme)).frame(height: 8)
                     Text(labels[level])
@@ -130,12 +132,13 @@ private struct PurchaseHeatLegend: View {
 }
 
 private struct PurchaseDayCaption: View {
+    @Environment(\.appLayout) private var adaptive
     let date: Date
     let summary: PurchaseDaySummary
     @Environment(\.appTheme) private var theme
     @Environment(\.purchaseUnit) private var purchaseUnit
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: adaptive.visual(6)) {
             HStack {
                 Text(reviewNumericDate(date, includesYear: true))
                 Spacer(minLength: 8)
@@ -150,6 +153,7 @@ private struct PurchaseDayCaption: View {
 }
 
 struct PurchaseReviewHeatmap: View {
+    @Environment(\.appLayout) private var adaptive
     @Binding var startingAt: Date
     @Binding var endingAt: Date
     let totals: [String: PurchaseDaySummary]
@@ -171,7 +175,7 @@ struct PurchaseReviewHeatmap: View {
     var body: some View {
         let end = ListeningHistory.calendar.startOfDay(for: min(endingAt, Date()))
         let start = ListeningHistory.calendar.startOfDay(for: startingAt)
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: adaptive.visual(16)) {
             ReviewHeatmapDateHeader(start: $startingAt, end: $endingAt) {
                 selectedDay = Date()
                 gridRevision += 1
@@ -179,13 +183,13 @@ struct PurchaseReviewHeatmap: View {
             ReviewHeatmapGrid(start: start, end: end) { date, cell in
                 let summary = totals[ListeningHistory.key(date), default: PurchaseDaySummary()]
                 Button { selectedDay = date } label: {
-                    RoundedRectangle(cornerRadius: 2)
+                    RoundedRectangle(cornerRadius: adaptive.visual(2))
                         .fill(purchaseHeatColor(summary, theme: theme))
                         .overlay {
-                            RoundedRectangle(cornerRadius: 2).strokeBorder(
+                            RoundedRectangle(cornerRadius: adaptive.visual(2)).strokeBorder(
                                 ListeningHistory.calendar.isDate(date, inSameDayAs: selectedDay)
                                     ? theme.palette.primaryText.opacity(0.7) : .clear,
-                                lineWidth: 1)
+                                lineWidth: adaptive.stroke(1))
                         }
                         .frame(width: cell, height: cell)
                 }.buttonStyle(.plain)
@@ -200,8 +204,8 @@ struct PurchaseReviewHeatmap: View {
             purchaseUnit.amountLine(summary.amount, prefix: "范围内 \(summary.count) 部 · ")
                 .font(.caption2).foregroundStyle(theme.palette.secondaryText)
         }
-        .padding([.horizontal, .bottom], HomeSectionMetrics.spacing)
-        .padding(.top, 6)
+        .padding([.horizontal, .bottom], adaptive.visual(HomeSectionMetrics.spacing))
+        .padding(.top, adaptive.visual(6))
         .homeGlass(showsFlowers: false)
         .onChange(of: ListeningHistory.key(startingAt) + ListeningHistory.key(endingAt)) { _, _ in selectedDay = endingAt }
     }
@@ -210,6 +214,7 @@ struct PurchaseReviewHeatmap: View {
 
 /// 与收听日历复用同一个月历和记录视图，只替换金额、部数及消费色阶。
 struct PurchaseReviewCalendar: View {
+    @Environment(\.appLayout) private var adaptive
     @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     let selection: ListeningCalendarSelection
     let totals: [String: PurchaseDaySummary]
@@ -256,11 +261,11 @@ struct PurchaseReviewCalendar: View {
             total.pricedCount += value.pricedCount
             total.spending += value.spending
         }
-        let purchaseDays = monthDays.filter { $0.count > 0 }.count
 
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: adaptive.visual(24)) {
             ReviewCalendarMonthCard(selection: selection,
-                                    monthlyValue: summaryAmount(monthSummary), monthlyDays: "\(purchaseDays) 天") { date in
+                                    monthlyValue: summaryAmount(monthSummary),
+                                    monthlyWorks: "\(monthSummary.count) 部") { date in
                 let value = totals[ListeningHistory.key(date), default: PurchaseDaySummary()]
                 return ReviewCalendarDayValue(text: amountText(value.amount),
                                               compactText: amountText(value.amount, compact: true),

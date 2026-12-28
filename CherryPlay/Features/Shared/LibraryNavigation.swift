@@ -10,6 +10,7 @@ enum LibraryRoute: Hashable {
     case workList(UUID)
     case trackCollection(UUID)
     case tag(TagTarget)
+    case libraryIndex
     case repoTemplates
     case repoEditor(RepoPickFormat)
     case dlsiteWatchWork(String)
@@ -37,6 +38,14 @@ enum LibraryRoute: Hashable {
     }
     @ObservationIgnored private var people: [UUID: PersonSeed] = [:]
     @ObservationIgnored private var tagCatalogs: [UUID: PreparedPickCatalog] = [:]
+    private var expandedStoryHeaders: Set<UUID> = []
+
+    func storyHeaderIsExpanded(_ id: UUID) -> Bool { expandedStoryHeaders.contains(id) }
+    func setStoryHeaderExpanded(_ expanded: Bool, for id: UUID) {
+        if expanded { expandedStoryHeaders.insert(id) }
+        else { expandedStoryHeaders.remove(id) }
+    }
+
     var retainedPersonCount: Int { people.count }
     var retainedTagCatalogCount: Int { tagCatalogs.count }
 
@@ -59,6 +68,11 @@ enum LibraryRoute: Hashable {
     func catalog(for target: LibraryRoute.TagTarget) -> PreparedPickCatalog? { tagCatalogs[target.token] }
     func popToRoot() { path.removeAll() }
     private func releasePoppedSeeds() {
+        let stories = Set(path.compactMap { route -> UUID? in
+            if case .story(let id, _) = route { return id }
+            return nil
+        })
+        expandedStoryHeaders.formIntersection(stories)
         let active = Set(path.compactMap { route -> UUID? in
             if case .profile(let target) = route { return target.token }
             return nil
@@ -108,6 +122,7 @@ private struct LibraryRouteDestination: View {
         case .workList(let id): WorkListDestination(id: id)
         case .trackCollection(let id): TrackCollectionDestination(id: id)
         case .tag(let target): PickTagCollectionView(tag: target.tag, preparedCatalog: navigation.catalog(for: target))
+        case .libraryIndex: LibraryIndexView()
         case .repoTemplates: ToolboxRepoTemplates()
         case .repoEditor(let format): RepoPickEditor(format: format)
         case .dlsiteWatchWork(let code): DLsiteWatchDetailView(code: code)
@@ -129,7 +144,7 @@ private struct TrackCollectionDestination: View {
     init(id: UUID) { _lists = Query(filter: #Predicate<TrackCollection> { $0.id == id }) }
     var body: some View {
         if let list = lists.first, !list.isDeleted { TrackCollectionDetailView(list: list) }
-        else { ContentUnavailableView("播放列表已不可用", systemImage: "folder.badge.questionmark") }
+        else { ContentUnavailableView("音轨收藏夹已不可用", systemImage: "folder.badge.questionmark") }
     }
 }
 

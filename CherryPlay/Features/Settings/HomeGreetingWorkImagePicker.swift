@@ -28,6 +28,7 @@ nonisolated struct HomeGreetingWorkImage: Identifiable, Sendable {
     }
 }
 struct HomeGreetingWorkImagePicker: View {
+    @Environment(\.appLayout) private var adaptive
     let images: [HomeGreetingWorkImage]
     let select: (URL) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -35,19 +36,19 @@ struct HomeGreetingWorkImagePicker: View {
     var body: some View {
         LibraryNavigationStack {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 14) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: adaptive.visual(10))], spacing: adaptive.visual(14)) {
                     ForEach(images) { image in
                         Button {
                             select(image.url); dismiss()
                         } label: {
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: adaptive.visual(4)) {
                                 HomeGreetingWorkThumbnail(url: image.url)
                                 Text(image.url.lastPathComponent).font(.caption).lineLimit(1)
                                 Text(image.workTitle).font(.caption2).foregroundStyle(theme.palette.secondaryText).lineLimit(1)
                             }
                         }.buttonStyle(.plain)
                     }
-                }.padding(16)
+                }.padding(adaptive.visual(16))
                 if images.isEmpty { Text("暂无图片").foregroundStyle(theme.palette.secondaryText).padding() }
             }
             .background { HomeAtmosphere() }
@@ -65,10 +66,11 @@ struct HomeGreetingWorkImagePicker: View {
     }
 }
 private struct HomeGreetingWorkThumbnail: View {
+    @Environment(\.appLayout) private var adaptive
     let url: URL
     var body: some View {
         LocalArtwork(url: url, maximumPixels: 320)
             .aspectRatio(1, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12)))
     }
 }

@@ -15,6 +15,7 @@ struct TrackMetadataEditor: View {
     @Environment(PlaybackStore.self) private var player
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
+    @Environment(\.appLayout) private var adaptive
 
     init(record: Track, presented: PresentedTrack, originalTags: [String], onSaved: @escaping () -> Void) {
         self.record = record; self.originalTags = originalTags; self.onSaved = onSaved
@@ -24,28 +25,82 @@ struct TrackMetadataEditor: View {
     }
 
     var body: some View {
-        MetadataEditingForm(title: "编辑曲目信息", save: save) {
-            Section {
-                TextField("名称", text: $title, axis: .vertical).lineLimit(1...3)
-            } header: { Text("曲目名称").font(.headline.weight(.semibold)) }
-            Section {
-                TextEditor(text: $content).frame(minHeight: 120)
-                    .scrollContentBackground(.hidden).accessibilityLabel("内容要素")
-            } header: { Text("内容要素").font(.headline.weight(.semibold)) }
-            Section {
-                Button {
-                    title = ((expectedPath as NSString).lastPathComponent as NSString).deletingPathExtension
-                    content = originalTags.joined(separator: "\n"); restoresOriginal = true
-                } label: { Label("恢复原始曲目信息", systemImage: "arrow.counterclockwise.circle") }
+        LibraryNavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    field("音频文件") {
+                        Text(expectedPath)
+                            .font(.caption)
+                            .foregroundStyle(theme.palette.secondaryText)
+                            .textSelection(.enabled)
+                    }
+                    field("曲目名称") {
+                        TextField("名称", text: $title, axis: .vertical)
+                            .lineLimit(1...3)
+                            .accessibilityLabel("曲目名称")
+                    }
+                    field("内容要素") {
+                        TextEditor(text: $content)
+                            .frame(minHeight: 120)
+                            .scrollContentBackground(.hidden)
+                            .accessibilityLabel("内容要素")
+                    }
+                    Button {
+                        title = ((expectedPath as NSString).lastPathComponent as NSString).deletingPathExtension
+                        content = originalTags.joined(separator: "\n")
+                        restoresOriginal = true
+                    } label: {
+                        card {
+                            Label("恢复原始曲目信息", systemImage: "arrow.counterclockwise.circle")
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: adaptive.visual(16)))
+                    }
+                    .buttonStyle(.plain)
                     .foregroundStyle(theme.palette.accent)
-            } footer: { Text("保存后生效，取消放弃修改。文件名、播放进度和播放列表关系保持原样。") }
-            Section {
-                Text(expectedPath).font(.caption).foregroundStyle(theme.palette.secondaryText).textSelection(.enabled)
-            } header: { Text("音频文件").font(.headline.weight(.semibold)) }
-            if let error { Section { Text(error).foregroundStyle(.red) } }
+                    if let error { Text(error).foregroundStyle(.red) }
+                }
+                .padding(.horizontal, adaptive.pageInset)
+                .padding(.vertical, 12)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .font(.subheadline)
+            .modifier(PlayerSheetBackground())
+            .foregroundStyle(theme.palette.primaryText)
+            .styledNavigationTitle("编辑曲目信息")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { PageActionSymbol(symbol: "xmark") }
+                        .accessibilityLabel("取消")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(action: save) { PageActionSymbol(symbol: "checkmark") }
+                        .accessibilityLabel("保存")
+                }
+            }
         }
+        .tint(theme.palette.accent)
         .onChange(of: title) { invalidateRestore() }
         .onChange(of: content) { invalidateRestore() }
+    }
+
+    private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: adaptive.visual(6)) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            card(content: content)
+        }
+    }
+
+    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(.horizontal, adaptive.visual(16))
+            .padding(.vertical, adaptive.visual(4))
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: adaptive.visual(16))
+                    .fill(PlayerSheetBackground.rowFill(for: theme))
+            }
     }
 
     private func invalidateRestore() {
@@ -55,10 +110,11 @@ struct TrackMetadataEditor: View {
 
     private func save() {
         do {
-            try TrackMetadataStore.save(title: title, tags: TrackMetadataStore.tags(content),
+            let tags = TrackMetadataStore.tags(content)
+            try TrackMetadataStore.save(title: title, tags: tags,
                 restoresOriginal: restoresOriginal, track: record, expectedArchive: expectedArchive,
                 expectedPath: expectedPath, context: context)
-            player.refreshTrackTitle(for: record)
+            player.refreshTrackTitle(for: record, tags: restoresOriginal ? originalTags : tags)
             onSaved(); dismiss()
         } catch { self.error = error.localizedDescription }
     }

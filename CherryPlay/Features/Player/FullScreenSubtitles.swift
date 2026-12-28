@@ -30,8 +30,13 @@ struct FullScreenSubtitles: View {
     var singleCaptionBottomY: CGFloat? = nil
     var singleCaptionPadding: CGFloat = 30
     var tracksBrowseFocus = false
+    @Environment(\.subtitleHighlightColor) private var subtitleHighlightColor
+    @Environment(\.subtitleLineSpacing) private var subtitleLineSpacing
     @Environment(PlaybackStore.self) private var player
     @Environment(\.appTheme) private var theme
+    @Environment(\.playerSecondaryInk) private var secondaryInk
+    @Environment(\.playerControlAccent) private var controlAccent
+    @Environment(\.appLayout) private var layout
     @Environment(\.usesThemeColorsForSubtitleGlow) private var usesThemeColorsForSubtitleGlow
     @Environment(\.usesNeutralPlayerControls) private var usesNeutralPlayerControls
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -54,7 +59,7 @@ struct FullScreenSubtitles: View {
         return SubtitleReadingList(cues: cues, activeID: activeID, readingIndex: index,
                         trackID: player.currentTrack?.id, seekRevision: player.seekRevision,
                         size: size, fontSize: fontSizeOverride ?? subtitleScale * (inline ? inlineFontSize : 26),
-                        leadingInset: horizontalInset ?? (landscape ? 16 : 8),
+                        leadingInset: horizontalInset ?? (landscape ? 16 : layout.visual(8)),
                         anchor: (focusY ?? inlineFocusY).map { min(0.95, max(0.05, $0 / max(1, size.height))) } ?? readingAnchor,
                         inline: inline, alignment: captionAlignment ?? (inline ? (landscape ? .justified : .center) : .left),
                         singleCaption: singleCaption, centersCueAtFocus: centersCueAtFocus, threeSegments: threeSegments, coveredBottom: coveredBottom, singleTopInset: singleTopInset, topAlignedFocus: topAlignedFocus,
@@ -64,7 +69,7 @@ struct FullScreenSubtitles: View {
                         keepsReadingMaskWhileBrowsing: keepsReadingMaskWhileBrowsing,
                         usesThemeColorsForSubtitleGlow: usesThemeColorsForSubtitleGlow,
                         subtitleGlowScale: subtitleGlowScale,
-                        usesLightInk: usesLightInk,
+                        usesLightInk: usesLightInk, highlightColor: subtitleHighlightColor, lineSpacing: subtitleLineSpacing,
                         extendsSingleWindowPastBottom: extendsSingleWindowPastBottom,
                         singleCaptionBottomY: singleCaptionBottomY, singleCaptionPadding: singleCaptionPadding,
                         followsPlayback: followsPlayback, reduceMotion: reduceMotion, theme: theme,
@@ -83,7 +88,7 @@ struct FullScreenSubtitles: View {
             ZStack(alignment: .bottomTrailing) {
                 if cues.isEmpty {
                     Text(player.subtitleMessage ?? "未找到字幕")
-                        .foregroundStyle(usesLightInk ? DaytimePlayerColors.secondary : theme.palette.secondaryText)
+                        .foregroundStyle(usesLightInk ? DaytimePlayerColors.secondary : secondaryInk)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle()).onTapGesture { onToggleControls?() }
                 } else {
@@ -113,14 +118,14 @@ struct FullScreenSubtitles: View {
     private var returnToCurrentSubtitle: some View {
         Button(action: resumeFollowing) {
             Image(systemName: "scope")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(usesNeutralPlayerControls ? DaytimePlayerColors.coverToolbarInk : (usesLightInk ? DaytimePlayerColors.icon : theme.palette.accent))
-                .frame(width: 36, height: 36)
-                .appGlass(radius: 18)
+                .font(.system(size: layout.symbol(16), weight: layout.prefersLighterInk ? .medium : .semibold))
+                .foregroundStyle(usesNeutralPlayerControls ? DaytimePlayerColors.coverToolbarInk : (usesLightInk ? DaytimePlayerColors.icon : controlAccent))
+                .frame(width: layout.visual(36), height: layout.visual(36))
+                .appGlass(radius: layout.visual(18))
                 .background {
                     Circle().fill(usesLightInk ? DaytimePlayerColors.controlFill : Color(white: theme == .day ? 0.92 : 0.31))
                 }
-                .frame(width: 44, height: 44)
+                .frame(width: AppLayout.interactionHeight, height: AppLayout.interactionHeight)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("回到当前字幕")
@@ -177,6 +182,11 @@ struct SubtitleCoverBackground: View {
     let landscape: Bool
     var placement: PlayerArtworkPlacement? = nil
     var fallbackURLs: [URL] = []
+    var softensPortraitEdge = true
+
+    nonisolated static func portraitLift(for fullHeight: CGFloat) -> CGFloat {
+        min(20, fullHeight * 0.025)
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -187,31 +197,35 @@ struct SubtitleCoverBackground: View {
                            height: landscape ? geometry.size.height : geometry.size.height * 0.54)
                     .scaleEffect(1.04, anchor: .top)
                     .clipped()
+                    .overlay {
+                        if !landscape && softensPortraitEdge {
+                            Rectangle().fill(.ultraThinMaterial)
+                                .mask {
+                                    LinearGradient(stops: [
+                                        .init(color: .clear, location: 0.48),
+                                        .init(color: .white.opacity(0.22), location: 0.65),
+                                        .init(color: .white.opacity(0.75), location: 0.86),
+                                        .init(color: .white, location: 1)
+                                    ], startPoint: .top, endPoint: .bottom)
+                                }
+                        }
+                    }
                     .mask {
                         if landscape {
                             // 两侧都沿弧线连续羽化，右侧在图片边缘完全透明，不裁切模糊尾部。
                             PlayerCoverEdgeFade(edge: .trailing, feather: 64, depth: 26)
                                 .mask { PlayerCoverEdgeFade(edge: .leading, feather: 38, depth: 18, imageVisibilityBoost: 0.10, softTail: true) }
                         } else {
-                            PlayerCoverEdgeFade(edge: .top, feather: 27, depth: 24, imageVisibilityBoost: 0.10, softTail: true)
-                            .mask {
-                                GeometryReader { mask in
-                                    Ellipse().fill(.white)
-                                        .frame(width: mask.size.width * 1.8, height: mask.size.height * 1.9)
-                                        .position(x: mask.size.width / 2, y: mask.size.height * 0.02)
-                                        .blur(radius: mask.size.height * 0.04)
-                                        .mask(LinearGradient(stops: [
-                                            .init(color: .white, location: 0),
-                                            .init(color: .white, location: 0.82),
-                                            .init(color: .white.opacity(0.65), location: 0.90),
-                                            .init(color: .white.opacity(0.20), location: 0.96),
-                                            .init(color: .clear, location: 0.99),
-                                            .init(color: .clear, location: 1)
-                                        ], startPoint: .top, endPoint: .bottom))
-                                }
-                            }
+                            LinearGradient(stops: [
+                                .init(color: .white, location: 0),
+                                .init(color: .white, location: 0.50),
+                                .init(color: .white.opacity(0.86), location: 0.66),
+                                .init(color: .white.opacity(0.45), location: 0.81),
+                                .init(color: .clear, location: 1)
+                            ], startPoint: .top, endPoint: .bottom)
                         }
                     }
+                    .offset(y: landscape ? 0 : -Self.portraitLift(for: geometry.size.height))
             }.clipped()
         }.ignoresSafeArea().accessibilityHidden(true).allowsHitTesting(false)
     }

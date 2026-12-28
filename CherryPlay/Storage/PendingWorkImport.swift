@@ -82,7 +82,8 @@ nonisolated enum PendingWorkMove {
 }
 
 @MainActor enum PendingWorkImport {
-    static func run(_ entry: PendingWorkScan.Entry, context: ModelContext, allowDuplicate: Bool = false, existing: Work? = nil, inPlace: Bool = false) async throws {
+    static func run(_ entry: PendingWorkScan.Entry, context: ModelContext, allowDuplicate: Bool = false, existing: Work? = nil, inPlace: Bool = false,
+                    summary: ImportMetadataSummary? = nil) async throws {
         if let existing { try validateEmpty(existing, entry: entry) }
         let oldPath = existing?.mediaDirectory ?? "", oldFiles = existing?.fileCount ?? 0
         let oldAudio = existing?.audioCount ?? 0, oldVersion = existing?.trackRecordsVersion ?? 0
@@ -120,7 +121,7 @@ nonisolated enum PendingWorkMove {
             }
             guard presentation.trackCount > 0 else { throw PendingImportError.noAudio }
             let (overview, fetchedCover) = try await DLsiteMetadataClient.enrichImport(presentation.overview,
-                code: existing == nil ? preview.automaticMetadataCode : nil)
+                code: existing == nil ? preview.automaticMetadataCode : nil, summary: summary)
             defer { WorkArtworkUpdateStore.discard(fetchedCover) }
             try Task.checkCancellation()
             presentation.overview = overview
@@ -243,7 +244,26 @@ nonisolated enum PendingWorkMove {
         }
     }
 
-    static func archive(_ entry: PendingWorkScan.Entry, context: ModelContext, allowDuplicate: Bool = false, inPlace: Bool = false) async throws {
+    /// 纯编号建档没有本地资料可兜底。返回 false 表示该版本已建档。
+    static func archiveDLsite(_ code: String, context: ModelContext) async throws -> Bool {
+        let identity = WorkSalesIdentity(platform: WorkSalesIdentity.dlsite, code: code)
+        guard try WorkSalesIdentityStore.candidates(for: identity, in: context).isEmpty else { return false }
+        var (overview, cover) = try await DLsiteMetadataClient.enrichImport(WorkOverview(), code: code)
+        defer { WorkArtworkUpdateStore.discard(cover) }
+        try Task.checkCancellation()
+        guard overview.fields["车牌"] == code else { throw DLsiteMetadataError.noMetadata }
+        overview.cover = cover?.file
+        do {
+            _ = try saveArchive(overview, context: context)
+            return true
+        } catch ZIPImportPreviewError.changed {
+            // 采集期间可能已从其他入口建档。
+            return false
+        }
+    }
+
+    static func archive(_ entry: PendingWorkScan.Entry, context: ModelContext, allowDuplicate: Bool = false, inPlace: Bool = false,
+                    summary: ImportMetadataSummary? = nil) async throws {
         if inPlace { try validateUnlinked(entry.boundPath, directOnly: entry.directMediaOnly, singleMediaFile: entry.singleMediaFile, context: context) }
         if let metadata = entry.metadataURL {
             let document = try inPlace ? LibraryFolderScan.sourceURL(entry) : metadata
@@ -279,7 +299,7 @@ nonisolated enum PendingWorkMove {
         let cover = try await withTaskCancellationHandler(operation: { try await coverReader.value }, onCancel: { coverReader.cancel() })
         try Task.checkCancellation()
         if inPlace { try validateUnlinked(entry.boundPath, directOnly: entry.directMediaOnly, singleMediaFile: entry.singleMediaFile, context: context) }
-        let (enriched, fetchedCover) = try await DLsiteMetadataClient.enrichImport(overview, code: current.automaticMetadataCode)
+        let (enriched, fetchedCover) = try await DLsiteMetadataClient.enrichImport(overview, code: current.automaticMetadataCode, summary: summary)
         var archivedOverview = enriched
         defer { WorkArtworkUpdateStore.discard(fetchedCover) }
         try Task.checkCancellation()

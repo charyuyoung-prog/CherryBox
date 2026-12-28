@@ -18,7 +18,9 @@ import SwiftData
         let cv: String?
         let aliases: Data?
         let roleCVs: Data?
+        let cast: Data?
         init(_ source: PickSource) {
+            cast = source.supportingCast
             id = source.id; date = source.importedAt; root = source.overview.mediaRoot; fields = source.overview.fields
             userFields = source.overview.userFields
             characters = source.overview.characters; roleAliases = source.overview.roleAliases
@@ -38,10 +40,11 @@ import SwiftData
         let hidden: Bool
         let trash: Date?
         let deleted: Bool
+        let cast: Data?
         init(_ work: Work) {
             id = work.id; path = work.mediaDirectory; archive = work.overviewArchive
             cv = work.customCV; aliases = work.customCVAliases; roleCVs = work.customRoleCVs
-            date = work.importedAt; hidden = work.isHidden; trash = work.trashedAt; deleted = work.isDeleted
+            date = work.importedAt; hidden = work.isHidden; trash = work.trashedAt; deleted = work.isDeleted; cast = work.supportingCast
         }
     }
     struct ProfileState: Equatable {

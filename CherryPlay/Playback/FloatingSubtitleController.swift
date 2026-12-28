@@ -3,6 +3,22 @@ import Observation
 import SwiftUI
 import UIKit
 
+struct FloatingSubtitleStyle: Equatable {
+    enum Width { case wide, compact }
+
+    let width: Width
+    var centered = false
+
+    static let wide = Self(width: .wide)
+    static let compact = Self(width: .compact)
+
+    var defaultFontSize: CGFloat { width == .compact ? 30 : 34 }
+
+    var frameSize: CGSize {
+        CGSize(width: 640, height: width == .wide ? 272 : 160)
+    }
+}
+
 /// 只绘制字幕；所有播放操作仍交给共用播放器，避免创建第二份音频。
 @MainActor @Observable
 final class FloatingSubtitleController: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate, AVPictureInPictureControllerDelegate {
@@ -26,13 +42,28 @@ final class FloatingSubtitleController: NSObject, AVPictureInPictureSampleBuffer
     @ObservationIgnored private var lastFrameAt = Date.distantPast
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var timebase: CMTimebase?
-    @ObservationIgnored private var lastText: String?
+    private struct SubtitleFrameText: Equatable {
+        var text: String
+        var previous: String?
+        var next: String?
+        let isCurrent: Bool
+    }
+    @ObservationIgnored private var lastSubtitle: SubtitleFrameText?
+    @ObservationIgnored private var lastTrackTitle: String?
     @ObservationIgnored private var lastPosition = -1.0
     @ObservationIgnored private var starting = false
     @ObservationIgnored private var lastReportedPlaying: Bool?
     @ObservationIgnored private var activatedSessionWhilePaused = false
     @ObservationIgnored private var requestedAt: Date?
     @ObservationIgnored private var restore: (() -> Void)?
+    private struct CoverSource: Equatable {
+        let url: URL
+        let revision: UInt64?
+    }
+    @ObservationIgnored private var coverSource: CoverSource?
+    @ObservationIgnored private var coverTask: Task<Void, Never>?
+    @ObservationIgnored private var backdrop: CGImage?
+    private(set) var layoutStyle: FloatingSubtitleStyle = .wide
 
     func prepare(player: PlaybackStore, restore: @escaping () -> Void) {
         self.player = player
@@ -71,27 +102,30 @@ final class FloatingSubtitleController: NSObject, AVPictureInPictureSampleBuffer
         RunLoop.main.add(refreshTimer, forMode: .common)
     }
 
-    func toggle() {
-        if active && !requested { return }
-        if enabled { stop() } else {
-            guard let player, player.currentTrack != nil else { message = "请先选择带字幕的音轨。"; return }
-            preparePictureInPicture()
-            guard pip != nil else { message = "当前设备不支持画中画，请在真机上检查。"; return }
-            if !player.isPlaying {
-                do {
-                    try player.activateSession()
-                    activatedSessionWhilePaused = true
-                } catch {
-                    resetPictureInPicture()
-                    message = "播放会话启用失败。\(Self.errorDetails(error))"
-                    return
-                }
-            }
-            message = nil
-            requested = true
-            requestedAt = Date()
-            update(forceFrame: true)
+    func setStyle(_ style: FloatingSubtitleStyle?) {
+        guard let style else {
+            if requested { stop() }
+            return
         }
+        guard !enabled else { return }
+        layoutStyle = style
+        guard let player, player.currentTrack != nil else { message = "请先选择带字幕的音轨。"; return }
+        preparePictureInPicture()
+        guard pip != nil else { message = "当前设备不支持画中画，请在真机上检查。"; return }
+        if !player.isPlaying {
+            do {
+                try player.activateSession()
+                activatedSessionWhilePaused = true
+            } catch {
+                resetPictureInPicture()
+                message = "播放会话启用失败。\(Self.errorDetails(error))"
+                return
+            }
+        }
+        message = nil
+        requested = true
+        requestedAt = Date()
+        update(forceFrame: true)
     }
 
     private var firstFrameReady: Bool {
@@ -119,7 +153,7 @@ final class FloatingSubtitleController: NSObject, AVPictureInPictureSampleBuffer
     private func clearFrame() {
         if let timebase { CMTimebaseSetRate(timebase, rate: 0) }
         displayLayer.flushAndRemoveImage()
-        lastText = nil
+        lastSubtitle = nil
         lastPosition = -1
         lastFrameAt = .distantPast
     }
@@ -139,6 +173,7 @@ final class FloatingSubtitleController: NSObject, AVPictureInPictureSampleBuffer
         starting = false
         lastReportedPlaying = nil
         requestedAt = nil
+        updateBackdrop(for: nil)
         clearFrame()
         displayLayer.controlTimebase = nil
         timebase = nil
@@ -154,18 +189,72 @@ final class FloatingSubtitleController: NSObject, AVPictureInPictureSampleBuffer
         restore = nil
     }
 
+    private func updateBackdrop(for source: CoverSource?) {
+        guard source != coverSource else { return }
+        coverTask?.cancel()
+        coverTask = nil
+        coverSource = source
+        backdrop = nil
+        lastSubtitle = nil
+        guard let source else { return }
+        let style = layoutStyle
+        coverTask = Task { [weak self] in
+            let image = await Self.makeBackdrop(coverURL: source.url, style: style)
+            guard !Task.isCancelled, let self, self.coverSource == source else { return }
+            self.backdrop = image
+            self.coverTask = nil
+            self.update(forceFrame: true)
+        }
+    }
+
+    static func makeBackdrop(coverURL: URL, style: FloatingSubtitleStyle) async -> CGImage? {
+        guard let request = ArtworkThumbnailRequest(url: coverURL, maximumPixels: 768),
+              let artwork = await ArtworkThumbnailCache.load(request), !Task.isCancelled else { return nil }
+        let frameSize = style.frameSize
+        let blurRadius: CGFloat = 8
+        let bleed = blurRadius * 6
+        let renderer = ImageRenderer(content:
+            ZStack {
+                Color(red: 0.22, green: 0.20, blue: 0.24)
+                Image(decorative: artwork.image, scale: 1)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: frameSize.width + bleed, height: frameSize.height + bleed)
+                    .clipped()
+                    .blur(radius: blurRadius)
+                    .opacity(0.72)
+                    .frame(width: frameSize.width, height: frameSize.height)
+            }
+            .frame(width: frameSize.width, height: frameSize.height)
+            .clipped()
+            .overlay {
+                LinearGradient(stops: [
+                    .init(color: .black.opacity(0.18), location: 0),
+                    .init(color: .black.opacity(0.34), location: style.width == .wide ? 0.58 : 0.50),
+                    .init(color: .black.opacity(0.20), location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+            }
+        )
+        renderer.isOpaque = true
+        return renderer.cgImage
+    }
+
     func update(forceFrame: Bool = false) {
         guard requested, let player else { return }
         // 未开启悬浮字幕时不向常驻图层送帧；停止音轨后立即清除视频画面与时钟。
         // 必须在后面的“字幕未变化”提前返回之前处理停止。
-        guard player.currentTrack != nil else { stop(); return }
+        guard let track = player.currentTrack else { stop(); return }
+        let coverURL = UserDefaults.standard.bool(forKey: ArtworkPrivacy.key) ? nil : track.coverURL
+        updateBackdrop(for: coverURL.map {
+            CoverSource(url: $0, revision: player.artworkSourceRequest?.mediaRevision)
+        })
         if !active, let requestedAt, Date().timeIntervalSince(requestedAt) > 8 {
             let stage: String
             if let error = displayLayer.error {
                 stage = "字幕显示层报错。\(Self.errorDetails(error))"
             } else if starting {
                 stage = "已请求开启画中画，但系统未返回启动结果。"
-            } else if lastText == nil {
+            } else if lastSubtitle == nil {
                 stage = "未能生成字幕首帧。"
             } else if !firstFrameReady {
                 stage = "字幕帧已提交，但显示层未确认首帧就绪。"
@@ -190,25 +279,32 @@ final class FloatingSubtitleController: NSObject, AVPictureInPictureSampleBuffer
             lastReportedPlaying = player.isPlaying
             pip?.invalidatePlaybackState()
         }
-        let text = player.currentSubtitle?.text ?? player.subtitleMessage ?? "…"
+        let cue = player.currentSubtitle
+        var subtitle = SubtitleFrameText(text: cue?.text ?? player.subtitleMessage ?? "…", isCurrent: cue != nil)
+        if layoutStyle.width == .wide,
+           let index = player.subtitles.readingIndex(at: position, currentCueID: cue?.id) {
+            let cues = player.subtitles.cues
+            subtitle.text = cues[index].text
+            if index > 0 { subtitle.previous = cues[index - 1].text }
+            if index + 1 < cues.count { subtitle.next = cues[index + 1].text }
+        }
         // 定位后清除已排队的旧画面，暂停时也能立即显示新句子。
         if lastPosition >= 0, position < lastPosition || position - lastPosition > 2 {
             displayLayer.flushAndRemoveImage()
-            lastText = nil
+            lastSubtitle = nil
         }
         lastPosition = position
         // 画中画切换／恢复可能丢失静态画面，同句也以低频补送，暂停时同样有效。
         let needsRefresh = Date().timeIntervalSince(lastFrameAt) >= 1
-        if forceFrame || needsRefresh || text != lastText || displayLayer.status == .failed {
-            if displayLayer.status == .failed { displayLayer.flush(); lastText = nil }
-            let style = player.videoPlayer == nil ? player.sessionPlayerStyle ?? .normal : .normal
-            let selected = PlaybackDefaultPreferences.normalizedSubtitleFontSize(
-                UserDefaults.standard.integer(forKey: style.subtitleFontSizeKey))
-            let fontSize = selected == 0 ? CGFloat(46) : CGFloat(selected) * 46 / 20
+        if forceFrame || needsRefresh || subtitle != lastSubtitle || track.title != lastTrackTitle || displayLayer.status == .failed {
+            if displayLayer.status == .failed { displayLayer.flush(); lastSubtitle = nil }
             let framePosition = starting && !player.isPlaying ? (timebase.map { CMTimebaseGetTime($0).seconds } ?? position) : position
-            if let sample = Self.makeFrame(text: text, position: framePosition, glows: player.currentSubtitle != nil, fontSize: fontSize) {
+            if let sample = Self.makeFrame(text: subtitle.text, position: framePosition, glows: subtitle.isCurrent,
+                                           backdrop: backdrop, trackTitle: track.title,
+                                           style: layoutStyle, previousText: subtitle.previous, nextText: subtitle.next) {
                 displayLayer.enqueue(sample)
-                lastText = text
+                lastSubtitle = subtitle
+                lastTrackTitle = track.title
                 lastFrameAt = Date()
             }
         }
@@ -229,8 +325,12 @@ final class FloatingSubtitleController: NSObject, AVPictureInPictureSampleBuffer
         return "\(error.localizedDescription)（\(error.domain) \(error.code)）"
     }
 
-    static func makeFrame(text: String, position: Double, glows: Bool = true, fontSize: CGFloat = 46) -> CMSampleBuffer? {
-        let width = 640, height = 360
+    static func makeFrame(text: String, position: Double, glows: Bool = true,
+                          backdrop: CGImage? = nil, trackTitle: String? = nil,
+                          style: FloatingSubtitleStyle = .wide,
+                          previousText: String? = nil, nextText: String? = nil) -> CMSampleBuffer? {
+        let frameSize = style.frameSize
+        let width = Int(frameSize.width), height = Int(frameSize.height)
         var buffer: CVPixelBuffer?
         guard CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA,
             [kCVPixelBufferCGImageCompatibilityKey: true,
@@ -244,22 +344,53 @@ final class FloatingSubtitleController: NSObject, AVPictureInPictureSampleBuffer
             bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
         context.setFillColor(UIColor(red: 0.12, green: 0.10, blue: 0.13, alpha: 1).cgColor)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let bounds = CGRect(origin: .zero, size: frameSize)
+        if let backdrop {
+            context.draw(backdrop, in: bounds)
+        } else {
+            let colors = [
+                UIColor(red: 0.19, green: 0.15, blue: 0.23, alpha: 1).cgColor,
+                UIColor(red: 0.10, green: 0.09, blue: 0.14, alpha: 1).cgColor
+            ]
+            if let gradient = CGGradient(colorsSpace: context.colorSpace, colors: colors as CFArray, locations: nil) {
+                context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: bounds.maxY),
+                                           end: CGPoint(x: bounds.maxX, y: 0), options: [])
+            } else {
+                context.fill(bounds)
+            }
+        }
         context.translateBy(x: 0, y: CGFloat(height)); context.scaleBy(x: 1, y: -1)
         UIGraphicsPushContext(context)
         defer { UIGraphicsPopContext() }
         let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
+        paragraph.alignment = style.centered ? .center : .left
         paragraph.lineBreakMode = .byWordWrapping
-        var size = fontSize
-        let area = CGSize(width: 580, height: 272)
+        var size = style.defaultFontSize
+        let inset: CGFloat = 30
+        let bottomInset: CGFloat = style.width == .compact ? 12 : 24
+        let textWidth = frameSize.width - inset * 2
+        let title = trackTitle?.split(whereSeparator: \.isNewline).joined(separator: " ")
+        var subtitleTop = bottomInset
+        if style.width == .wide, let title, !title.isEmpty {
+            let titleStyle = NSMutableParagraphStyle()
+            titleStyle.lineBreakMode = .byTruncatingTail
+            (title as NSString).draw(in: CGRect(x: inset, y: 20, width: textWidth, height: 30),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 24, weight: .medium),
+                                 .foregroundColor: UIColor.white.withAlphaComponent(0.74),
+                                 .paragraphStyle: titleStyle])
+            subtitleTop = 58
+        }
+        let subtitleBottom = frameSize.height - bottomInset
+        let area = CGSize(width: textWidth, height: subtitleBottom - subtitleTop)
         var attributes: [NSAttributedString.Key: Any] = [:]
         var measured: CGRect = .zero
-        var layout = SubtitleLineLayout(text: text)
+        let subtitle = style.width == .compact ? text.split(whereSeparator: \.isNewline).joined(separator: " ") : text
+        var layout = SubtitleLineLayout(text: subtitle)
         repeat {
-            let font = UIFont.systemFont(ofSize: size, weight: .medium)
-            layout = SubtitleLineLayout.fitting(text, font: font, width: area.width)
-            attributes = [.font: font, .foregroundColor: UIColor.white,
+            let font = UIFont.systemFont(ofSize: size, weight: glows ? .semibold : .medium)
+            paragraph.lineSpacing = size * 0.10
+            layout = SubtitleLineLayout.fitting(subtitle, font: font, width: area.width)
+            attributes = [.font: font, .foregroundColor: UIColor.white.withAlphaComponent(glows ? 1 : 0.72),
                           .paragraphStyle: paragraph, .kern: layout.kerning]
             measured = (layout.text as NSString).boundingRect(with: CGSize(width: area.width, height: .greatestFiniteMagnitude),
                 options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attributes, context: nil)
@@ -267,13 +398,64 @@ final class FloatingSubtitleController: NSObject, AVPictureInPictureSampleBuffer
             size -= 2
         } while true
         let textHeight = min(area.height, ceil(measured.height))
-        if glows {
+        if glows, backdrop == nil {
             let glow = NSShadow()
             glow.shadowColor = UIColor(AppTheme.night.subtitleGlowColor.opacity(AppTheme.night.subtitleGlowOpacity))
             glow.shadowBlurRadius = AppTheme.night.subtitleGlowRadius * 1.5
             attributes[.shadow] = glow
+        } else if glows {
+            let shadow = NSShadow()
+            shadow.shadowColor = UIColor.black.withAlphaComponent(0.62)
+            shadow.shadowBlurRadius = 5
+            shadow.shadowOffset = CGSize(width: 0, height: 1)
+            attributes[.shadow] = shadow
         }
-        (layout.text as NSString).draw(with: CGRect(x: 30, y: (CGFloat(height) - textHeight) / 2, width: area.width, height: textHeight),
+        var textTop = subtitleTop + (area.height - textHeight) / 2
+        if style.width == .wide, previousText != nil || nextText != nil {
+            let neighborFont = UIFont.systemFont(ofSize: min(26, max(18, size * 0.72)), weight: .medium)
+            let lineHeight = ceil(neighborFont.lineHeight)
+            let gap: CGFloat = 8
+            let neighborStyle = NSMutableParagraphStyle()
+            neighborStyle.alignment = paragraph.alignment
+            neighborStyle.lineBreakMode = .byWordWrapping
+            let neighborShadow = NSShadow()
+            neighborShadow.shadowColor = UIColor.black.withAlphaComponent(0.55)
+            neighborShadow.shadowBlurRadius = 4
+            let neighborAttributes: [NSAttributedString.Key: Any] = [
+                .font: neighborFont, .foregroundColor: UIColor.white.withAlphaComponent(0.52),
+                .paragraphStyle: neighborStyle, .shadow: neighborShadow
+            ]
+            let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+            let measuringSize = CGSize(width: textWidth, height: .greatestFiniteMagnitude)
+            let previous = (previousText ?? "") as NSString
+            let next = (nextText ?? "") as NSString
+            let previousLines = Int(ceil(previous.boundingRect(with: measuringSize, options: options,
+                                                              attributes: neighborAttributes, context: nil).height / lineHeight))
+            let nextLines = Int(ceil(next.boundingRect(with: measuringSize, options: options,
+                                                      attributes: neighborAttributes, context: nil).height / lineHeight))
+            let spareHeight = area.height - textHeight
+            let canShowBoth = previousLines > 0 && nextLines > 0 && spareHeight >= 2 * (lineHeight + gap)
+            let reservedGaps: CGFloat = canShowBoth ? 2 * gap : gap
+            let availableLines = Int(max(0, floor((spareHeight - reservedGaps) / lineHeight)))
+            let previousCount = canShowBoth
+                ? min(previousLines, max(availableLines / 2, availableLines - nextLines))
+                : (nextLines == 0 ? min(previousLines, availableLines) : 0)
+            let nextCount = min(nextLines, availableLines - previousCount)
+            let previousHeight = CGFloat(previousCount) * lineHeight
+            let nextHeight = CGFloat(nextCount) * lineHeight
+            let previousSpace = previousCount > 0 ? previousHeight + gap : 0
+            let nextSpace = nextCount > 0 ? nextHeight + gap : 0
+            textTop = min(max(textTop, subtitleTop + previousSpace), subtitleBottom - textHeight - nextSpace)
+            if previousCount > 0 {
+                previous.draw(with: CGRect(x: inset, y: textTop - previousSpace, width: textWidth, height: previousHeight),
+                              options: options.union(.truncatesLastVisibleLine), attributes: neighborAttributes, context: nil)
+            }
+            if nextCount > 0 {
+                next.draw(with: CGRect(x: inset, y: textTop + textHeight + gap, width: textWidth, height: nextHeight),
+                          options: options.union(.truncatesLastVisibleLine), attributes: neighborAttributes, context: nil)
+            }
+        }
+        (layout.text as NSString).draw(with: CGRect(x: inset, y: textTop, width: area.width, height: textHeight),
             options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine], attributes: attributes, context: nil)
         var format: CMVideoFormatDescription?
         guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: buffer,

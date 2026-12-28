@@ -13,10 +13,10 @@ struct HomeView: View {
     @Environment(\.showPick) private var showPick
     @Environment(\.showWorks) private var showWorks
     @Environment(\.appTheme) private var theme
+    @Environment(\.appLayout) private var metrics
     @Environment(\.purchaseUnit) private var purchaseUnit
     @Environment(\.pickTagCategoryTexts) private var categoryTexts
     @Environment(\.modelContext) private var modelContext
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
     @Query(filter: #Predicate<Work> { !$0.isHidden && $0.trashedAt == nil }, sort: \Work.importedAt, order: .reverse) private var works: [Work]
     @Query private var workLists: [WorkList]
@@ -24,10 +24,13 @@ struct HomeView: View {
     @AppStorage("home.ranking.spending") private var spendingRanking = false
     @AppStorage(HomeGreetingPreferences.key) private var greetingSettings = ""
     @State private var preparedPeople = PreparedPeople()
+    @Environment(PlayerRecommendationIndex.self) private var recommendationIndex: PlayerRecommendationIndex?
+    @State private var seriesLinks = ObservedPreparation(PlayerRecommendationIndex.Links<UUID>())
     @State private var greetingRandomID = ""
     @State private var isHomeVisible = false
     @State private var navigation = LibraryNavigation()
     @AppStorage(HomeGreetingPreferences.landscapeKey) private var landscapeGreetingSettings = ""
+    @AppStorage(HomeHeaderPreferences.enabledKey) private var headerEnabled = true
     @AppStorage(HomeModulePreferences.key) private var moduleOrder = ""
     @AppStorage(HomeModulePreferences.hiddenKey) private var hiddenModules = ""
     @AppStorage(HomeFrequentWorksPreferences.key) private var frequentWorks = ""
@@ -38,6 +41,16 @@ struct HomeView: View {
     @State private var purchases: PurchaseRankingView.PreparedRecords?
     @State private var tagCategory: PickTagCategory = .identity
     @ScaledMetric(relativeTo: .caption) private var invitationHeight: CGFloat = 220
+    @Environment(\.playbackContentClearance) private var playbackClearance
+
+    private var tagViewportHeight: CGFloat {
+        let preferred = metrics.visual(invitationHeight)
+        let visibleHeight = metrics.containerSize.height - playbackClearance
+        guard visibleHeight > 0 else { return preferred }
+        // 标签行保留动态字号，短屏只收紧内部滚动窗口。
+        return max(AppLayout.interactionHeight, min(preferred, visibleHeight * 0.55))
+    }
+
     @State private var dutyPickIDs: [String] = []
     @AppStorage(HomeDutySelection.key) private var savedDutySelection = ""
     @AppStorage(HomeDutySelection.reunionKey) private var savedReunionSelection = ""
@@ -76,7 +89,7 @@ struct HomeView: View {
 
         let now = Date.now
         let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: now) ?? now
-        let linkedIDs = Set(entries.flatMap(\.workIDs))
+        let linkedIDs = Set(entries.flatMap(\.leadingWorkIDs))
         var candidates: [String] = []
         var dates: [String: Date] = [:]
         for work in works where linkedIDs.contains(work.id) {
@@ -96,7 +109,7 @@ struct HomeView: View {
         if next != current { savedReunionSelection = next.encoded }
     }
     private func displayName(_ work: Work, entries visiblePicks: [PickEntry]) -> String {
-        visiblePicks.first(where: { $0.workIDs.contains(work.id) })?.name ?? (hideWorkNames ? "" : work.displayTitle)
+        visiblePicks.first(where: { $0.leadingWorkIDs.contains(work.id) })?.name ?? (hideWorkNames ? "" : work.displayTitle)
     }
 
     var body: some View {
@@ -107,11 +120,12 @@ struct HomeView: View {
             !hidden.contains($0)
                 && ($0 != .greeting || hasGreeting(entries: visiblePicks))
         }
+        let showsHeader = HomeModulePreferences.headerEnabled(headerEnabled, legacyHidden: hiddenModules)
         let dutyClockID = "\(isHomeVisible && scenePhase == .active)-\(dutyClockRevision)"
         LibraryNavigationStack(navigation: navigation) {
             ZStack {
                 HomeAtmosphere()
-                homeScroll(modules: modules, entries: visiblePicks)
+                homeScroll(showsHeader: showsHeader, modules: modules, entries: visiblePicks)
                     .allowsHitTesting(workActionsID == nil)
                     .accessibilityHidden(workActionsID != nil)
             }
@@ -183,6 +197,15 @@ struct HomeView: View {
             .onChange(of: visiblePicks.map(\.id), initial: true) { refreshGreetingSelection(entries: visiblePicks) }
             .onChange(of: greetingSettings) { refreshGreetingSelection(entries: visiblePicks) }
             .onChange(of: landscapeGreetingSettings) { refreshGreetingSelection(entries: visiblePicks) }
+            .prepareObserved(seriesLinks, input: works.map(\.id)) { [works] in
+                PlayerRecommendationIndex.seriesLinks(works)
+            }
+            .onChange(of: seriesLinks.value, initial: true) { _, links in
+                recommendationIndex?.series = links
+            }
+            .onChange(of: preparedPeople.entries, initial: true) { _, people in
+                recommendationIndex?.updateLeads(people)
+            }
             .preparePeople(preparedPeople, automatic: picks, sources: pickSources, profiles: profiles)
             .task(id: works.map { HomeGreetingCatalog.Snapshot($0) }) {
                 let trace = PerformanceTrace.begin(.homeLoad, count: works.count)
@@ -195,22 +218,24 @@ struct HomeView: View {
                     let trace = PerformanceTrace.begin(.homePrepare, count: result.sources.count)
                     defer { trace.end() }
                     var info: [UUID: LibraryWorkInfo] = [:]
+                    var memberships = PlayerRecommendationIndex.Memberships()
                     var purchases: [PurchaseRecord] = []
                     for source in result.sources {
                         if Task.isCancelled { break }
-                        let purchase = PurchaseRecord(id: source.id, overview: source.overview,
-                            customCV: source.customCV, customCVAliases: source.customCVAliases,
+                        let purchase = PurchaseRecord(id: source.id, overview: source.overview, source: source,
                             preparedInformation: result.information[source.id])
                         // 列表／首页共享摘要，避免跨入口再算相同CV与日期。
                         info[source.id] = purchase.info
+                        memberships.add(source.id, info: purchase.info)
                         purchases.append(purchase)
                     }
-                    return (info, purchases)
+                    return (info, purchases, memberships)
                 }
                 let loaded = await withTaskCancellationHandler {
                     await worker.value
                 } onCancel: { worker.cancel() }
                 guard !Task.isCancelled else { return }
+                recommendationIndex?.install(loaded.2, information: loaded.0)
                 information = loaded.0; picks = result.automatic
                 purchases = .init(sources: entries, records: loaded.1, failedIDs: result.unreadableIDs)
                 pickSources = result.sources
@@ -219,21 +244,22 @@ struct HomeView: View {
         }
     }
 
-    private func homeScroll(modules: [HomeModulePreferences.Module], entries visiblePicks: [PickEntry]) -> some View {
+    private func homeScroll(showsHeader: Bool, modules: [HomeModulePreferences.Module], entries visiblePicks: [PickEntry]) -> some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
-                welcomeBanner
+            LazyVStack(alignment: .leading, spacing: metrics.pageInset) {
+                if showsHeader { welcomeBanner }
                 ForEach(modules) { module in
                     homeModule(module, entries: visiblePicks)
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, metrics.pageInset)
                         .frame(maxWidth: 760).frame(maxWidth: .infinity)
                 }
             }
-            .padding(.bottom, 24).playbackContentPadding()
+            .padding(.top, showsHeader ? 0 : metrics.pageInset)
+            .padding(.bottom, metrics.visual(24)).playbackContentPadding()
         }
         .scrollBounceBehavior(.always, axes: .vertical)
         .coordinateSpace(name: "homeScroll")
-        .ignoresSafeArea(.container, edges: .top)
+        .ignoresSafeArea(.container, edges: showsHeader ? .top : [])
         .allowsHitTesting(quickPlayback.choices.isEmpty)
         .accessibilityHidden(!quickPlayback.choices.isEmpty)
     }
@@ -286,9 +312,9 @@ struct HomeView: View {
     }
 
     private func pickShelf(entries visiblePicks: [PickEntry]) -> some View {
-        HomeSection(title: "本日出勤", accessory: {
+        HomeSection(title: "本日出勤", homeMetrics: metrics, accessory: {
             Button { refreshDutyPicks(entries: visiblePicks, force: true) } label: {
-                sectionActionLabel("换一批")
+                HomeSectionActionLabel(title: "换一批")
             }.buttonStyle(.plain).disabled(visiblePicks.count < 2)
                 .accessibilityIdentifier("home.duty.refresh")
                 .accessibilityHint("随机刷新本日出勤角色")
@@ -302,12 +328,13 @@ struct HomeView: View {
 
     private func invitationShelf(entries: [PickEntry]) -> some View {
         let tagOptions = PickTags.options(entries, category: tagCategory)
-        return HomeSection(title: "今天想见", accessory: {
+        let hitInset: CGFloat = metrics.visualScale < 1 ? 4 : 3
+        return HomeSection(title: "今天想见", homeMetrics: metrics, accessory: {
             Button { showPick() } label: {
-                sectionActionLabel("查看名册")
+                HomeSectionActionLabel(title: "查看名册")
             }.buttonStyle(.plain)
         }) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: metrics.visual(12)) {
                 Picker("标签分类", selection: $tagCategory) {
                     ForEach(PickTagCategory.allCases) { Text(categoryTexts.title($0)).tag($0) }
                 }.pickerStyle(.segmented)
@@ -318,20 +345,20 @@ struct HomeView: View {
                         loading: !peopleLoaded || Set(works.map(\.id)) != Set(pickSources.map(\.id)),
                         unreadable: purchaseFailures)
                     ScrollView(.vertical) {
-                        PickTagLayout(fillsRows: true) {
+                        PickTagLayout(spacing: metrics.visual(8), rowSpacing: 8, fillsRows: true) {
                             ForEach(tagOptions) { tag in
                                 TagNavigationLink(tag: tag, catalog: catalog) {
                                     PickTagBadge(tag: tag, style: .invitation)
-                                        .padding(.vertical, 2)
+                                        .padding(.vertical, hitInset)
                                         .contentShape(Rectangle())
-                                        .padding(.vertical, -2)
+                                        .padding(.vertical, -hitInset)
                                 }.buttonStyle(.plain)
                                     .accessibilityLabel("查看\(tag.name)人物合集")
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                     }
-                    .frame(height: invitationHeight)
+                    .frame(height: tagViewportHeight)
                     .scrollBounceBehavior(.basedOnSize)
                     .id(tagCategory)
                 }
@@ -342,20 +369,18 @@ struct HomeView: View {
     private func pickCards(_ entries: [PickEntry], tagSuggestions: [PickTag],
                            identifier: String = "home.duty",
                            playbackIDs: @escaping (PickEntry) -> [UUID] = { $0.workIDs }) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: 12) {
-                ForEach(entries) { entry in
-                    let ids = playbackIDs(entry)
-                    PersonNavigationLink(entry: entry, tagSuggestions: tagSuggestions) {
-                        homePickCard(entry)
-                            .contentShape(.interaction, RoundedRectangle(cornerRadius: 23))
-                    }.buttonStyle(.plain)
-                        .highPriorityGesture(LongPressGesture().onEnded { _ in
-                            beginHomeQuickPlayback(ids)
-                        })
-                        .accessibilityAction(named: "快速播放") { beginHomeQuickPlayback(ids) }
-                        .accessibilityIdentifier(identifier + ".person." + entry.id)
-                }
+        HomeHorizontalShelf(metrics: metrics) {
+            ForEach(entries) { entry in
+                let ids = playbackIDs(entry)
+                PersonNavigationLink(entry: entry, tagSuggestions: tagSuggestions) {
+                    HomeDutyPortraitCard(entry: entry, metrics: metrics)
+                        .contentShape(.interaction, RoundedRectangle(cornerRadius: metrics.visual(23)))
+                }.buttonStyle(.plain)
+                    .highPriorityGesture(LongPressGesture().onEnded { _ in
+                        beginHomeQuickPlayback(ids)
+                    })
+                    .accessibilityAction(named: "快速播放") { beginHomeQuickPlayback(ids) }
+                    .accessibilityIdentifier(identifier + ".person." + entry.id)
             }
         }
     }
@@ -367,25 +392,8 @@ struct HomeView: View {
         quickPlayback.startQuickPlayback(id, resumesPlayback: resumesPlayback, player: player, context: modelContext)
     }
 
-    private func homePickCard(_ entry: PickEntry) -> some View {
-        ZStack(alignment: .bottomLeading) {
-            PickPortrait(cover: entry.cover, silhouette: entry.silhouette, photo: entry.photo, photoURL: entry.photoURL, builtinAdjustment: entry.builtinAdjustment)
-            PortraitGlassFade()
-            VStack(alignment: .leading, spacing: 8) {
-                Text(entry.name).font(.system(.headline, design: .serif).weight(.semibold))
-                    .tracking(0.4).lineLimit(2)
-                if !entry.actor.isEmpty { Text("CV · \(entry.actor)").font(.caption2).lineLimit(1) }
-            }.foregroundStyle(theme.palette.primaryText)
-                .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 12)
-        }
-        .frame(width: typeSize.isAccessibilitySize ? 230 : 150, height: typeSize.isAccessibilitySize ? 310 : 218)
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .padding(5).homeGlass(radius: 23, artwork: true, showsFlowers: false)
-        .accessibilityElement(children: .combine).accessibilityHint("打开人物名片")
-    }
-
     private var newcomerShelf: some View {
-        HomeSection(title: "最近加入", accessory: { EmptyView() }) {
+        HomeSection(title: "最近加入", homeMetrics: metrics, accessory: { EmptyView() }) {
             if works.isEmpty { emptyShelf("下一位让你心动的他，正在等你带回家。") }
             else { storyCards(Array(works.prefix(recentLimit))) }
         }
@@ -393,10 +401,10 @@ struct HomeView: View {
 
     private func storyCards(_ stories: [Work]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: 12) {
+            LazyHStack(alignment: .top, spacing: metrics.visual(12)) {
                 ForEach(stories) { work in
                     WorkLibraryCard(work: work, mode: .grid, info: information[work.id], usesSingleLineTitle: true)
-                        .frame(width: 140)
+                        .frame(width: metrics.visual(140))
                         .workPlaybackCardGesture(open: {
                             navigation.path.append(LibraryRoute.work(work.id))
                         }, showActions: {
@@ -415,10 +423,10 @@ struct HomeView: View {
         let members = list?.visibleItems.compactMap(\.work) ?? []
         let byID = Dictionary(members.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let stories = preferences.orderedWorkIDs(members.map(\.id)).compactMap { byID[$0] }
-        return HomeSection(title: HomeModulePreferences.Module.frequent.title, accessory: {
+        return HomeSection(title: HomeModulePreferences.Module.frequent.title, homeMetrics: metrics, accessory: {
             if let list {
                 NavigationLink(value: LibraryRoute.workList(list.id)) {
-                    sectionActionLabel("查看收藏夹", showsChevron: true)
+                    HomeSectionActionLabel(title: "查看收藏夹", showsChevron: true)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("查看完整收藏夹：\(list.name)")
@@ -470,22 +478,22 @@ struct HomeView: View {
     private func designationShelf(entries: [PickEntry]) -> some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
             let interval = ListeningHistory.interval(.week, at: context.date)
-            HomeSection(title: "我的指名榜", accessory: {
+            HomeSection(title: "我的指名榜", homeMetrics: metrics, accessory: {
                 Group {
                     if spendingRanking {
                         NavigationLink { [purchases] in
                             PurchaseRankingView(period: .all, sort: .spending, category: .actors, prepared: purchases, initialSection: .overview)
                         } label: {
-                            sectionActionLabel("查看更多")
+                            HomeSectionActionLabel(title: "查看更多")
                         }.accessibilityLabel("查看更多消费排行")
                     } else {
                         NavigationLink { ListeningStatisticsView() } label: {
-                            sectionActionLabel("查看更多")
+                            HomeSectionActionLabel(title: "查看更多")
                         }.accessibilityLabel("查看更多收听排行")
                     }
                 }.buttonStyle(.plain)
             }) {
-                VStack(alignment: .leading, spacing: HomeSectionMetrics.spacing) {
+                VStack(alignment: .leading, spacing: metrics.visual(HomeSectionMetrics.spacing)) {
                     Picker("指名榜依据", selection: $spendingRanking) {
                         Text("本周收听").tag(false)
                         Text("累计消费").tag(true)
@@ -509,7 +517,7 @@ struct HomeView: View {
         let records = PurchaseStatistics.records((purchases?.records ?? []).filter { ids.contains($0.id) }, during: nil)
             .filter { $0.price != nil }
         let ranks = Array(PurchaseStatistics.ranking(records, category: .actors, sort: .spending).prefix(3))
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: metrics.visual(12)) {
             if ranks.isEmpty { emptyShelf("填写声优与购入金额后，累计消费会显示在这里。") }
             ForEach(Array(ranks.enumerated()), id: \.element.id) { index, rank in
                 NavigationLink(value: LibraryRoute.category(LibraryCategoryFilter(category: .actors, name: rank.name))) {
@@ -522,30 +530,35 @@ struct HomeView: View {
         }
     }
     private func rankRow(_ position: Int, name: String, cover: URL?, value: String) -> some View {
-        HStack(spacing: 12) {
-            HomeRankNumber(position: position)
-            LocalArtwork(url: cover).frame(width: 48, height: 48).clipShape(RoundedRectangle(cornerRadius: 8))
-            VStack(alignment: .leading, spacing: 6) {
-                if !name.isEmpty { Text(name).font(.subheadline.weight(.semibold)).lineLimit(2) }
+        HStack(spacing: metrics.visual(12)) {
+            HomeRankNumber(position: position, metrics: metrics)
+            LocalArtwork(url: cover)
+                .frame(width: metrics.visual(48), height: metrics.visual(48))
+                .clipShape(RoundedRectangle(cornerRadius: metrics.visual(8)))
+            VStack(alignment: .leading, spacing: metrics.visual(6)) {
+                if !name.isEmpty { Text(name).font(.subheadline.weight(metrics.prefersLighterInk ? .medium : .semibold)).lineLimit(2) }
                 Text(value).font(.caption).foregroundStyle(theme.palette.secondaryText)
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(theme.palette.secondaryText)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+        }.frame(maxWidth: .infinity, minHeight: AppLayout.interactionHeight, alignment: .leading)
     }
 
     private func reunionShelf(entries: [PickEntry]) -> some View {
         let workID = reunionWorkID
-        return HomeSection(title: "好久不见", accessory: { EmptyView() }) {
-            if let workID, let entry = entries.first(where: { $0.workIDs.contains(workID) }) {
+        return HomeSection(title: "好久不见", homeMetrics: metrics, accessory: { EmptyView() }) {
+            if let workID, let entry = entries.first(where: { $0.leadingWorkIDs.contains(workID) }) {
+                let actor = entry.usingSource(workID).leadingActor
                 HomeArtworkCard(cover: information[workID]?.cover, minimumHeight: 140, leadingFraction: 0.55) {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: metrics.visual(10)) {
                         PersonNavigationLink(entry: entry, tagSuggestions: PickTags.unique(entries.flatMap(\.tags))) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(entry.name).font(.headline).lineLimit(2)
-                                Text(entry.actor.isEmpty ? "声优未填写" : "CV · \(entry.actor)").font(.caption.weight(.medium))
+                            VStack(alignment: .leading, spacing: metrics.visual(4)) {
+                                Text(entry.name).font(.headline.weight(metrics.prefersLighterInk ? .medium : .semibold)).lineLimit(2)
+                                Text(actor.isEmpty ? "声优未填写" : "CV · \(actor)").font(.caption.weight(.medium))
                                     .foregroundStyle(theme.palette.primaryText.opacity(0.85)).lineLimit(2)
                             }
+                            .frame(minHeight: metrics.visualScale < 1 ? AppLayout.interactionHeight : nil, alignment: .leading)
+                            .contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityHint("打开人物名片")
                         if let date = reunionLastListened {
                             Text("上次相见 · \(date.formatted(date: .abbreviated, time: .omitted))")
@@ -554,10 +567,12 @@ struct HomeView: View {
                         Button { playHomeWork(workID) } label: {
                             Text("再次见面").font(.caption.weight(.semibold))
                                 .foregroundStyle(theme == .day ? theme.palette.primaryText : Color(red: 0.17, green: 0.20, blue: 0.32))
-                                .padding(.horizontal, 16).padding(.vertical, 8)
+                                .padding(.horizontal, metrics.visual(16)).padding(.vertical, metrics.visual(8))
                                 .background(Color.white.opacity(0.75), in: Capsule())
                                 .background(.ultraThinMaterial, in: Capsule())
-                                .overlay { Capsule().strokeBorder(.white.opacity(0.85), lineWidth: 1) }
+                                .overlay { Capsule().strokeBorder(.white.opacity(0.85), lineWidth: metrics.stroke(1)) }
+                                .frame(minHeight: metrics.visualScale < 1 ? AppLayout.interactionHeight : nil)
+                                .contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityHint("播放推荐作品")
                     }
                 }.frame(maxWidth: .infinity)
@@ -575,12 +590,12 @@ struct HomeView: View {
         let trackCount = items.count - workCount
         let count = [workCount > 0 ? "\(workCount) 部" : nil, trackCount > 0 ? "\(trackCount) 轨" : nil]
             .compactMap { $0 }.joined(separator: " · ")
-        return HomeSection(title: "稍后再听", accessory: {
+        return HomeSection(title: "稍后再听", homeMetrics: metrics, accessory: {
             if !items.isEmpty { Text(count).font(.caption).foregroundStyle(theme.palette.secondaryText) }
         }) {
             if items.isEmpty { emptyShelf("长按作品加入播放队列，或在音轨菜单选择「稍后再听」。") }
             else {
-                VStack(spacing: 12) {
+                VStack(spacing: metrics.visual(12)) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                         HomeLaterListeningRow(title: item.title, cover: covers[item.id] ?? information[item.id]?.cover, hidesTitle: item.kind == .work,
                             position: index + 1, subtitle: item.kind == .work ? "整部作品" : titles[item.id] ?? "单条音轨",
@@ -593,23 +608,6 @@ struct HomeView: View {
                 }
             }
         }
-    }
-
-    private func sectionActionLabel(_ title: String, reservesHitArea: Bool = false, showsChevron: Bool = false) -> some View {
-        HStack(spacing: 4) {
-            Text(title)
-            if showsChevron {
-                Image(systemName: "chevron.right").accessibilityHidden(true)
-            }
-        }
-            .font(.caption2.weight(.medium))
-            .foregroundStyle(theme.palette.secondaryText)
-            .padding(.horizontal, 10).frame(minHeight: 26)
-            .homeGlass(radius: 13, showsFlowers: false, softEdges: true)
-            // 扩大点击范围后抵消布局留白，角标不会把题头撑成44点高。
-            .padding(.vertical, (AppLayout.interactionHeight - 26) / 2)
-            .contentShape(Rectangle())
-            .padding(.vertical, reservesHitArea ? 0 : -(AppLayout.interactionHeight - 26) / 2)
     }
 
     private func emptyShelf(_ message: String) -> some View {

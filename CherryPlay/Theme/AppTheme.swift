@@ -103,7 +103,7 @@ extension EnvironmentValues {
     }
 }
 
-private extension Color {
+extension Color {
     init(hex: UInt32) {
         self.init(
             .sRGB,

@@ -2,10 +2,12 @@ import SwiftUI
 
 /// 作品页与设定共用的正式添加入口，渠道直接调用现有导入流程。
 struct WorkAdditionView: View {
+    @Environment(\.appLayout) private var adaptive
     let onClose: () -> Void
     let onManual: () -> Void
     @Environment(\.showHome) private var showHome
     @Environment(\.appTheme) private var theme
+    @State private var showingBatchArchive = false
     @ScaledMetric(relativeTo: .body) private var rowHeight = 52.0
     @ScaledMetric(relativeTo: .body) private var iconWidth = 18.0
     @ScaledMetric(relativeTo: .footnote) private var cardSpacing = 48.0
@@ -33,13 +35,19 @@ struct WorkAdditionView: View {
                         Button(action: onManual) { row("手动填写 / DLsite", symbol: "square.and.pencil") }
                             .accessibilityIdentifier("addition.manual")
                         Divider()
-                        NavigationLink {
-                            PendingWorkScanView(archiveOnly: true)
-                        } label: { row("扫描资料库（不导入媒体）", symbol: "doc.text.magnifyingglass") }
-                            .accessibilityIdentifier("addition.archiveScan")
+                        Button { showingBatchArchive = true } label: {
+                            row("批量添加作品档案（无媒体）", symbol: "doc.on.doc")
+                        }
+                        .accessibilityIdentifier("addition.batchArchive")
+                    }
+                    section("恢复") {
+                        NavigationLink { ArchiveRestoreView() } label: {
+                            row("恢复档案", symbol: "square.and.arrow.down")
+                        }
+                        .accessibilityIdentifier("addition.restore")
                     }
                 }
-                .frame(maxWidth: 640, alignment: .leading).padding(20).frame(maxWidth: .infinity)
+                .frame(maxWidth: 640, alignment: .leading).padding(adaptive.visual(20)).frame(maxWidth: .infinity)
             }
             .background { HomeAtmosphere() }
             .styledNavigationTitle("添加作品")
@@ -52,6 +60,9 @@ struct WorkAdditionView: View {
             }
         }
         .buttonStyle(.plain).foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
+        .sheet(isPresented: $showingBatchArchive) {
+            DLsiteWatchImportSheet(destination: .archive)
+        }
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -61,9 +72,9 @@ struct WorkAdditionView: View {
     }
 
     private func row(_ title: String, symbol: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: adaptive.visual(8)) {
             SettingsIconLabel(title, symbol: symbol, spacing: 12, columnWidth: iconWidth, iconSize: iconWidth, iconWeight: .medium)
-                .font(.system(size: 16, weight: .regular))
+                .appFormFont(.body)
             Spacer(minLength: 8)
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(theme.palette.secondaryText)
                 .accessibilityHidden(true)
@@ -72,7 +83,7 @@ struct WorkAdditionView: View {
 
 }
 
-/// 添加作品与资料编辑共用的独立操作按钮。
+/// 资料编辑使用的独立操作按钮。
 struct WorkEditorAction: View {
     let title: String
     let action: () -> Void
@@ -85,7 +96,7 @@ struct WorkEditorAction: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title).font(.system(size: 16, weight: .regular))
+            Text(title).appFormFont(.body)
                 .foregroundStyle(theme == .day ? Color.white : theme.palette.backgroundBottom)
                 .frame(maxWidth: .infinity, minHeight: 48)
                 .background(theme.palette.accent, in: Capsule()).contentShape(Capsule())
@@ -109,7 +120,7 @@ struct WorkEditorSecondaryLabel: View {
             if let symbol { Label(title, systemImage: symbol) }
             else { Text(title) }
         }
-        .font(.system(size: 16, weight: .regular))
+        .appFormFont(.body)
         .foregroundStyle(theme.palette.accent)
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, minHeight: 44)

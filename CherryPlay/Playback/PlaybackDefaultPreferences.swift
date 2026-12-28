@@ -4,15 +4,26 @@ nonisolated enum PlaybackDefaultPreferences {
     // 沿用早期已纳入备份的字幕偏好键，已有选择不被重置。
     static let subtitlesKey = "player.showSubtitles"
     static let subtitleModeKey = "player.defaultSubtitleMode"
+    static let subtitleHighlightFollowsCoverKey = "player.subtitleHighlightFollowsCover"
+    static let subtitleLineSpacingKey = "player.subtitleLineSpacing"
+    static let defaultSubtitleLineSpacing = 4
+    static let subtitleLineSpacingRange = 4...32
+    static func normalizedSubtitleLineSpacing(_ size: Int) -> Int {
+        if size == 0 { return 0 }
+        return min(subtitleLineSpacingRange.upperBound, max(subtitleLineSpacingRange.lowerBound, size))
+    }
+
     static let subtitleFontSizeKey = "player.subtitleFontSize"
     static let subtitleFontSizeOptions = [0, 16, 18, 20, 22, 24, 26, 28]
+    static let subtitleFontSizeRange = 14...32
 
     static func normalizedSubtitleFontSize(_ size: Int) -> Int {
-        subtitleFontSizeOptions.contains(size) ? size : 0
+        subtitleFontSizeRange.contains(size) ? size : 0
     }
 
     static let playerStyleKey = "player.defaultStyle"
     static let faceTimeHeaderFollowsControlsKey = "player.faceTimeHeaderFollowsControls"
+    static let hidePortraitTitleKey = "player.hidePortraitTitle"
     static let portraitTitleFollowsControlsKey = "player.portraitTitleFollowsControls"
     static let faceTimeButtonsFollowControlsKey = "player.faceTimeButtonsFollowControls"
     static let rateKey = "playback.defaultRatePercent"
@@ -31,7 +42,7 @@ nonisolated enum PlaybackDefaultPreferences {
 }
 
 nonisolated enum PlaybackSubtitlePreference: String, CaseIterable {
-    case automatic, single, centeredSingle, multiple, centeredMultiple, off
+    case automatic, single, centeredSingle, multiple, centeredMultiple, leftAlignedMultiple, off
 
     var title: String {
         switch self {
@@ -40,6 +51,7 @@ nonisolated enum PlaybackSubtitlePreference: String, CaseIterable {
         case .centeredSingle: "居中单行字幕"
         case .multiple: "多行字幕"
         case .centeredMultiple: "居中多行字幕"
+        case .leftAlignedMultiple: "左对齐多行字幕"
         case .off: "关闭字幕"
         }
     }
@@ -49,10 +61,11 @@ nonisolated enum PlayerStyle: String, CaseIterable, Identifiable {
     case normal, subtitles, subtitlesB, subtitlesC, call
     var id: Self { self }
     var subtitleFontSizeKey: String { PlaybackDefaultPreferences.subtitleFontSizeKey + "." + rawValue }
+    var subtitleAppearanceKey: String { "player.subtitleAppearance." + rawValue }
     var subtitlePreferenceKey: String { "player.defaultSubtitleMode." + rawValue }
     var subtitleOptions: [PlaybackSubtitlePreference] {
         switch self {
-        case .normal: [.single, .multiple, .off]
+        case .normal: [.single, .multiple, .leftAlignedMultiple, .off]
         case .subtitlesB: [.single, .centeredSingle, .multiple, .centeredMultiple, .off]
         case .subtitles: [.multiple, .off]
         case .subtitlesC: [.multiple, .centeredSingle, .off]
@@ -61,6 +74,7 @@ nonisolated enum PlayerStyle: String, CaseIterable, Identifiable {
     }
 
     func subtitleTitle(for option: PlaybackSubtitlePreference) -> String {
+        if self == .normal && option == .multiple { return "居中多行字幕" }
         if self == .subtitlesC {
             if option == .multiple { return "左对齐" }
             if option == .centeredSingle { return "居中" }
@@ -87,6 +101,28 @@ nonisolated enum PlayerStyle: String, CaseIterable, Identifiable {
         case .call: "video"
         }
     }
+}
+
+nonisolated struct PlayerSubtitleAppearance: RawRepresentable, Equatable {
+    let size: Int
+    let spacing: Int
+    let followsCover: Bool
+
+    init(size: Int, spacing: Int, followsCover: Bool) {
+        self.size = PlaybackDefaultPreferences.normalizedSubtitleFontSize(size)
+        self.spacing = PlaybackDefaultPreferences.normalizedSubtitleLineSpacing(spacing)
+        self.followsCover = followsCover
+    }
+
+    init?(rawValue: String) {
+        let values = rawValue.split(separator: ",")
+        guard values.count == 3, let size = Int(values[0]), let spacing = Int(values[1]),
+              let followsCover = Bool(String(values[2])) else { return nil }
+        self.init(size: size, spacing: spacing, followsCover: followsCover)
+        guard self.rawValue == rawValue else { return nil }
+    }
+
+    var rawValue: String { "\(size),\(spacing),\(followsCover)" }
 }
 
 /// 从1×开始；手动速度仅在当前 App 播放会话保留。

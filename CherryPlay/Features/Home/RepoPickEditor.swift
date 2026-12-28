@@ -190,12 +190,13 @@ private enum RepoPickLimit {
 }
 
 private struct RepoPickWorkRow: View {
+    @Environment(\.appLayout) private var adaptive
     let work: RepoPickSource
     var title: String? = nil
     var subtitle: String? = nil
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: adaptive.visual(12)) {
             Group {
                 if let cover = work.cover {
                     Image(decorative: cover, scale: 1)
@@ -215,9 +216,9 @@ private struct RepoPickWorkRow: View {
                 }
             }
             .frame(width: 58, height: 46)
-            .clipShape(.rect(cornerRadius: 7))
+            .clipShape(.rect(cornerRadius: adaptive.visual(7)))
             .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: adaptive.visual(4)) {
                 Text(title ?? work.title).workNamePrivacy().font(.subheadline.weight(.semibold)).lineLimit(2)
                 if let detail = subtitle ?? (work.details.isEmpty ? nil : work.details) {
                     Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
@@ -279,6 +280,7 @@ enum RepoPickFormat: CaseIterable, Hashable {
 }
 
 struct RepoPickEditor: View {
+    @Environment(\.appLayout) private var adaptive
     @Environment(\.modelContext) private var modelContext
     @Environment(\.appTheme) private var theme
     var format: RepoPickFormat = .grid
@@ -403,7 +405,7 @@ struct RepoPickEditor: View {
             if !previewing { previewTask?.cancel() }
         }
         .overlay {
-            if preparingPreview { ProgressView("正在生成预览…").padding(16).background(.regularMaterial, in: .rect(cornerRadius: 12)) }
+            if preparingPreview { ProgressView("正在生成预览…").padding(adaptive.visual(16)).background(.regularMaterial, in: .rect(cornerRadius: adaptive.visual(12))) }
         }
         .disabled(preparingPreview)
         .alert("Repo 海报", isPresented: statusBinding(inPreview: false)) {
@@ -413,12 +415,12 @@ struct RepoPickEditor: View {
 
     private var selection: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: adaptive.visual(12)) {
                 Text("选择\(entryName)")
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 addWorksButton(isPeople ? "选择人物" : "导入或选择作品")
-                    .padding(.top, 4)
+                    .padding(.top, adaptive.visual(4))
                 displaySettingsButton
                 Text(format == .reviewCollection ? "每页可放 2、4、6 或 8 部作品。" : "每次制作一页，最多 \(format.maxWorks) \(countUnit)。")
                     .font(.footnote)
@@ -426,18 +428,18 @@ struct RepoPickEditor: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, repoPickListInset)
-            .padding(.vertical, 16)
+            .padding(.vertical, adaptive.visual(16))
         }
     }
 
     private var receiptEditor: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 12) {
+            VStack(spacing: adaptive.visual(12)) {
                 addWorksButton(slots.isEmpty ? "导入或选择作品" : "更换作品")
                 displaySettingsButton
             }
             .padding(.horizontal, repoPickListInset)
-            .padding(.vertical, 12)
+            .padding(.vertical, adaptive.visual(12))
             Form {
                 if let slot = slots.first {
                     Section {
@@ -480,8 +482,8 @@ struct RepoPickEditor: View {
                                     moveLabel: String, moveIcon: String) -> some View {
         Section {
             ForEach(fields) { $field in
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: adaptive.visual(8)) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                         TextField("项目名称", text: $field.name)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(theme.palette.secondaryText)
@@ -532,7 +534,7 @@ struct RepoPickEditor: View {
 
     private var editor: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 12) {
+            VStack(spacing: adaptive.visual(12)) {
                 displaySettingsButton
                 addWorksButton("继续添加\(entryName)")
                 if needsPairedWorks {
@@ -544,7 +546,7 @@ struct RepoPickEditor: View {
 
             }
             .padding(.horizontal, repoPickListInset)
-            .padding(.vertical, 12)
+            .padding(.vertical, adaptive.visual(12))
 
             Form {
                 if listEditMode.isEditing {
@@ -583,11 +585,11 @@ struct RepoPickEditor: View {
         Button(action: action) {
             Label(title, systemImage: icon)
                 .foregroundStyle(theme.palette.accent)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.horizontal, adaptive.visual(12))
+                .padding(.vertical, adaptive.visual(10))
                 .frame(maxWidth: .infinity)
-                .background(theme.palette.accent.opacity(0.16), in: .rect(cornerRadius: 12))
-                .contentShape(.rect(cornerRadius: 12))
+                .background(theme.palette.accent.opacity(0.16), in: .rect(cornerRadius: adaptive.visual(12)))
+                .contentShape(.rect(cornerRadius: adaptive.visual(12)))
         }
         .buttonStyle(.plain)
     }
@@ -701,7 +703,7 @@ struct RepoPickEditor: View {
 
     private func posterHeaderField(_ prompt: String, text: Binding<String>, limit: Int) -> some View {
         let count = text.wrappedValue.count
-        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+        return HStack(alignment: .firstTextBaseline, spacing: adaptive.visual(12)) {
             TextField(prompt, text: text)
             Text("\(count)/\(limit) 字")
                 .font(.caption.monospacedDigit())
@@ -756,7 +758,7 @@ struct RepoPickEditor: View {
 
     private func workRows(_ entries: [RepoPickSlot]) -> some View {
         ForEach(entries) { slot in
-            HStack(spacing: 8) {
+            HStack(spacing: adaptive.visual(8)) {
                 if !listEditMode.isEditing {
                     Button {
                         if let index = slots.firstIndex(where: { $0.id == slot.id }) {
@@ -777,7 +779,7 @@ struct RepoPickEditor: View {
                 Button {
                     if !listEditMode.isEditing { editing = slot }
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: adaptive.visual(8)) {
                         RepoPickWorkRow(work: slot.work, title: slot.posterTitle, subtitle: format == .listeningTimeline
                             ? slot.timelineDay(using: display.timelineDateSource) ?? display.timelineDateSource.missingLabel
                             : (slot.heading.isEmpty ? nil : slot.heading))
@@ -808,7 +810,7 @@ struct RepoPickEditor: View {
                             .resizable()
                             .scaledToFit()
                             .frame(maxWidth: RepoPickPoster.width)
-                            .padding(12)
+                            .padding(adaptive.visual(12))
                     } else {
                         Color.clear
                             .aspectRatio(page.size.width / page.size.height, contentMode: .fit)
@@ -822,7 +824,7 @@ struct RepoPickEditor: View {
                                 }
                             }
                             .frame(maxWidth: RepoPickPoster.width)
-                            .padding(12)
+                            .padding(adaptive.visual(12))
                     }
                 }
                 .accessibilityLabel("海报预览")
@@ -856,7 +858,7 @@ struct RepoPickEditor: View {
         }
         .safeAreaPadding(.bottom, bottomClearance)
         .overlay {
-            if preparingPreview { ProgressView().padding(16).background(.regularMaterial, in: .rect(cornerRadius: 12)) }
+            if preparingPreview { ProgressView().padding(adaptive.visual(16)).background(.regularMaterial, in: .rect(cornerRadius: adaptive.visual(12))) }
         }
         .alert("Repo 海报", isPresented: statusBinding(inPreview: true)) {
             Button("好") { status = nil }
@@ -1021,6 +1023,7 @@ struct RepoPickEditor: View {
 }
 
 private struct RepoPickEntryEditor: View {
+    @Environment(\.appLayout) private var adaptive
     @State var slot: RepoPickSlot
     let following: [RepoPickSlot]
     let timelineDateSource: RepoTimelineDateSource?
@@ -1041,7 +1044,7 @@ private struct RepoPickEntryEditor: View {
             }
             Section {
                 RepoPickWorkRow(work: slot.work)
-                VStack(spacing: 4) {
+                VStack(spacing: adaptive.visual(4)) {
                     TextField("这个格子的题头（选填）", text: $slot.heading)
                     RepoPickLimit.counter(slot.heading, limit: RepoPickLimit.heading)
                 }
@@ -1144,6 +1147,7 @@ private struct RepoPickEntryEditor: View {
 }
 
 private struct RepoPickPeoplePicker: View {
+    @Environment(\.appLayout) private var adaptive
     let people: [PickEntry]
     let loading: Bool
     let existing: Set<String>
@@ -1157,7 +1161,7 @@ private struct RepoPickPeoplePicker: View {
     private var matches: [PickEntry] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return people.filter { person in
-            query.isEmpty || [person.name, person.creditedActors.joined(separator: "、"), person.circle]
+            query.isEmpty || [person.name, person.leadingActors.joined(separator: "、"), person.circle]
                 .contains { $0.localizedCaseInsensitiveContains(query) }
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -1177,14 +1181,14 @@ private struct RepoPickPeoplePicker: View {
                     let alreadyAdded = existing.contains(person.id)
                     let checked = selected.contains { $0.id == person.id }
                     let source = RepoPickSource(id: person.id, title: person.name, code: "",
-                                                cv: person.creditedActors.joined(separator: "、"), circle: person.circle,
+                                                cv: person.leadingActors.joined(separator: "、"), circle: person.circle,
                                                 coverURL: person.photoURL ?? (person.silhouette == nil ? person.cover : nil),
                                                 person: person)
                     Button {
                         if checked { selected.removeAll { $0.id == person.id } }
                         else { selected.append(RepoPickSlot(work: source)) }
                     } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: adaptive.visual(8)) {
                             RepoPickWorkRow(work: source)
                             Image(systemName: checked || alreadyAdded ? "checkmark.circle.fill" : "circle")
                                 .accessibilityHidden(true)
@@ -1219,6 +1223,7 @@ private struct RepoPickPeoplePicker: View {
 }
 
 private struct RepoPickSourcePicker: View {
+    @Environment(\.appLayout) private var adaptive
     @Query(filter: #Predicate<Work> { !$0.isHidden && $0.trashedAt == nil }, sort: \Work.importedAt, order: .reverse)
     private var works: [Work]
     let existing: Set<String>
@@ -1312,7 +1317,7 @@ private struct RepoPickSourcePicker: View {
         }
         .listStyle(.insetGrouped)
         .contentMargins(.horizontal, repoPickListInset, for: .scrollContent)
-        .listSectionSpacing(HomeSectionMetrics.spacing)
+        .listSectionSpacing(adaptive.visual(HomeSectionMetrics.spacing))
         .contentMargins(.top, 12, for: .scrollContent)
         .scrollDismissesKeyboard(.interactively)
         .scrollContentBackground(.hidden)
@@ -1350,7 +1355,7 @@ private struct RepoPickSourcePicker: View {
                     .disabled(selected.isEmpty || workingCode != nil)
             }
             .padding(.horizontal, repoPickListInset)
-            .padding(.vertical, 10)
+            .padding(.vertical, adaptive.visual(10))
             .background(.bar)
         }
         .onChange(of: source) { searchFocused = false }
@@ -1404,7 +1409,7 @@ private struct RepoPickSourcePicker: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 if let workingCode {
-                    HStack(spacing: 10) {
+                    HStack(spacing: adaptive.visual(10)) {
                         ProgressView()
                         Text("正在读取 \(workingCode)").font(.footnote).foregroundStyle(.secondary)
                     }
@@ -1498,7 +1503,7 @@ private struct RepoPickSourcePicker: View {
             Spacer()
             if maxWorks > 1 { bulkSelectionButton(entries) }
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, adaptive.visual(8))
     }
 
     private func bulkSelectionButton(_ entries: [RepoPickSlot]) -> some View {
@@ -1538,7 +1543,7 @@ private struct RepoPickSourcePicker: View {
             if checked { selected.removeAll { $0.id == work.id } }
             else { stage(work, review: review) }
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: adaptive.visual(12)) {
                 let subtitle = alreadyAdded && !checked ? "已加入 Repo" : nil
                 if source == .code {
                     RepoPickWorkRow(work: work, subtitle: subtitle)

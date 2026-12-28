@@ -3,6 +3,7 @@ import SwiftData
 
 /// 标签本身与关联人物统一管理，不改变角色列表筛选。
 struct PickTagLibraryView: View {
+    @Environment(\.appLayout) private var adaptive
     let entries: [PickEntry]
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
@@ -40,14 +41,14 @@ struct PickTagLibraryView: View {
         let counts = prepared.value.counts
         LibraryNavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: adaptive.visual(16)) {
                     Text("编辑标签名称、分类与颜色，或直接管理关联人物。")
                         .font(.footnote).foregroundStyle(theme.palette.secondaryText)
                     Picker("标签分类", selection: $category) {
                         ForEach(PickTagCategory.allCases) { Text(categoryTexts.title($0)).tag($0) }
                     }.pickerStyle(.segmented)
                         .onChange(of: category) { query = "" }
-                    HStack(spacing: 8) {
+                    HStack(spacing: adaptive.visual(8)) {
                         Image(systemName: "magnifyingglass").foregroundStyle(theme.palette.secondaryText)
                         TextField("搜索标签", text: $query, prompt: Text(categoryTexts.description(category)))
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -56,8 +57,8 @@ struct PickTagLibraryView: View {
                                 Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
                             }.accessibilityLabel("清除搜索")
                         }
-                    }.font(.subheadline).padding(.horizontal, 14).frame(minHeight: 44)
-                        .background(surface, in: RoundedRectangle(cornerRadius: 12))
+                    }.font(.subheadline).padding(.horizontal, adaptive.visual(14)).frame(minHeight: 44)
+                        .background(surface, in: RoundedRectangle(cornerRadius: adaptive.visual(12)))
                     HStack {
                         Text("\(categoryTexts.title(category)) · \(categoryTags.count) 个标签").font(.subheadline.weight(.semibold))
                         Spacer()
@@ -68,9 +69,9 @@ struct PickTagLibraryView: View {
                     }
                     LazyVStack(spacing: 0) {
                         ForEach(results) { tag in
-                            HStack(spacing: 12) {
+                            HStack(spacing: adaptive.visual(12)) {
                                 Button { editingTag = tag } label: {
-                                    VStack(alignment: .leading, spacing: 4) {
+                                    VStack(alignment: .leading, spacing: adaptive.visual(4)) {
                                         PickTagBadge(tag: tag)
                                         Text("关联 \(counts[tag.id, default: 0]) 位人物")
                                             .font(.caption).foregroundStyle(theme.palette.secondaryText)
@@ -84,15 +85,15 @@ struct PickTagLibraryView: View {
                                 Button(role: .destructive) { deletingTag = tag; confirmsDelete = true } label: {
                                     Image(systemName: "trash").frame(width: 44, height: 44)
                                 }.accessibilityLabel("删除标签\(tag.name)")
-                            }.padding(.horizontal, 14).padding(.vertical, 8)
-                            if tag.id != results.last?.id { Divider().padding(.horizontal, 14) }
+                            }.padding(.horizontal, adaptive.visual(14)).padding(.vertical, adaptive.visual(8))
+                            if tag.id != results.last?.id { Divider().padding(.horizontal, adaptive.visual(14)) }
                         }
                         if results.isEmpty {
                             Text("没有匹配的标签").font(.subheadline)
-                                .foregroundStyle(theme.palette.secondaryText).padding(14)
+                                .foregroundStyle(theme.palette.secondaryText).padding(adaptive.visual(14))
                         }
-                    }.background(surface, in: RoundedRectangle(cornerRadius: 16))
-                }.padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 20)
+                    }.background(surface, in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
+                }.padding(.horizontal, adaptive.visual(16)).padding(.top, adaptive.visual(12)).padding(.bottom, adaptive.visual(20))
                     .frame(maxWidth: 700).frame(maxWidth: .infinity)
             }
             .background { AppAtmosphere() }

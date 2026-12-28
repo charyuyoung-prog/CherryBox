@@ -2,11 +2,13 @@ import SwiftUI
 import SwiftData
 
 struct WorkStatisticsBatchEditor: View {
+    @Environment(\.appLayout) private var adaptive
     private enum Field: String, CaseIterable, Identifiable {
         case circle = "社团", cv = "CV", price = "购入价", officialPrice = "DLsite原价"
         case purchased = "购入日期", released = "发售日期", custom = "自定义项目"
 
         var id: Self { self }
+        var label: String { self == .cv ? "主演 CV" : rawValue }
         var key: String { self == .officialPrice ? DLsiteMetadataDraft.officialPriceField : WorkInfoEditing.key(rawValue) }
         var isDate: Bool { self == .purchased || self == .released }
         var contributor: ContributorRenameStore.Kind? {
@@ -30,6 +32,7 @@ struct WorkStatisticsBatchEditor: View {
            sort: \Work.importedAt, order: .reverse) private var works: [Work]
     private let contributorKind: ContributorRenameStore.Kind?
     private let membershipName: String?
+    private let excludedWorkIDs: Set<UUID>
     @State private var initialMemberIDs: Set<UUID>
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
@@ -47,9 +50,11 @@ struct WorkStatisticsBatchEditor: View {
     @State private var saving: Task<Void, Never>?
     @State private var result: String?
 
-    init(contributorKind: ContributorRenameStore.Kind? = nil, membershipName: String? = nil, memberIDs: Set<UUID> = []) {
+    init(contributorKind: ContributorRenameStore.Kind? = nil, membershipName: String? = nil, memberIDs: Set<UUID> = [],
+         excludedWorkIDs: Set<UUID> = []) {
         self.contributorKind = contributorKind
         self.membershipName = membershipName
+        self.excludedWorkIDs = excludedWorkIDs
         _initialMemberIDs = State(initialValue: membershipName == nil ? [] : memberIDs)
         _field = State(initialValue: contributorKind == .cv ? .cv : .circle)
         _text = State(initialValue: membershipName ?? "")
@@ -57,11 +62,11 @@ struct WorkStatisticsBatchEditor: View {
     }
 
     private var title: String {
-        contributorKind == nil ? "资料快速填写" : "批量填写" + field.rawValue
+        contributorKind == nil ? "资料快速填写" : "批量填写" + field.label
     }
 
     private var candidates: [Work] {
-        works
+        excludedWorkIDs.isEmpty ? works : works.filter { !excludedWorkIDs.contains($0.id) }
     }
 
     private var fieldKey: String {
@@ -89,7 +94,7 @@ struct WorkStatisticsBatchEditor: View {
         return List {
             editor
             Section {
-                HStack(spacing: 12) {
+                HStack(spacing: adaptive.visual(12)) {
                     Text("已选 \(selected.count) 部")
                         .foregroundStyle(theme.palette.secondaryText)
                     Spacer(minLength: 0)
@@ -170,11 +175,11 @@ struct WorkStatisticsBatchEditor: View {
     private var editor: some View {
         Section {
             if let membershipName {
-                LabeledContent(field.rawValue, value: membershipName)
+                LabeledContent(field.label, value: membershipName)
             } else {
                 if contributorKind == nil {
                     Picker("填写项目", selection: $field) {
-                        ForEach(Field.allCases) { field in Text(field.rawValue).tag(field) }
+                        ForEach(Field.allCases) { field in Text(field.label).tag(field) }
                     }
                 }
                 if field == .custom {
@@ -184,7 +189,7 @@ struct WorkStatisticsBatchEditor: View {
                 if field.isDate {
                     DatePicker(field.rawValue, selection: $date, displayedComponents: .date)
                 } else {
-                    TextField(field == .officialPrice ? "金额（pt）" : field == .custom ? "填写内容" : field.rawValue, text: $text)
+                    TextField(field == .officialPrice ? "金额（pt）" : field == .custom ? "填写内容" : field.label, text: $text)
                         .keyboardType(field == .officialPrice ? .numberPad : field == .price ? .decimalPad : .default)
                         .autocorrectionDisabled()
                 }
@@ -216,7 +221,7 @@ struct WorkStatisticsBatchEditor: View {
         return Button {
             if !selected.insert(row.id).inserted { selected.remove(row.id) }
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: adaptive.visual(10)) {
                 CollectionWorkLabel(title: row.title, cover: row.cover, actors: current.isEmpty ? "未填写" : (field == .officialPrice ? current + " pt" : current))
                 CollectionSelectionMark(selected: checked)
             }

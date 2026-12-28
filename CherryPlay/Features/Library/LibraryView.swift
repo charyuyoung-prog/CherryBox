@@ -15,6 +15,7 @@ struct LibraryView: View {
     @State private var categoryCoverSeed: UInt64 = .random(in: .min ... .max)
     @AppStorage(BrowsePageSettings.key) private var itemsPerPage = 12
     @Environment(\.appTheme) private var theme
+    @Environment(\.appLayout) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.purchaseUnit) private var purchaseUnit
     @Environment(\.modelContext) private var context
@@ -67,6 +68,15 @@ struct LibraryView: View {
             else if categoryFilter.category == .circles { circleShowsCharacters = newValue }
         }
     }
+    private var isCVDetail: Bool {
+        categoryFilter?.category == .actors && categoryFilter?.isUnassigned == false
+    }
+    @State private var showsSupporting = false
+    @State private var guestWorkIDs = ObservedPreparation(Set<UUID>())
+    @State private var supportingSort: LibrarySort = .imported
+    @State private var supportingDescending = true
+    private var viewingSupporting: Bool { isCVDetail && !categoryShowsCharacters && showsSupporting }
+    private var workSort: LibrarySort { viewingSupporting ? supportingSort : sort }
     @State private var showingAuthorStatistics = false
     @State private var showingAuthorSpending = false
     @State private var unreadableSources = 0
@@ -161,7 +171,9 @@ struct LibraryView: View {
                             RosterPickPage { setPickPresented(false) }
                         }
                         .toolbar(.hidden, for: .tabBar)
+                        .compositingGroup()
                         .transition(.opacity)
+                        .zIndex(1)
                     }
                 }
             } else {
@@ -171,7 +183,9 @@ struct LibraryView: View {
     }
 
     private func setPickPresented(_ presented: Bool) {
-        withAnimation(.easeInOut(duration: 0.18)) { showingPick = presented }
+        withAnimation(.easeInOut(duration: 0.28)) {
+            showingPick = presented
+        }
     }
 
     private func browserNavigation(eligible: [Work], page: BrowsePage<Work>, countText: String) -> some View {
@@ -239,7 +253,7 @@ struct LibraryView: View {
     }
 
     private var categoryToolbarButtons: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: layout.visual(8)) {
             Button {
                 showingCategoryOptions = true
             } label: {
@@ -252,6 +266,7 @@ struct LibraryView: View {
                                      symbol: categoryShowsCharacters ? "square.grid.2x2" : "person.crop.rectangle") {
                         closeCategoryOptions {
                             categoryShowsCharacters.toggle()
+                            showsSupporting = false
                             dateRange = RosterDateRange()
                             currentPage = 1
                         }
@@ -295,7 +310,7 @@ struct LibraryView: View {
 
     private func browserUpdates(eligible: [Work], page: BrowsePage<Work>, countText: String, favoriteIDs: Set<UUID>) -> some View {
         let request = MetadataRequest(snapshots: works.map(HomeGreetingCatalog.Snapshot.init),
-                                      needsPeople: categoryShowsCharacters || rosterFavoritesOnly || filtersWithoutCharacters || (categoryFilter == nil
+                                      needsPeople: categoryShowsCharacters || filtersWithoutCharacters || (categoryFilter == nil
                                         && (category == .characters || showingTagLibrary || (category == .works && showingSearch))))
         return browserNavigation(eligible: eligible, page: page, countText: countText)
         .onAppear {
@@ -307,6 +322,7 @@ struct LibraryView: View {
                 if defaultHideWithoutAudio { audioFilter = .nonArchive }
             }
         }
+        .resolveStoryFavorites(works)
         .task(id: request) {
             let sameSources = loadedMetadataSnapshots == request.snapshots
             // 分类／底栏切回不清空已完成的结果；只有资料变化或缺少所需结果才加载。
@@ -371,7 +387,7 @@ struct LibraryView: View {
         .onChange(of: dateRange) { currentPage = 1 }
         .onChange(of: rosterFavoritesOnly) { currentPage = 1 }
         .onChange(of: audioFilter) { currentPage = 1 }
-        // 未开启最爱筛选时，无需为页码校正合并整个人物名册。
+        // 取消最爱时，当前页可能已经没有故事。
         .onChange(of: favoriteIDs) { clampPage() }
         .onChange(of: preparedPeople.associatedWorkIDs) {
             if filtersWithoutCharacters { clampPage() }
@@ -400,7 +416,8 @@ struct LibraryView: View {
             LibraryNavigationStack {
                 WorkStatisticsBatchEditor(contributorKind: kind,
                                           membershipName: name.isEmpty ? nil : name,
-                                          memberIDs: Set(authorWorks.map(\.id)))
+                                          memberIDs: Set(authorWorks.map(\.id)),
+                                          excludedWorkIDs: supportingMembershipIDs)
             }
         }
         .sheet(isPresented: $showingTagLibrary) {
@@ -426,6 +443,27 @@ struct LibraryView: View {
         return CollectionSearch.index(works: works)
     }
 
+    private struct CreditRequest: Equatable {
+        let actor: String
+        let workIDs: [UUID]
+    }
+
+    private var guestRequest: CreditRequest {
+        CreditRequest(actor: isCVDetail ? categoryFilter?.name ?? "" : "", workIDs: isCVDetail ? works.map(\.id) : [])
+    }
+
+    private func guestMembership() -> Set<UUID> {
+        guard let filter = categoryFilter, isCVDetail else { return [] }
+        let actor = PickCatalog.normalized(filter.name)
+        var matches = Set<UUID>()
+        for work in works where work.guestCVNames != nil || work.seriesGuestCVNames != nil {
+            let names = WorkSupportingCast.guestNames(manual: work.guestCVNames, automatic: work.seriesGuestCVNames,
+                                                      excluding: [])
+            if names.contains(where: { PickCatalog.normalized($0) == actor }) { matches.insert(work.id) }
+        }
+        return matches
+    }
+
     private var browserContent: some View {
         let needsWorks = categoryFilter != nil || category != .characters
         let favoriteIDs = activeFavoriteWorkIDs
@@ -436,6 +474,7 @@ struct LibraryView: View {
         let countText = needsWorks ? resultCountText(eligible: eligible, orderedCount: ordered.count) : ""
         return browserUpdates(eligible: eligible, page: page, countText: countText, favoriteIDs: favoriteIDs)
         .prepareObserved(trackSearchIndex, input: searchWorkIDs, producer: prepareTrackSearch)
+        .prepareObserved(guestWorkIDs, input: guestRequest, producer: guestMembership)
         .workImportFlow(isPresented: $showingFileImporter) { work in
             selectCategory(.works)
             searchQueries[.works] = ""
@@ -466,10 +505,23 @@ struct LibraryView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if categoryFilter == nil {
                         heading
-                        categories.padding(.top, AppLayout.browserRowSpacing)
+                        categories.padding(.top, layout.visual(AppLayout.browserRowSpacing))
                     }
 
-                    if categoryFilter != nil && informationLoaded {
+                    if isCVDetail && !categoryShowsCharacters {
+                        Picker("出演身份", selection: $showsSupporting) {
+                            Text("主演作品").tag(false)
+                            Text("助演作品").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.bottom, layout.visual(12))
+                        .onChange(of: showsSupporting) {
+                            currentPage = 1
+                            dateRange = RosterDateRange()
+                            quickPlayback.cancelQuickPlayback()
+                        }
+                    }
+                    if categoryFilter != nil && informationLoaded && !viewingSupporting {
                         authorStatistics.padding(.bottom, 16)
                     }
                     if showingSearch { searchField.padding(.top, 8) }
@@ -482,7 +534,8 @@ struct LibraryView: View {
                     }
                 }
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: category)
-                .padding(.horizontal, 20).padding(.top, categoryFilter == nil ? 16 : 8).padding(.bottom, 24)
+                .padding(.horizontal, layout.pageInset)
+                .padding(.top, layout.visual(categoryFilter == nil ? 16 : 8)).padding(.bottom, layout.visual(24))
                 .frame(maxWidth: 760).frame(maxWidth: .infinity).playbackContentPadding()
             }
             .onChange(of: currentPage) {
@@ -498,9 +551,9 @@ struct LibraryView: View {
     private func categoryContent(eligible: [Work], page: BrowsePage<Work>, countText: String, proxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if categoryFilter == nil && category != .characters {
-                controls(countText: countText).padding(.vertical, AppLayout.browserControlsSpacing)
+                controls(countText: countText).padding(.vertical, layout.browserControlsSpacing)
             } else if !categoryShowsCharacters && (categoryFilter != nil || category != .characters) {
-                controls(countText: countText).padding(.bottom, 10)
+                controls(countText: countText).padding(.bottom, layout.visual(10))
             }
             if showsCharacterCards {
                 PickCatalogView(preparedCatalog: PreparedPickCatalog(entries: automaticPeople, sources: sources,
@@ -515,7 +568,7 @@ struct LibraryView: View {
                                 randomSeed: rosterRandomSeed, audioFilter: audioFilter,
                                 audioMatchingWorkIDs: audioFilter == .all ? nil : Set(works.filter { matchesAudio($0) }.map(\.id)),
                                 onPageChange: { proxy.scrollTo("libraryTop", anchor: .top) })
-                    .padding(.top, AppLayout.browserControlsSpacing)
+                    .padding(.top, layout.browserControlsSpacing)
             } else if works.isEmpty {
                 ContentUnavailableView {
                     Label("还没有作品", systemImage: "square.grid.2x2")
@@ -529,7 +582,7 @@ struct LibraryView: View {
             } else if !informationLoaded || (supportsRoleSearch && !peopleLoaded && !query.isEmpty)
                 || (audioFilter.checksLocalAudio && localAudioMatches?.request != localAudioRequest)
                 || (filtersWithoutCharacters && (!peopleLoaded || !preparedPeople.ready)) {
-                ProgressView("正在读取本地资料…").frame(maxWidth: .infinity).padding(.vertical, 32)
+                ProgressView("正在读取本地资料…").frame(maxWidth: .infinity).padding(.vertical, layout.visual(32))
             } else if eligible.isEmpty && (rosterFavoritesOnly || audioFilter != .all) {
                 ContentUnavailableView("没有符合条件的作品", systemImage: "line.3.horizontal.decrease",
                     description: Text("试试调整作品或最爱人物筛选。"))
@@ -542,9 +595,14 @@ struct LibraryView: View {
                     .padding(.top, 0)
             } else if page.items.isEmpty {
                 if !workFieldRequest.needle.isEmpty, fieldMatches?.request != workFieldRequest {
-                    ProgressView("正在搜索作品资料…").frame(maxWidth: .infinity).padding(.vertical, 32)
+                    ProgressView("正在搜索作品资料…").frame(maxWidth: .infinity).padding(.vertical, layout.visual(32))
                 } else {
-                    ContentUnavailableView.search(text: query)
+                    if isCVDetail && query.isEmpty {
+                        ContentUnavailableView(viewingSupporting ? "暂无助演作品" : "暂无主演作品",
+                                               systemImage: "square.grid.2x2")
+                    } else {
+                        ContentUnavailableView.search(text: query)
+                    }
                 }
             } else {
                 workPage(page.items)
@@ -568,7 +626,7 @@ struct LibraryView: View {
     private var supportsRoleSearch: Bool { categoryFilter == nil && category == .works }
     private var libraryRandomSeed: UInt64 { UInt64(libraryRandomSeedText) ?? 42 }
     private var favoriteWorkIDs: Set<UUID> {
-        preparedPeople.favoriteWorkIDs
+        Set(works.filter(\.favorite).map(\.id))
     }
     private var activeFavoriteWorkIDs: Set<UUID> {
         rosterFavoritesOnly && (categoryFilter != nil || category != .characters) ? favoriteWorkIDs : []
@@ -590,8 +648,14 @@ struct LibraryView: View {
                 && (!rosterFavoritesOnly || favoriteIDs.contains($0.id))
         }
     }
-    private var activeSort: Binding<LibrarySort> { showingWorks ? $sort : $indexSort }
-    private var activeDescending: Binding<Bool> { showingWorks ? $descending : $indexDescending }
+    private var activeSort: Binding<LibrarySort> {
+        if viewingSupporting { return $supportingSort }
+        return showingWorks ? $sort : $indexSort
+    }
+    private var activeDescending: Binding<Bool> {
+        if viewingSupporting { return $supportingDescending }
+        return showingWorks ? $descending : $indexDescending
+    }
 
     private var heading: some View {
         RosterPageHeading(toolSpacing: 2) {
@@ -662,7 +726,7 @@ struct LibraryView: View {
                         .overlay { Capsule().fill(theme.palette.backgroundBottom.opacity(0.22)) }
                 }
         } else {
-            primaryCategories.padding(4).homeGlass(radius: 28, showsFlowers: false)
+            primaryCategories.padding(4).homeGlass(radius: layout.visual(28), showsFlowers: false)
         }
     }
 
@@ -677,15 +741,15 @@ struct LibraryView: View {
     }
 
     private var primaryCategories: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: layout.visual(4)) {
             ForEach(LibraryTab.allCases) { option in
                 Button {
                     selectCategory(option)
                 } label: {
                     Text(option.title)
-                        .font(.system(.headline, design: .serif).weight(category == option ? .semibold : .medium))
+                        .font(.system(.headline, design: .serif).weight(category == option ? (layout.prefersLighterInk ? .medium : .semibold) : (layout.prefersLighterInk ? .regular : .medium)))
                         .foregroundStyle(category == option ? theme.palette.surface : theme.palette.secondaryText)
-                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .frame(maxWidth: .infinity, minHeight: max(AppLayout.interactionHeight, layout.visual(46)))
                         .background {
                             if category == option {
                                 Capsule()
@@ -724,15 +788,8 @@ struct LibraryView: View {
     }
 
     private var searchField: some View {
-        HStack {
-            TextField("搜索\(searchDescription)", text: Binding(get: { query }, set: { query = $0 }))
-                .focused($searchFocused).textInputAutocapitalization(.never).autocorrectionDisabled()
-            if !query.isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .accessibilityLabel("清除搜索")
-            }
-        }
-        .padding(14).homeGlass(radius: 18, showsFlowers: false)
+        RosterSearchField(prompt: "搜索\(searchDescription)",
+                          query: Binding(get: { query }, set: { query = $0 }), focus: $searchFocused)
     }
 
     private func controls(countText: String) -> some View {
@@ -751,7 +808,7 @@ struct LibraryView: View {
     }
 
     private func librarySummary(countText: String) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: layout.visual(4)) {
             Text(countText)
             Text("·").accessibilityHidden(true)
             Text(sortDescription)
@@ -762,29 +819,29 @@ struct LibraryView: View {
     }
 
     private var libraryTools: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: layout.visual(4)) {
             if activeSort.wrappedValue == .random {
                 Button { libraryRandomSeedText = String(UInt64.random(in: 0...UInt64.max)) } label: {
-                    RosterToolIcon(symbol: "shuffle", subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
+                    RosterToolIcon(symbol: "shuffle", subdued: true, enlarged: true, hitWidth: layout.browserToolHitWidth)
                 }.accessibilityLabel("随机换一批")
             }
             if supportsDateFilter {
                 Button { showingDateFilter = true } label: {
-                    RosterToolIcon(symbol: "calendar", active: dateRange.isActive, subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
+                    RosterToolIcon(symbol: "calendar", active: dateRange.isActive, subdued: true, enlarged: true, hitWidth: layout.browserToolHitWidth)
                 }.accessibilityLabel("日期筛选").accessibilityValue(dateRange.title)
             }
             Button { rosterFavoritesOnly.toggle() } label: {
                 RosterToolIcon(symbol: rosterFavoritesOnly ? "heart.fill" : "heart",
-                               active: rosterFavoritesOnly, subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
+                               active: rosterFavoritesOnly, subdued: true, enlarged: true, hitWidth: layout.browserToolHitWidth)
             }
-            .accessibilityLabel("最爱人物筛选")
+            .accessibilityLabel(showingWorks && !categoryShowsCharacters ? "最爱故事筛选" : "最爱人物筛选")
             .accessibilityValue(rosterFavoritesOnly ? "已开启" : "已关闭")
             .accessibilityAddTraits(rosterFavoritesOnly ? .isSelected : [])
             if categoryFilter == nil && category == .works {
                 Button { showingFilters.toggle() } label: {
                     RosterToolIcon(symbol: "line.3.horizontal.decrease",
                                    active: audioFilter != .all,
-                                   subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
+                                   subdued: true, enlarged: true, hitWidth: layout.browserToolHitWidth)
                 }
                 .accessibilityLabel("作品筛选")
                 .accessibilityValue(audioFilter.title)
@@ -801,7 +858,7 @@ struct LibraryView: View {
             }
             Button { activeDescending.wrappedValue.toggle() } label: {
                 RosterToolIcon(symbol: activeDescending.wrappedValue ? "arrow.down" : "arrow.up",
-                               subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
+                               subdued: true, enlarged: true, hitWidth: layout.browserToolHitWidth)
             }
             .disabled(activeSort.wrappedValue == .random)
             .opacity(activeSort.wrappedValue == .random ? 0.4 : 1)
@@ -825,15 +882,25 @@ struct LibraryView: View {
     }
 
     private var sortingPanel: some View {
-        CompactOptionPopover(rowCount: LibrarySort.allCases.count - (showingWorks ? 0 : 2), dividerCount: 1) {
+        let options = LibrarySort.allCases.filter {
+            switch $0 {
+            case .random, .title, .totalListening, .totalSpending: false
+            case .released, .purchased: showingWorks
+            case .listened: !viewingSupporting
+            default: true
+            }
+        }
+        return CompactOptionPopover(rowCount: options.count + (viewingSupporting ? 2 : 4), dividerCount: viewingSupporting ? 0 : 1) {
             sortingOption(.random)
             sortingOption(.title)
-            ForEach(LibrarySort.allCases.filter { $0 != .random && $0 != .title && $0 != .totalListening && $0 != .totalSpending && (showingWorks || ($0 != .released && $0 != .purchased)) }) { option in
+            ForEach(options) { option in
                 sortingOption(option)
             }
-            CompactOptionDivider()
-            sortingOption(.totalListening)
-            sortingOption(.totalSpending)
+            if !viewingSupporting {
+                CompactOptionDivider()
+                sortingOption(.totalListening)
+                sortingOption(.totalSpending)
+            }
         }
     }
 
@@ -849,15 +916,15 @@ struct LibraryView: View {
     private func workPage(_ items: [Work]) -> some View {
         Group {
             if mode == .list {
-                LazyVStack(spacing: AppLayout.workListSpacing) {
+                LazyVStack(spacing: layout.visual(AppLayout.workListSpacing)) {
                     ForEach(items) { work in
                         workLink(work)
                     }
                 }
             } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: layout.visual(12), alignment: .top),
                                          count: mode == .compact ? 3 : 2),
-                          alignment: .leading, spacing: 16) {
+                          alignment: .leading, spacing: layout.visual(16)) {
                     ForEach(items) { workLink($0) }
                 }
             }
@@ -865,9 +932,12 @@ struct LibraryView: View {
     }
 
     private func workLink(_ work: Work) -> some View {
-        WorkLibraryCard(work: work, mode: mode, info: information[work.id], statistics: workStatistics(work),
-                        spendingLine: sort == .totalSpending ? purchaseUnit.amountLine(information[work.id]?.price, prefix: "消费 ") : nil)
+        WorkLibraryCard(work: work, mode: mode, info: information[work.id], statistics: viewingSupporting ? [] : workStatistics(work),
+                        spendingLine: workSort == .totalSpending ? purchaseUnit.amountLine(attributedPrice(work), prefix: "消费 ") : nil, reservesFavoriteSpace: true)
             .workPlaybackCardGesture(open: { openWorkFromCard(work.id) }, showActions: { workActionsID = work.id })
+            .overlay(alignment: .topTrailing) {
+                StoryFavoriteButton(work: work, cardMode: mode).padding(layout.visual(2))
+            }
             .accessibilityAction(named: "快速播放") { requestedWorkPlayback = work.id }
             .accessibilityAction(named: "加入播放队列") { quickPlayback.error = player.enqueueWork(work) }
     }
@@ -878,11 +948,11 @@ struct LibraryView: View {
     }
 
     private func workStatistics(_ work: Work) -> [String] {
-        if sort == .totalListening {
+        if workSort == .totalListening {
             return ["收听 \(ListeningStatistics.time((preparedListening.values[work.id]?.seconds ?? 0)))"]
         }
-        if sort == .released || sort == .purchased {
-            let label = sort == .released ? "发售" : "购入"
+        if workSort == .released || workSort == .purchased {
+            let label = workSort == .released ? "发售" : "购入"
             guard let date = sortDate(work) else { return ["\(label)日期未填写"] }
             return ["\(label) \(date.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits).locale(Locale(identifier: "zh_CN"))))"]
         }
@@ -897,15 +967,24 @@ struct LibraryView: View {
 
     private var authorWorks: [Work] {
         guard let categoryFilter else { return [] }
-        return works.filter {
-            !$0.isDeleted && categoryFilter.matches(information[$0.id])
-        }
+        return works.filter { !$0.isDeleted && categoryFilter.matches(information[$0.id]) }
+    }
+
+    private var supportingMembershipIDs: Set<UUID> {
+        guard let categoryFilter, isCVDetail else { return [] }
+        return Set(information.compactMap { id, info in
+            categoryFilter.matches(info, supportingOnly: true) ? id : nil
+        }).union(guestWorkIDs.value)
     }
 
     private var authorStatistics: some View {
-        LibraryAuthorStatistics(works: authorWorks, information: information,
+        LibraryAuthorStatistics(works: authorWorks, information: information, category: categoryFilter?.category ?? .works,
                                 showingAuthorStatistics: $showingAuthorStatistics,
                                 showingAuthorSpending: $showingAuthorSpending)
+    }
+
+    private func attributedPrice(_ work: Work) -> Decimal? {
+        information[work.id]?.attributedPrice(for: categoryFilter?.category ?? .works)
     }
 
     private func orderedWorks(from eligible: [Work]) -> [Work] {
@@ -916,33 +995,38 @@ struct LibraryView: View {
             ? matchingRoleWorkIDs(needle) : []
         let archiveMatches = fieldMatches?.request == workFieldRequest ? fieldMatches?.ids ?? [] : []
         let matching = eligible.filter { work in
-            if let categoryFilter,
-               !categoryFilter.matches(information[work.id]) {
-                return false
+            if let categoryFilter {
+                let info = information[work.id]
+                let leading = categoryFilter.matches(info)
+                if viewingSupporting {
+                    guard !leading, guestWorkIDs.value.contains(work.id) || categoryFilter.matches(info, supportingOnly: true)
+                    else { return false }
+                } else if !leading { return false }
             }
             return needle.isEmpty || work.displayTitle.localizedStandardContains(needle)
-                || (information[work.id]?.actors.localizedStandardContains(needle) ?? false)
+                || (information[work.id]?.names(for: .actors).contains { $0.localizedStandardContains(needle) } ?? false)
                 || (information[work.id]?.circle.localizedStandardContains(needle) ?? false)
                 || trackSearchIndex.value[work.id]?.localizedStandardContains(needle) == true
                 || roleMatches.contains(work.id)
                 || archiveMatches.contains(work.id)
                 || (searchesCode && WorkSalesIdentityStore.identity(for: work)?.code.hasPrefix(codePrefix) == true)
         }
-        let listening = sort == .totalListening ? preparedListening.values.mapValues(\.seconds) : [:]
+        let descending = activeDescending.wrappedValue
+        let listening = workSort == .totalListening ? preparedListening.values.mapValues(\.seconds) : [:]
         return matching.sorted { left, right in
             let comparison: ComparisonResult
-            if sort == .random {
+            if workSort == .random {
                 let lhs = LibrarySort.randomRank(left.id.uuidString, seed: libraryRandomSeed)
                 let rhs = LibrarySort.randomRank(right.id.uuidString, seed: libraryRandomSeed)
                 return lhs == rhs ? left.id.uuidString < right.id.uuidString : lhs < rhs
-            } else if sort == .totalListening {
+            } else if workSort == .totalListening {
                 let lhs = listening[left.id] ?? 0, rhs = listening[right.id] ?? 0
                 comparison = lhs == rhs ? .orderedSame : (lhs < rhs ? .orderedAscending : .orderedDescending)
-            } else if sort == .totalSpending {
-                let lhs = information[left.id]?.price, rhs = information[right.id]?.price
+            } else if workSort == .totalSpending {
+                let lhs = attributedPrice(left), rhs = attributedPrice(right)
                 if (lhs != nil) != (rhs != nil) { return lhs != nil }
                 comparison = lhs == rhs ? .orderedSame : (lhs! < rhs! ? .orderedAscending : .orderedDescending)
-            } else if sort == .title {
+            } else if workSort == .title {
                 comparison = left.displayTitle.localizedStandardCompare(right.displayTitle)
             } else {
                 let lhs = sortDate(left), rhs = sortDate(right)
@@ -969,7 +1053,7 @@ struct LibraryView: View {
         return workIDs
     }
     private func sortDate(_ work: Work) -> Date? {
-        switch sort {
+        switch workSort {
         case .listened: preparedListening.values[work.id]?.lastListened
         case .released: information[work.id]?.released
         case .purchased: information[work.id]?.purchased
@@ -1059,6 +1143,7 @@ enum LibraryTab: String, CaseIterable, Identifiable {
 }
 
 struct RosterQuickPlaybackPicker: View {
+    @Environment(\.appLayout) private var adaptive
     let choices: [PickQuickPlayback.WorkChoice]
     let information: [UUID: LibraryWorkInfo]
     let queuedIDs: Set<UUID>
@@ -1071,14 +1156,14 @@ struct RosterQuickPlaybackPicker: View {
 
     var body: some View {
         RosterPlaybackPanel(title: "选择播放作品", dismiss: dismiss) {
-            VStack(spacing: 12) {
+            VStack(spacing: adaptive.visual(12)) {
                 ScrollView {
-                    LazyVStack(spacing: 4) {
+                    LazyVStack(spacing: adaptive.visual(4)) {
                         ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
                             let title = hidesWorkNames ? "作品 \(index + 1)" : choice.title
                             let isQueued = queuedIDs.contains(choice.id)
                             let order = selectedIDs.firstIndex(of: choice.id).map { $0 + 1 } ?? 0
-                            HStack(spacing: 6) {
+                            HStack(spacing: adaptive.visual(6)) {
                                 Button { select(choice.id) } label: {
                                     CollectionWorkLabel(title: choice.title, cover: information[choice.id]?.cover)
                                         .frame(minHeight: 64)
@@ -1104,7 +1189,7 @@ struct RosterQuickPlaybackPicker: View {
                         }
                     }
                 }
-                .frame(height: min(CGFloat(choices.count) * 68, 340))
+                .frame(height: min(CGFloat(choices.count) * 68, adaptive.popoverHeight(340, compactHeight: false)))
                 Button { enqueue(selectedIDs) } label: {
                     Text("加入播放队列")
                         .font(.subheadline)
@@ -1143,13 +1228,14 @@ extension View {
 }
 
 struct RosterWorkPlaybackActions: View {
+    @Environment(\.appLayout) private var adaptive
     let dismiss: () -> Void
     let play: () -> Void
     let enqueue: () -> Void
 
     var body: some View {
         RosterPlaybackPanel(title: "作品播放选项", maxWidth: 220, dismiss: dismiss) {
-            VStack(spacing: 4) {
+            VStack(spacing: adaptive.visual(4)) {
                 CompactOptionRow(title: "快速播放", symbol: "play.fill", action: play)
                 CompactOptionRow(title: "加入播放队列", symbol: "text.badge.plus", action: enqueue)
             }
@@ -1158,6 +1244,7 @@ struct RosterWorkPlaybackActions: View {
 }
 
 struct RosterPlaybackPanel<Content: View>: View {
+    @Environment(\.appLayout) private var adaptive
     let title: String
     var maxWidth: CGFloat = 340
     let dismiss: () -> Void
@@ -1173,14 +1260,14 @@ struct RosterPlaybackPanel<Content: View>: View {
 
             content()
                 .buttonStyle(.plain)
-                .padding(12)
+                .padding(adaptive.visual(12))
                 .frame(maxWidth: maxWidth)
-                .homeGlass(radius: 24, showsFlowers: false)
+                .homeGlass(radius: adaptive.visual(24), showsFlowers: false)
                 .background {
-                    if theme == .day { HomeSettingsCardSurface(radius: 24) }
-                    else { RoundedRectangle(cornerRadius: 24).fill(theme.palette.backgroundBottom) }
+                    if theme == .day { HomeSettingsCardSurface(radius: adaptive.visual(24)) }
+                    else { RoundedRectangle(cornerRadius: adaptive.visual(24)).fill(theme.palette.backgroundBottom) }
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, adaptive.visual(24))
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(title)
                 .accessibilityAddTraits(.isModal)

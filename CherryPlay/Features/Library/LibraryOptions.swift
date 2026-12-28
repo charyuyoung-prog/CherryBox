@@ -94,20 +94,29 @@ enum LibrarySort: String, CaseIterable, Identifiable {
 nonisolated struct LibraryWorkInfo: Sendable {
     var cover: URL?
     var actors: String
+    let supportingActors: Set<String>
     var circle: String
     var released: Date?
     var purchased: Date?
     var price: Decimal?
     let searchableFields: String
 
-    init(overview: WorkOverview, customCV: String? = nil, customCVAliases: Data? = nil) {
+    init(overview: WorkOverview, customCV: String? = nil, customCVAliases: Data? = nil, source: PickSource? = nil) {
         cover = overview.cover
-        actors = WorkCV.names(overview: overview, customCV: customCV, customCVAliases: customCVAliases).joined(separator: "、")
+        if let source {
+            let credits = WorkSupportingCast.credits(for: source)
+            actors = credits.filter { !$0.supporting }.map(\.name).joined(separator: "、")
+            supportingActors = Set(credits.filter(\.supporting).map(\.name))
+        } else {
+            actors = WorkCV.names(overview: overview, customCV: customCV, customCVAliases: customCVAliases).joined(separator: "、")
+            supportingActors = []
+        }
         circle = (overview.effectiveFields["社团"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         released = Self.releaseDate(in: overview)
         purchased = Self.purchaseDate(in: overview)
         price = PurchaseStatistics.price(overview.effectiveFields["购入价"])
-        searchableFields = Self.searchText(overview.effectiveFields.values.joined(separator: "\n"))
+        let fields = overview.effectiveFields.filter { !["声优", "聲優", "cv"].contains(PickCatalog.normalized($0.key)) }
+        searchableFields = Self.searchText(fields.values.joined(separator: "\n"))
     }
 
     static func searchText(_ text: String) -> String {
@@ -122,11 +131,28 @@ nonisolated struct LibraryWorkInfo: Sendable {
         return Self.names(in: text)
     }
 
-    /// 缺资料的作品仍有索引入口；不把默认分组名写入作品元数据。
+    func attributedPrice(for category: LibraryCategory) -> Decimal? {
+        price.map { $0 / purchaseDivisor(for: category) }
+    }
+
+    func purchaseDivisor(for category: LibraryCategory) -> Decimal {
+        category == .actors ? Decimal(max(1, names(for: .actors).count)) : 1
+    }
+
+    /// 供出演管理使用的完整名单。
+    func catalogNames(for category: LibraryCategory) -> [String] {
+        let leads = names(for: category)
+        guard category == .actors, !supportingActors.isEmpty else { return leads }
+        return leads + supportingActors.sorted()
+    }
+
     func categoryFilters(for category: LibraryCategory) -> [LibraryCategoryFilter] {
-        let values = names(for: category)
-        return values.isEmpty ? [LibraryCategoryFilter(category: category, name: category.unassignedTitle, isUnassigned: true)]
-            : values.map { LibraryCategoryFilter(category: category, name: $0) }
+        let visible = names(for: category)
+        // 只有确实没有署名的作品才进入「无 CV」，仅助演的作品不进入花名册索引。
+        if visible.isEmpty && (category != .actors || supportingActors.isEmpty) {
+            return [LibraryCategoryFilter(category: category, name: category.unassignedTitle, isUnassigned: true)]
+        }
+        return visible.map { LibraryCategoryFilter(category: category, name: $0) }
     }
 
     /// 只显示社团时不构造完整摘要，避免绘制触发日期／金额解析。
@@ -195,9 +221,10 @@ struct LibraryCategoryFilter: Hashable {
         guard !isUnassigned, category == .actors || category == .circles else { return "" }
         return name
     }
-    func matches(_ information: LibraryWorkInfo?) -> Bool {
+    func matches(_ information: LibraryWorkInfo?, supportingOnly: Bool = false) -> Bool {
         guard let information else { return false }
-        let names = information.names(for: category)
-        return isUnassigned ? names.isEmpty : names.contains(name)
+        if supportingOnly { return category == .actors && !isUnassigned && information.supportingActors.contains(name) }
+        if isUnassigned { return information.catalogNames(for: category).isEmpty }
+        return information.names(for: category).contains(name)
     }
 }

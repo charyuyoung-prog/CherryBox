@@ -10,10 +10,13 @@ import SwiftData
     let cover: URL?
     let subtitle: URL?
     let id: UUID
+    let tags: [String]
 
-    init(track: Track, title: String, groupTitle: String, cover: URL?, subtitle: URL?, mediaVersion: WorkMediaVersion? = nil) {
+    init(track: Track, title: String, groupTitle: String, cover: URL?, subtitle: URL?,
+         mediaVersion: WorkMediaVersion? = nil, tags: [String] = []) {
         self.id = track.id; self.track = track; self.title = title; self.groupTitle = groupTitle; self.cover = cover; self.subtitle = subtitle
         self.mediaVersion = mediaVersion ?? track.work.map { MediaContentChanges.shared.version(for: $0.id) } ?? WorkMediaVersion()
+        self.tags = tags
     }
 
     static func items(for work: Work, presentation: WorkPresentation, includingRemoved: Bool = false,
@@ -31,7 +34,8 @@ import SwiftData
             guard let detail = displayed[track.id], detail.0.isAvailable else { return nil }
             return Self(track: track,
                 title: detail.0.title,
-                groupTitle: detail.1, cover: presentation.overview.cover, subtitle: detail.0.subtitle, mediaVersion: presentation.mediaVersion)
+                groupTitle: detail.1, cover: presentation.overview.cover, subtitle: detail.0.subtitle,
+                mediaVersion: presentation.mediaVersion, tags: detail.0.tags)
         }
     }
 

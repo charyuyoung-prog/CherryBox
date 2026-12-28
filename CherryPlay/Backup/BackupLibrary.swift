@@ -15,8 +15,8 @@ enum BackupLibrary {
               try context.fetch(FetchDescriptor<WorkListItem>()).allSatisfy({ $0.list != nil }),
               try context.fetch(FetchDescriptor<TrackCollectionItem>()).allSatisfy({ $0.collection != nil }) else { throw BackupError.invalid }
         var snapshot = BackupManifest(works: works.map { work in
-            BackupWork(restoredListening: work.restoredListening, playerArtworkPlacements: work.playerArtworkPlacements, salesPlatform: work.salesPlatform, id: work.id, officialTitle: work.officialTitle, customTitle: work.customTitle, customSynopsis: work.customSynopsis, pickedListeningCategory: work.pickedListeningCategory, customCharacters: work.customCharacters, excludedAudioPaths: work.excludedAudioPaths, documentOrganization: work.documentOrganization, customCV: work.customCV, customCVAliases: work.customCVAliases, customRoleCVs: work.customRoleCVs, openListSource: work.openListSource, usesOpenList: work.usesOpenList, openListExcludedPaths: work.openListExcludedPaths, openListFolderOverrides: work.openListFolderOverrides, overviewArchive: work.overviewArchive,
-                       importedAt: work.importedAt, favorite: work.favorite, isHidden: work.isHidden, trashedAt: work.trashedAt,
+            BackupWork(restoredListening: work.restoredListening, playerArtworkPlacements: work.playerArtworkPlacements, salesPlatform: work.salesPlatform, id: work.id, officialTitle: work.officialTitle, customTitle: work.customTitle, customSynopsis: work.customSynopsis, pickedListeningCategory: work.pickedListeningCategory, customCharacters: work.customCharacters, excludedAudioPaths: work.excludedAudioPaths, documentOrganization: work.documentOrganization, customCV: work.customCV, customCVAliases: work.customCVAliases, customRoleCVs: work.customRoleCVs, supportingCast: work.supportingCast, guestCVNames: work.guestCVNames, seriesGuestCVNames: work.seriesGuestCVNames, seriesID: work.seriesID, seriesName: work.seriesName, otherSeriesData: work.otherSeriesData, seriesGuestIDs: work.seriesGuestIDs, openListSource: work.openListSource, usesOpenList: work.usesOpenList, openListExcludedPaths: work.openListExcludedPaths, openListFolderOverrides: work.openListFolderOverrides, overviewArchive: work.overviewArchive,
+                       importedAt: work.importedAt, favoriteResolved: work.favoriteResolved, favorite: work.favorite, isHidden: work.isHidden, trashedAt: work.trashedAt,
                        isPinnedToHome: work.isPinnedToHome, audioFolderOverrides: work.audioFolderOverrides,
                        mediaDirectory: work.mediaDirectory, fileCount: work.fileCount, audioCount: work.audioCount,
                        trackRecordsVersion: work.trackRecordsVersion, tracks: work.tracks.map {
@@ -56,7 +56,7 @@ enum BackupLibrary {
         let newCollectionIDs: Set<UUID>
         let newProfileIDs: Set<String>
         var summary: String {
-            "新增 \(newWorkIDs.count) 部作品、\(newTrackIDs.count) 条音轨、\(newListIDs.count) 个收藏夹、\(newCollectionIDs.count) 个播放列表、\(newProfileIDs.count) 份人物整理。已有资料保留现状，缺失文件会补回。"
+            "新增 \(newWorkIDs.count) 部作品、\(newTrackIDs.count) 条音轨、\(newListIDs.count) 个收藏夹、\(newCollectionIDs.count) 个音轨收藏夹、\(newProfileIDs.count) 份人物整理。已有资料保留现状，缺失文件会补回。"
         }
     }
     static func plan(_ manifest: BackupManifest, context: ModelContext) throws -> Plan {
@@ -143,6 +143,12 @@ enum BackupLibrary {
                     work.documentOrganization = value.documentOrganization
                     work.customCV = value.customCV; work.customCVAliases = value.customCVAliases
                     work.customRoleCVs = value.customRoleCVs; work.playerArtworkPlacements = value.playerArtworkPlacements
+                    work.supportingCast = value.supportingCast
+                    work.guestCVNames = value.guestCVNames
+                    work.seriesGuestCVNames = value.seriesGuestCVNames
+                    work.seriesID = value.seriesID; work.seriesName = value.seriesName
+                    work.otherSeriesData = value.otherSeriesData
+                    work.seriesGuestIDs = value.seriesGuestIDs
                     work.openListSource = value.openListSource; work.usesOpenList = value.usesOpenList ?? false
                     work.openListExcludedPaths = value.openListExcludedPaths; work.openListFolderOverrides = value.openListFolderOverrides
                     work.restoredListening = value.restoredListening
@@ -153,6 +159,7 @@ enum BackupLibrary {
                     }
                     work.officialTitle = value.officialTitle; work.importedAt = value.importedAt
                     work.trashedAt = value.trashedAt
+                    work.favoriteResolved = value.favoriteResolved
                     work.favorite = value.favorite; work.isHidden = value.isHidden; work.isPinnedToHome = value.isPinnedToHome
                     work.audioFolderOverrides = value.audioFolderOverrides; work.mediaDirectory = plan.destinations[value.id]!
                     work.fileCount = value.fileCount; work.audioCount = value.audioCount; work.trackRecordsVersion = value.trackRecordsVersion

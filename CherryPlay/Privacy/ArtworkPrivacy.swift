@@ -41,8 +41,11 @@ struct ArtworkPrivacySticker: View {
 /// 只遮挡图片显示，不修改文件；复用已有缩略图，关闭时恢复原显示。
 struct ArtworkPrivacy: ViewModifier {
     static let key = "privacy.blurArtwork"
+    nonisolated static let playerKey = "player.blurArtwork"
+    @Environment(\.hidesPlayerArtwork) private var hidesPlayerArtwork
     static let backgroundBlurRadius: CGFloat = 3
-    @AppStorage(ArtworkPrivacy.key) private var enabled = false
+    @AppStorage(ArtworkPrivacy.key) private var globallyEnabled = false
+    private var enabled: Bool { globallyEnabled || hidesPlayerArtwork }
     @AppStorage(ArtworkPrivacyMode.key) private var savedMode = ArtworkPrivacyMode.glass.rawValue
     @State private var randomDog = Bool.random()
     private var mode: ArtworkPrivacyMode { .saved(savedMode) }
@@ -63,6 +66,10 @@ struct ArtworkPrivacy: ViewModifier {
             }
             .clipped()
     }
+}
+
+extension EnvironmentValues {
+    @Entry var hidesPlayerArtwork = false
 }
 
 extension View {

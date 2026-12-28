@@ -51,7 +51,7 @@ import SwiftData
             }
         }
         for list in manifest.workLists where current.workLists.contains(where: { $0.id == list.id || $0.name == list.name }) { conflicts.insert("收藏夹：" + list.name) }
-        for list in manifest.trackCollections where current.trackCollections.contains(where: { $0.id == list.id || $0.name == list.name }) { conflicts.insert("播放列表：" + list.name) }
+        for list in manifest.trackCollections where current.trackCollections.contains(where: { $0.id == list.id || $0.name == list.name }) { conflicts.insert("音轨收藏夹：" + list.name) }
         for profile in manifest.pickProfiles ?? [] where (current.pickProfiles ?? []).contains(where: { $0.catalogID == profile.catalogID || ($0.customName != nil && $0.customName == profile.customName) }) {
             conflicts.insert("人物：" + (profile.customName ?? profile.catalogID))
         }
@@ -63,7 +63,7 @@ import SwiftData
         let removedLists = Set(current.workLists.map(\.id)).subtracting(Set(manifest.workLists.map(\.id))).count
         let removedCollections = Set(current.trackCollections.map(\.id)).subtracting(Set(manifest.trackCollections.map(\.id))).count
         let removedProfiles = Set((current.pickProfiles ?? []).map(\.catalogID)).subtracting(Set((manifest.pickProfiles ?? []).map(\.catalogID))).count
-        let summary = "新增 \(incomingIDs.subtracting(oldIDs).count) 部 · 更新 \(incomingIDs.intersection(oldIDs).count) 部 · 删除 \(oldIDs.subtracting(incomingIDs).count) 部档案；恢复 \(manifest.works.flatMap(\.tracks).count) 条音轨记录；删除 \(removedLists) 个收藏夹、\(removedCollections) 个播放列表、\(removedProfiles) 份人物整理。音视频文件不删除。"
+        let summary = "新增 \(incomingIDs.subtracting(oldIDs).count) 部 · 更新 \(incomingIDs.intersection(oldIDs).count) 部 · 删除 \(oldIDs.subtracting(incomingIDs).count) 部档案；恢复 \(manifest.works.flatMap(\.tracks).count) 条音轨记录；删除 \(removedLists) 个收藏夹、\(removedCollections) 个音轨收藏夹、\(removedProfiles) 份人物整理。音视频文件不删除。"
         return Plan(manifest: manifest, current: try fingerprint(context), destinations: destinations, imageDirectories: imageDirectories,
                     conflicts: conflicts.sorted(), summary: summary, mode: mode, fileStates: fileStates)
     }
@@ -122,6 +122,7 @@ import SwiftData
                 w.openListExcludedPaths = value.openListExcludedPaths; w.openListFolderOverrides = value.openListFolderOverrides
                 w.restoredListening = value.restoredListening
                 w.overviewArchive = value.overviewArchive; w.playerArtworkPlacements = value.playerArtworkPlacements
+                w.favoriteResolved = value.favoriteResolved
                 w.importedAt = value.importedAt; w.favorite = value.favorite; w.isHidden = value.isHidden; w.trashedAt = value.trashedAt
                 w.isPinnedToHome = value.isPinnedToHome; w.audioFolderOverrides = value.audioFolderOverrides
                 let destination = plan.destinations[value.id] ?? ""
@@ -297,6 +298,12 @@ extension LightBackupRestore {
                 work.customSynopsis = source.customSynopsis; work.customCharacters = source.customCharacters
                 work.customCV = source.customCV; work.customCVAliases = source.customCVAliases
                 work.customRoleCVs = source.customRoleCVs
+                work.supportingCast = source.supportingCast
+                work.guestCVNames = source.guestCVNames
+                work.seriesGuestCVNames = source.seriesGuestCVNames
+                work.seriesID = source.seriesID; work.seriesName = source.seriesName
+                work.otherSeriesData = source.otherSeriesData
+                work.seriesGuestIDs = source.seriesGuestIDs
                 let previousFields = archive.fields, previousUserFields = archive.userFields
                 archive.fields = saved.fields; archive.userFields = saved.userFields
                 for key in purchaseKeys {
@@ -317,6 +324,7 @@ extension LightBackupRestore {
                 archive.codeFromFilename = saved.codeFromFilename
             }
             if writable && categories.contains(.purchases) {
+                if let goal = saved.purchaseListeningGoal { archive.purchaseListeningGoal = goal }
                 for key in purchaseKeys {
                     archive.fields[key] = saved.fields[key]
                     if archive.userFields == nil { archive.userFields = [:] }
@@ -394,6 +402,7 @@ extension LightBackupRestore {
                     WorkListeningRecord(history: history, counters: counters, manualEntries: entries))
             }
             if writable && categories.contains(.lists) {
+                work.favoriteResolved = source.favoriteResolved
                 work.favorite = source.favorite; work.isPinnedToHome = source.isPinnedToHome
                 work.pickedListeningCategory = source.pickedListeningCategory
             }

@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 紧凑封面列表，整行进入对应作品资料。
 struct PickRelatedWorkCard: View {
+    @Environment(\.appLayout) private var adaptive
     @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     let work: Work
     let info: LibraryWorkInfo?
@@ -13,7 +14,7 @@ struct PickRelatedWorkCard: View {
 
     var body: some View {
         NavigationLink(value: LibraryRoute.work(work.id, showsMiniPlayer: showsMiniPlayer)) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: adaptive.visual(6)) {
                 Text(work.presentedTitle(showCode: showWorkCodes)).workNamePrivacy().font(.system(.subheadline, design: .serif).weight(.semibold))
                     .foregroundStyle(theme.palette.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -26,11 +27,11 @@ struct PickRelatedWorkCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.leading, 132).padding(.trailing, 16).padding(.vertical, 14)
-            .frame(maxWidth: .infinity, minHeight: 104, alignment: .leading)
+            .padding(.leading, adaptive.visual(132)).padding(.trailing, adaptive.visual(16)).padding(.vertical, adaptive.visual(14))
+            .frame(maxWidth: .infinity, minHeight: adaptive.visual(104), alignment: .leading)
             .background {
                 GeometryReader { geometry in
-                    LocalArtwork(url: info?.cover).frame(width: 132, height: geometry.size.height)
+                    LocalArtwork(url: info?.cover).frame(width: adaptive.visual(132), height: geometry.size.height)
                         .mask {
                             LinearGradient(stops: [
                                 .init(color: .white, location: 0),
@@ -39,19 +40,19 @@ struct PickRelatedWorkCard: View {
                                 .init(color: .clear, location: 0.90),
                                 .init(color: .clear, location: 1)
                             ], startPoint: .leading, endPoint: .trailing)
-                        }.offset(x: -4).accessibilityHidden(true)
+                        }.offset(x: -adaptive.visual(4)).accessibilityHidden(true)
                 }
             }
-            .homeGlass(radius: 18, showsFlowers: false)
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .contentShape(RoundedRectangle(cornerRadius: 18))
+            .homeGlass(radius: adaptive.visual(18), showsFlowers: false)
+            .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(18)))
+            .contentShape(RoundedRectangle(cornerRadius: adaptive.visual(18)))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(hideWorkNames ? "前往作品" : "前往作品：\(work.presentedTitle(showCode: showWorkCodes))")
         .overlay(alignment: .leading) {
             if let onQuickPlay {
                 CollectionPlayButton(trackID: nil, play: { [id = work.id] in onQuickPlay(id) }, expandsHitArea: true)
-                    .frame(width: 124)
+                    .frame(width: adaptive.visual(124))
                     .accessibilityLabel(hideWorkNames ? "快速播放" : "快速播放：\(work.presentedTitle(showCode: showWorkCodes))")
             }
         }

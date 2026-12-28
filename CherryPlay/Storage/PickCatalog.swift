@@ -32,6 +32,50 @@ nonisolated struct PickEntry: Identifiable, Sendable, Equatable {
         sources.first { $0.id == workID }?.actor
     }
 
+    var selectedSourceIsSupporting: Bool {
+        sources.first { $0.id == sourceWorkID }?.supporting == true
+    }
+
+    /// 换照片只打开一个来源。旧名片可能恰好选中了最近导入的助演故事。
+    var portraitSource: PickCharacterSource? {
+        sources.first { $0.id == sourceWorkID && !$0.supporting } ?? sources.first { !$0.supporting }
+    }
+
+    var profileSources: Self {
+        var result = self
+        result.sources.removeAll { $0.supporting }
+        if result.sources.isEmpty && !sources.isEmpty {
+            result.cover = nil
+            result.sourceWorkID = nil
+            result.actor = ""
+        } else if selectedSourceIsSupporting, let first = result.sources.first {
+            result = result.usingSource(first.id)
+            result.name = name
+        }
+        return result
+    }
+
+    var leadingActor: String { selectedSourceIsSupporting ? "" : actor }
+
+    var leadingActors: [String] {
+        WorkCV.split((sources.isEmpty ? [actor] : sources.filter { !$0.supporting }.map(\.actor)).joined(separator: "、"))
+    }
+
+    var leadingWorkIDs: [UUID] {
+        let supporting = Set(sources.filter(\.supporting).map(\.id))
+        return workIDs.filter { !supporting.contains($0) }
+    }
+
+    /// 仅用于按作品取主演的推荐卡，完整出演关系仍用于进入人物详情。
+    func leadingAppearances() -> Self? {
+        let ids = leadingWorkIDs
+        guard !ids.isEmpty else { return nil }
+        if ids == workIDs { return self }
+        var result = profileSources
+        result.workIDs = ids
+        return result
+    }
+
     func usingSource(_ id: UUID?) -> Self {
         var result = self
         if let source = sources.first(where: { $0.id == id }) ?? sources.first {
@@ -68,6 +112,8 @@ nonisolated struct PickCharacterSource: Identifiable, Sendable, Equatable {
     let cover: URL?
     let fields: [PickProfileField]
     let introduction: String
+    var appearanceRoleID: String? = nil
+    var supporting = false
 }
 nonisolated struct PickSource: Sendable {
     let id: UUID
@@ -76,6 +122,7 @@ nonisolated struct PickSource: Sendable {
     var customCV: String? = nil
     var customCVAliases: Data? = nil
     var customRoleCVs: Data? = nil
+    var supportingCast: Data? = nil
 }
 nonisolated enum PickCatalog {
     static func matchesSourceName(_ entry: PickEntry, anchor: String, overview: WorkOverview) -> Bool {
@@ -232,7 +279,7 @@ nonisolated enum PickCatalog {
                 let detail = PickCharacterSource(id: source.id, name: name, actor: effectiveActor, cover: portrait,
                     fields: (character?.fields ?? []).filter { !["声优", "聲優", "cv"].contains(normalized($0.label)) && !WorkRoleAppearance.isClassificationField(label: $0.label, value: $0.value) }
                         .map { PickProfileField(label: $0.label, value: $0.value) },
-                    introduction: character?.description ?? "")
+                    introduction: character?.description ?? "", appearanceRoleID: id)
                 if let index = indices[id] {
                     result[index].legacyIDs = Array(Set(result[index].legacyIDs + legacyIDs)).sorted()
                     if !result[index].workIDs.contains(source.id) { result[index].workIDs.append(source.id) }

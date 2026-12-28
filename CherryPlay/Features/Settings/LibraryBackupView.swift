@@ -3,6 +3,7 @@ import SwiftData
 import UniformTypeIdentifiers
 
 struct LibraryBackupView: View {
+    @Environment(\.appLayout) private var adaptive
     @Environment(\.appTheme) private var theme
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -56,21 +57,21 @@ struct LibraryBackupView: View {
                 NavigationLink { LibraryResetView() } label: {
                     actionRow("格式化资料库", symbol: "trash", showsChevron: true)
                         .foregroundStyle(.red)
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, adaptive.visual(20))
                 }
-                .homeGlass(radius: 12, showsFlowers: false)
+                .homeGlass(radius: adaptive.visual(12), showsFlowers: false)
                 VStack(alignment: .leading, spacing: captionSpacing) {
                     Text("作品档案备份：保存自己的档案、整理与使用记录，用于恢复个人资料库。")
                     Text("不含图片的作品档案备份：保留作品资料和收听记录，排除封面、人物图、文档图片和问候图。")
                     Text("分享版备份：分享作品与人物资料，不含购买、收听等个人记录。")
                     Text("这些备份均不含原音频、字幕及原始附件。分享前请检查自填文字。")
                 }
-                .font(.system(size: 13))
+                .appFormFont(.note)
                 .foregroundStyle(theme.palette.secondaryText)
             }
             .font(.body).buttonStyle(.plain)
             .frame(maxWidth: 640, alignment: .leading)
-            .padding(AppLayout.pageHorizontalInset)
+            .padding(adaptive.pageInset)
             .frame(maxWidth: .infinity).playbackContentPadding()
         }
         .background { HomeAtmosphere() }
@@ -103,16 +104,16 @@ struct LibraryBackupView: View {
         .sheet(isPresented: Binding(get: { backup.busy || backup.preview != nil || backup.lightPreview != nil || backup.exportURL != nil }, set: { if !$0 && !backup.busy { backup.discard() } })) {
             Group {
                 if backup.busy {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(12)) {
                         ProgressView(value: backup.progress) { Text(backup.message) }
                         Button("取消", role: .cancel) { backup.cancel() }
                             .font(.subheadline)
                             .frame(maxWidth: .infinity, minHeight: 40)
                             .background(theme.palette.accent.opacity(0.10), in: Capsule())
                             .buttonStyle(.plain)
-                    }.padding(20).homeGlass(radius: 12, showsFlowers: false)
+                    }.padding(adaptive.visual(20)).homeGlass(radius: adaptive.visual(12), showsFlowers: false)
                     .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-                    .frame(maxWidth: 640).padding(AppLayout.pageHorizontalInset)
+                    .frame(maxWidth: 640).padding(adaptive.pageInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background { HomeAtmosphere() }
                 } else if let plan = backup.lightPreview {
                     LightBackupRestorePreview(backup: backup, plan: plan, context: context, player: player)
@@ -201,9 +202,9 @@ struct LibraryBackupView: View {
     }
 
     private func actionRow(_ title: String, symbol: String, showsChevron: Bool = false) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: adaptive.visual(8)) {
             SettingsIconLabel(title, symbol: symbol, columnWidth: iconWidth, iconSize: iconWidth)
-                .font(.system(size: 16, weight: .regular))
+                .appFormFont(.body)
             Spacer(minLength: 8)
             if showsChevron {
                 Image(systemName: "chevron.right")

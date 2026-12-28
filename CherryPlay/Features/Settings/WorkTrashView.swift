@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct WorkTrashView: View {
+    @Environment(\.appLayout) private var adaptive
     @Query(filter: #Predicate<Work> { $0.trashedAt != nil }, sort: \Work.trashedAt, order: .reverse) private var works: [Work]
     @Query(filter: #Predicate<PickProfile> { $0.trashedAt != nil && !$0.permanentlyDeleted }, sort: \PickProfile.trashedAt, order: .reverse) private var profiles: [PickProfile]
     @Environment(\.modelContext) private var context
@@ -24,7 +25,7 @@ struct WorkTrashView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: adaptive.visual(24)) {
                 Picker("回收站", selection: $characters) {
                     Text("作品（\(works.count)）").tag(false)
                     Text("角色（\(profiles.count)）").tag(true)
@@ -34,14 +35,14 @@ struct WorkTrashView: View {
                 if items.isEmpty {
                     ContentUnavailableView("回收站是空的", systemImage: "trash")
                 }
-                LazyVStack(spacing: AppLayout.listSpacing) {
+                LazyVStack(spacing: adaptive.visual(AppLayout.listSpacing)) {
                     ForEach(items) { item in
                         trashRow(item)
                     }
                 }
             }
             .frame(maxWidth: 640, alignment: .leading)
-            .padding(AppLayout.pageHorizontalInset)
+            .padding(adaptive.pageInset)
             .frame(maxWidth: .infinity)
             .playbackContentPadding()
             .disabled(busy)
@@ -79,7 +80,7 @@ struct WorkTrashView: View {
     }
 
     private var controls: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: adaptive.visual(8)) {
             HStack {
                 Button(selecting ? "完成" : "多选") {
                     selecting.toggle(); selected.removeAll()
@@ -92,12 +93,12 @@ struct WorkTrashView: View {
             if selecting {
                 Divider()
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 16) { selectionActions }
-                    VStack(alignment: .leading, spacing: 8) { selectionActions }
+                    HStack(spacing: adaptive.visual(16)) { selectionActions }
+                    VStack(alignment: .leading, spacing: adaptive.visual(8)) { selectionActions }
                 }
             }
         }
-        .buttonStyle(.plain).padding(.horizontal, 20).padding(.vertical, 4)
+        .buttonStyle(.plain).padding(.horizontal, adaptive.visual(20)).padding(.vertical, adaptive.visual(4))
         .background { HomeSettingsCardSurface(radius: 12) }
     }
 
@@ -113,12 +114,12 @@ struct WorkTrashView: View {
     }
 
     private func trashRow(_ item: TrashBatchItem) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: adaptive.visual(8)) {
             if selecting {
                 Button {
                     if !selected.insert(item.id).inserted { selected.remove(item.id) }
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: adaptive.visual(12)) {
                         Image(systemName: selected.contains(item.id) ? "checkmark.circle.fill" : "circle")
                             .frame(width: 26)
                         rowTitle(item)
@@ -135,7 +136,7 @@ struct WorkTrashView: View {
                 Label("已隐藏", systemImage: "eye.slash").font(.caption).foregroundStyle(theme.palette.secondaryText)
             }
             if !selecting {
-                HStack(spacing: 20) {
+                HStack(spacing: adaptive.visual(20)) {
                     Button("恢复", systemImage: "arrow.uturn.backward") { apply([item], deleting: false) }
                         .disabled(TrashRetention.expired(item.date))
                     Spacer(minLength: 0)
@@ -145,7 +146,7 @@ struct WorkTrashView: View {
                 }.frame(minHeight: 44).font(.subheadline)
             }
         }
-        .buttonStyle(.plain).padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        .buttonStyle(.plain).padding(adaptive.visual(20)).frame(maxWidth: .infinity, alignment: .leading)
         .background { HomeSettingsCardSurface(radius: 12) }
     }
 

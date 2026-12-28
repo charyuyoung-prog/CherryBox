@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct LibraryResetView: View {
+    @Environment(\.appLayout) private var adaptive
     @Environment(\.modelContext) private var context
     @Environment(\.appTheme) private var theme
     @Environment(\.dismiss) private var dismiss
@@ -17,9 +18,9 @@ struct LibraryResetView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: adaptive.visual(12)) {
                 Text("格式化前，请先导出备份并保存到 CherryBox 之外。")
-                    .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+                    .appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
                 section("输入「\(confirmationPhrase)」后继续") {
                     TextField(confirmationPhrase, text: $phrase)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -36,9 +37,9 @@ struct LibraryResetView: View {
                 if running { ProgressView("正在清空资料库…") }
                 if let error { Text(error).font(.footnote).foregroundStyle(.red) }
             }
-            .font(.system(size: 16, weight: .regular))
+            .appFormFont(.body)
             .frame(maxWidth: 640, alignment: .leading)
-            .padding(AppLayout.pageHorizontalInset)
+            .padding(adaptive.pageInset)
             .frame(maxWidth: .infinity).playbackContentPadding()
         }
         .background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)

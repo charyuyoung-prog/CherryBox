@@ -56,10 +56,18 @@ enum WorkRoleCVError: LocalizedError {
 }
 
 enum WorkRoleCVStore {
+    static func source(for work: Work, overview: WorkOverview) -> PickSource {
+        PickSource(id: work.id, overview: overview, customCV: work.customCV, customCVAliases: work.customCVAliases,
+                   customRoleCVs: work.customRoleCVs, supportingCast: work.supportingCast)
+    }
+
     static func manualRoles(for work: Work, overview: WorkOverview, profiles: [PickProfile]) -> [PickEntry] {
         let raw = PickCatalog.build([PickSource(id: work.id, overview: overview, customCV: work.customCV, customCVAliases: work.customCVAliases)])
+        let sourceIDs = Set(raw.map(\.id))
+        let assignments = WorkRoleCV.read(work.customRoleCVs)
         return profiles.filter { profile in
-            guard profile.isManual, !profile.isDeleted, profile.trashedAt == nil, !profile.permanentlyDeleted,
+            let isExplicitLink = assignments[profile.catalogID] != nil && !sourceIDs.contains(profile.catalogID)
+            guard profile.isManual || isExplicitLink, !profile.isDeleted, profile.trashedAt == nil, !profile.permanentlyDeleted,
                   profile.linkedWorks.contains(where: { $0.id == work.id }),
                   !PickProfileStore.excludedIDs(profile).contains(work.id) else { return false }
             if let targetID = profile.mergedIntoCatalogID {
@@ -70,7 +78,7 @@ enum WorkRoleCVStore {
             // 归并来源在本作品的对应优先，不额外编辑目标为这个作品生成的回退对应。
             return !profiles.contains { $0.mergedIntoCatalogID == profile.catalogID && $0.linkedWorks.contains(where: { $0.id == work.id }) }
         }.map { profile in
-            let name = profile.customName ?? "未命名人物"
+            let name = profile.customName ?? DetachedPickArchive.read(profile.archivedEntryData)?.name ?? "未命名人物"
             let match = raw.first { PickCatalog.matchesSourceName($0, anchor: profile.automaticIdentityName ?? name, overview: overview) }
             return PickEntry(id: profile.catalogID, name: name, actor: match?.actor ?? WorkCV.roleActor("", overview: overview, customCV: work.customCV, singleRole: true, customCVAliases: work.customCVAliases),
                 circle: "", cover: nil, workIDs: [work.id], sources: [])

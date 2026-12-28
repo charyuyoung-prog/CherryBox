@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct DLsiteDescriptionSavedSheet: View {
+    @Environment(\.appLayout) private var adaptive
     let work: Work
     let expectedArchive: Data?
     let expectedSynopsis: String?
@@ -24,11 +25,11 @@ struct DLsiteDescriptionSavedSheet: View {
     var body: some View {
         LibraryNavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: adaptive.visual(16)) {
                     DLsiteDescriptionContent(description: $draft, imageURLs: imageURLs,
                         roleNames: roleNames, translating: $translating)
                     if let error { Text(error).font(.footnote).foregroundStyle(.red) }
-                }.padding(16).frame(maxWidth: 700).frame(maxWidth: .infinity)
+                }.padding(adaptive.visual(16)).frame(maxWidth: 700).frame(maxWidth: .infinity)
             }.task(id: draft.imageReferences.map { $0.id + ":" + ($0.path ?? "") }) {
                 let references = draft.imageReferences
                 let directory = work.mediaDirectory

@@ -9,6 +9,7 @@ struct HomeListeningRanking<Row: View, Spending: View>: View {
     @ViewBuilder let spending: () -> Spending
     @ViewBuilder let row: (Int, ListeningRank, Work) -> Row
     @Environment(\.appTheme) private var theme
+    @Environment(\.appLayout) private var metrics
     @State private var sources = ListeningReviewSources()
     @State private var review: ListeningReviewData?
 
@@ -34,7 +35,7 @@ struct HomeListeningRanking<Row: View, Spending: View>: View {
         let values = review?.secondsByWork(during: interval) ?? [:]
         let ranks = Array(ListeningStatistics.ranking(works, information: information, kind: .works,
                                                      during: interval, secondsByWork: values).prefix(3))
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: metrics.visual(12)) {
             if review == nil {
                 ProgressView("汇总收听记录…").frame(maxWidth: .infinity)
             } else if ranks.isEmpty {

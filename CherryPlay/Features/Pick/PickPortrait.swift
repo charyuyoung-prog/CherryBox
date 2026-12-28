@@ -37,18 +37,19 @@ struct PickPortrait: View {
 }
 
 struct PickPortraitChoices: View {
+    @Environment(\.appLayout) private var adaptive
     @Binding var choice: String
     @Binding var adjustment: ArtworkAdjustment?
     @Environment(\.appTheme) private var theme
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: adaptive.visual(14)) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: 12) {
+                    HStack(alignment: .top, spacing: adaptive.visual(12)) {
                         ForEach(PickSilhouette.allCases) { item in
                             portraitChoice(item.title, value: item.rawValue)
                         }
-                    }.padding(3)
+                    }.padding(adaptive.visual(3))
                 }.scrollIndicators(.hidden)
                     .onAppear { proxy.scrollTo(choice, anchor: .center) }
             }
@@ -60,9 +61,9 @@ struct PickPortraitChoices: View {
     private func portraitChoice(_ title: String, value: String) -> some View {
         Button { choice = value } label: {
             PickPortrait(cover: nil, silhouette: value.isEmpty ? nil : value)
-                .frame(width: 76, height: 76).clipShape(RoundedRectangle(cornerRadius: 12))
+                .frame(width: adaptive.visual(76), height: adaptive.visual(76)).clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12)))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 12).strokeBorder(choice == value ? theme.palette.accent : .clear, lineWidth: 3)
+                    RoundedRectangle(cornerRadius: adaptive.visual(12)).strokeBorder(choice == value ? theme.palette.accent : .clear, lineWidth: 3)
                 }
         }.buttonStyle(.plain).id(value)
             .accessibilityLabel(title).accessibilityAddTraits(choice == value ? .isSelected : [])

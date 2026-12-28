@@ -275,7 +275,7 @@ struct DLsiteWatchView: View {
         .sheet(item: Binding(get: { selectedFolder == nil ? purchaseSelection : nil }, set: { purchaseSelection = $0 }), onDismiss: { load(force: true) }) { DLsiteWatchPurchaseSheet(selection: $0) }
         .sheet(isPresented: Binding(get: { selectedFolder == nil && showingTags }, set: { showingTags = $0 }), onDismiss: { load(force: preparedRevision != DLsiteWatchEditing.revision) }) { DLsiteWatchTagSheet() }
         .sheet(isPresented: Binding(get: { selectedFolder == nil && membershipCode != nil }, set: { if !$0 { membershipCode = nil } })) { membershipEditor }
-        .sheet(isPresented: $showingImport) { DLsiteWatchImportSheet(onImport: add) }
+        .sheet(isPresented: $showingImport) { DLsiteWatchImportSheet(destination: .watch(add)) }
         .sheet(isPresented: Binding(get: { selectedFolder == nil && showingFolders }, set: { showingFolders = $0 })) { DLsiteWatchFolderSheet(folders: folderDrafts, initialFolderID: quickFolderID, works: loadedWorks ?? presentation.works, onSave: saveFolders) }
         .fullScreenCover(isPresented: Binding(get: { selectedFolder != nil }, set: { if !$0 { selectedFolder = nil } })) {
             folderContents

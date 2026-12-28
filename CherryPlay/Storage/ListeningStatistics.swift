@@ -67,7 +67,7 @@ enum ListeningStatistics {
             total + (ListeningHistory.contains(ListeningDay(day: entry.key, seconds: entry.value), in: interval) ? entry.value : 0)
         }
     }
-    static func summary(_ works: [Work]) -> ListeningSummary {
+    static func summary(_ works: [Work], thresholds: ListeningThresholds? = nil) -> ListeningSummary {
         let visible = visibleWorks(works)
         var seconds = 0.0, trackCount = 0, recordedWorks = 0, recordedTracks = 0
         for work in visible {
@@ -75,7 +75,8 @@ enum ListeningStatistics {
             let history = WorkListeningStore.history(work, tracks: tracks, includesDays: false)
             let record = WorkListeningRecord.read(work.restoredListening)
             let manualTrackIDs = Set((record?.manualEntries ?? []).compactMap(\.trackID))
-            let listened = history.lastListened != nil || history.seconds > 0
+            let listened = thresholds?.hasListenedToWork(seconds: history.seconds, lastListened: history.lastListened)
+                ?? (history.lastListened != nil || history.seconds > 0)
             for track in tracks {
                 trackCount += 1
                 let value = WorkListeningStore.track(track, includesDays: false)

@@ -24,6 +24,7 @@ nonisolated struct RosterDateRange: Equatable, Hashable, Sendable {
 
 /// 沿用月总结双滚轮；框体直接使用首页玻璃，应用前仅编辑本地草稿。
 struct RosterDatePicker: View {
+    @Environment(\.appLayout) private var adaptive
     let selection: RosterDateRange
     let title: String
     let availableDates: ClosedRange<Date>?
@@ -59,8 +60,8 @@ struct RosterDatePicker: View {
         ZStack {
             Color.black.opacity(theme == .day ? 0.20 : 0.42)
                 .ignoresSafeArea().onTapGesture(perform: dismiss).accessibilityHidden(true)
-            VStack(spacing: 12) {
-                HStack(spacing: 8) {
+            VStack(spacing: adaptive.visual(12)) {
+                HStack(spacing: adaptive.visual(8)) {
                     Button(action: dismiss) { RosterToolIcon(symbol: "xmark", subdued: true, pageAction: true) }
                         .accessibilityLabel("取消日期筛选")
                     Spacer(minLength: 0)
@@ -90,13 +91,13 @@ struct RosterDatePicker: View {
                         .modifier(RosterSummaryFrame())
                 }
             }
-            .padding(20).frame(maxWidth: 320)
-            .homeGlass(radius: 24, showsFlowers: false)
+            .padding(adaptive.visual(20)).frame(maxWidth: 320)
+            .homeGlass(radius: adaptive.visual(24), showsFlowers: false)
             .background {
                 if theme == .day { HomeSettingsCardSurface(radius: 24) }
-                else { RoundedRectangle(cornerRadius: 24).fill(theme.palette.backgroundBottom) }
+                else { RoundedRectangle(cornerRadius: adaptive.visual(24)).fill(theme.palette.backgroundBottom) }
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, adaptive.visual(24))
             .buttonStyle(.plain)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
@@ -107,6 +108,7 @@ struct RosterDatePicker: View {
 
 /// 月度、年度总结和统计日期共用的居中选择框。
 struct SummaryDatePickerPanel<Content: View>: View {
+    @Environment(\.appLayout) private var adaptive
     let title: String
     let dismissLabel: String
     let applyLabel: String
@@ -117,8 +119,8 @@ struct SummaryDatePickerPanel<Content: View>: View {
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 8) {
+        VStack(spacing: adaptive.visual(12)) {
+            HStack(spacing: adaptive.visual(8)) {
                 Button(action: dismiss) { RosterToolIcon(symbol: "xmark", subdued: true, pageAction: true) }
                     .accessibilityLabel(dismissLabel)
                 Spacer(minLength: 0)
@@ -131,14 +133,14 @@ struct SummaryDatePickerPanel<Content: View>: View {
             }
             content()
         }
-        .padding(20)
+        .padding(adaptive.visual(20))
         .frame(maxWidth: 320)
-        .homeGlass(radius: 24, showsFlowers: false)
+        .homeGlass(radius: adaptive.visual(24), showsFlowers: false)
         .background {
             if theme == .day { HomeSettingsCardSurface(radius: 24) }
-            else { RoundedRectangle(cornerRadius: 24).fill(theme.palette.backgroundBottom) }
+            else { RoundedRectangle(cornerRadius: adaptive.visual(24)).fill(theme.palette.backgroundBottom) }
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 24)
+        .padding(.horizontal, adaptive.visual(24))
     }
 }

@@ -116,11 +116,6 @@ enum PickedFilter: String, CaseIterable {
         case .unheard: unheard()
         }
     }
-
-    static func isUnheard(_ work: Work) -> Bool {
-        let history = WorkListeningStore.history(work, tracks: work.tracks, includesDays: false)
-        return history.seconds == 0 && history.lastListened == nil
-    }
 }
 
 private struct PickedArtworkInput: Equatable {
@@ -196,6 +191,14 @@ struct BoxPickArtworkGlass {
         return Self(tint: tint, cover: effects.frosted)
     }
 
+    static func tint(from thumbnail: DecodedArtworkThumbnail) async -> Color? {
+        let sample = await Task.detached(priority: .utility) {
+            let original = CIImage(cgImage: thumbnail.image)
+            return averageTint(samplingImage(original))
+        }.value
+        return sample.map { Color(red: $0.0, green: $0.1, blue: $0.2) }
+    }
+
     static func spatialColors(_ url: URL) async -> [Color] {
         guard let glass = await load(url), let cover = glass.cover, !Task.isCancelled else { return [] }
         let samples = await Task.detached(priority: .utility) { spatialSamples(cover) }.value
@@ -230,19 +233,26 @@ struct BoxPickArtworkGlass {
     nonisolated private static func glassEffects(_ thumbnail: DecodedArtworkThumbnail?)
         -> (tint: (Double, Double, Double)?, frosted: DecodedArtworkThumbnail?) {
         guard let thumbnail else { return (nil, nil) }
-        let original = CIImage(cgImage: thumbnail.image)
-        let scale = 80 / max(original.extent.width, original.extent.height)
-        let image = original.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let image = samplingImage(CIImage(cgImage: thumbnail.image))
         let blurred = image.clampedToExtent().applyingGaussianBlur(sigma: 8).cropped(to: image.extent)
         let frosted = colorContext.createCGImage(blurred, from: image.extent).map(DecodedArtworkThumbnail.init)
+        return (averageTint(image), frosted)
+    }
+
+    nonisolated private static func samplingImage(_ image: CIImage) -> CIImage {
+        let scale = 80 / max(image.extent.width, image.extent.height)
+        return image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+    }
+
+    nonisolated private static func averageTint(_ image: CIImage) -> (Double, Double, Double)? {
         let output = image.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: image.extent)])
         var pixel = [UInt8](repeating: 0, count: 4)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return (nil, frosted) }
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         let pigment = output.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.65])
         colorContext.render(pigment, toBitmap: &pixel, rowBytes: 4,
             bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: space)
-        guard pixel[3] > 0 else { return (nil, frosted) }
-        return ((Double(pixel[0]) / 255, Double(pixel[1]) / 255, Double(pixel[2]) / 255), frosted)
+        guard pixel[3] > 0 else { return nil }
+        return (Double(pixel[0]) / 255, Double(pixel[1]) / 255, Double(pixel[2]) / 255)
     }
 }
 
@@ -272,6 +282,7 @@ struct BoxPickFrostedCover: View {
 }
 
 struct BoxPickInformationOverlay<Item: Equatable, Information: View>: ViewModifier {
+    @Environment(\.appLayout) private var adaptive
     @Binding var item: Item?
     @ViewBuilder let information: (Item, @escaping () -> Void) -> Information
     @Environment(\.appTheme) private var theme
@@ -288,11 +299,11 @@ struct BoxPickInformationOverlay<Item: Equatable, Information: View>: ViewModifi
                                 .onTapGesture { self.item = nil }
                                 .accessibilityHidden(true)
                             information(item) { self.item = nil }
-                                .frame(width: min(520, geometry.size.width - 32),
+                                .frame(width: min(520, max(0, geometry.size.width - adaptive.visual(32))),
                                        height: min(680, geometry.size.height * 0.82))
                                 .background { AppAtmosphere() }
-                                .clipShape(RoundedRectangle(cornerRadius: 26))
-                                .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(theme.palette.border.opacity(0.55)) }
+                                .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(26)))
+                                .overlay { RoundedRectangle(cornerRadius: adaptive.visual(26)).strokeBorder(theme.palette.border.opacity(0.55)) }
                                 .accessibilityAddTraits(.isModal)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -309,6 +320,7 @@ struct BoxPickedForYouView: View {
     @Binding var filter: PickedFilter
     let classification: PickListeningClassification
     let works: [Work]
+    let heardWorkIDs: Set<UUID>?
     let classificationReady: Bool
     let saveCategory: (PickedCategory?, Work) throws -> () throws -> Void
     private var categories: [UUID: PickedCategory] { classification.works }
@@ -320,7 +332,7 @@ struct BoxPickedForYouView: View {
 
     var body: some View {
         let matching = works.filter {
-            filter.includes(category: categories[$0.id], unheard: PickedFilter.isUnheard($0))
+            filter.includes(category: categories[$0.id], unheard: heardWorkIDs?.contains($0.id) == false)
         }
         let shown = matching.sorted {
             boxPickRank($0.id.uuidString, seed: UInt64(shuffleSeed)) < boxPickRank($1.id.uuidString, seed: UInt64(shuffleSeed))
@@ -332,8 +344,12 @@ struct BoxPickedForYouView: View {
             BoxPickFilters(selection: $filter)
                 .onChange(of: filter) { selectedID = nil }
         } empty: {
-            ContentUnavailableView(filter == .all ? "还没有故事" : "没有符合筛选的故事",
-                                   systemImage: "rectangle.on.rectangle")
+            if filter == .unheard && heardWorkIDs == nil {
+                ProgressView("正在读取收听记录…")
+            } else {
+                ContentUnavailableView(filter == .all ? "还没有故事" : "没有符合筛选的故事",
+                                       systemImage: "rectangle.on.rectangle")
+            }
         } card: { work, width, height in
             PickedStoryCard(work: work, width: width, height: height, compact: false, visibleCategory: categories[work.id],
                             openInformation: { informationWorkID = work.id },
@@ -432,6 +448,7 @@ struct BoxPickDinderOverlay<Panel: View>: ViewModifier {
 }
 
 struct BoxPickClassificationDeck<Item: Identifiable, Card: View>: View {
+    @Environment(\.appLayout) private var adaptive
     @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let items: [Item]
@@ -463,7 +480,7 @@ struct BoxPickClassificationDeck<Item: Identifiable, Card: View>: View {
     var body: some View {
         let pending = pending
         GeometryReader { geometry in
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: adaptive.visual(12)) {
                 HStack {
                     Button(action: close) {
                         BoxPickToolIcon(symbol: "chevron.left")
@@ -490,7 +507,7 @@ struct BoxPickClassificationDeck<Item: Identifiable, Card: View>: View {
                         deck(work, pending: pending, size: stage.size)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    HStack(spacing: 8) {
+                    HStack(spacing: adaptive.visual(8)) {
                         classificationButton(.later, work: work, size: geometry.size)
                         classificationButton(.skip, work: work, size: geometry.size)
                         classificationButton(.love, work: work, size: geometry.size)
@@ -501,9 +518,9 @@ struct BoxPickClassificationDeck<Item: Identifiable, Card: View>: View {
                 }
 
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 10)
-            .padding(.bottom, 18)
+            .padding(.horizontal, adaptive.visual(20))
+            .padding(.top, adaptive.visual(10))
+            .padding(.bottom, adaptive.visual(18))
             .frame(maxWidth: 480).frame(maxWidth: .infinity)
         }
         .foregroundStyle(classificationInk)
@@ -524,8 +541,8 @@ struct BoxPickClassificationDeck<Item: Identifiable, Card: View>: View {
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .foregroundStyle(classificationInk)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
+            .padding(.horizontal, adaptive.visual(14))
+            .padding(.vertical, adaptive.visual(7))
             .frame(maxWidth: .infinity)
             .background {
                 GeometryReader { geometry in
@@ -548,9 +565,11 @@ struct BoxPickClassificationDeck<Item: Identifiable, Card: View>: View {
     private func deck(_ work: Item, pending: [Item], size: CGSize) -> some View {
         let standbyCount = 2
         // 保留前卡尺寸，将叠卡的整体高度居中。
-        let height = max(1, size.height - 160)
+        // 仅压缩短屏的装饰留白，叠卡向上的偏移量仍由实际卡宽决定。
+        let reserve = min(adaptive.visual(160), max(adaptive.visual(72), size.height * 0.32))
+        let height = max(1, size.height - reserve)
         let width = min(size.width * 0.88, max(1, height / 1.55))
-        let cardCenter = size.height / 2 + width * 0.145 / 2 - 12
+        let cardCenter = size.height / 2 + width * 0.145 / 2 - adaptive.visual(12)
         let next = isReady(work) ? Array(pending.lazy.filter { $0.id != work.id }.prefix(standbyCount)) : []
         let cards = [work] + next
         let movement = departing == nil ? drag : exitOffset
@@ -579,7 +598,7 @@ struct BoxPickClassificationDeck<Item: Identifiable, Card: View>: View {
                     }
                 }
                     .overlay {
-                        RoundedRectangle(cornerRadius: 26)
+                        RoundedRectangle(cornerRadius: adaptive.visual(26))
                             .fill(theme.palette.accent.opacity(min(0.32, 0.15 * Double(depth))))
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
@@ -617,7 +636,7 @@ struct BoxPickClassificationDeck<Item: Identifiable, Card: View>: View {
     private func classificationButton(_ category: PickedCategory, work: Item, size: CGSize) -> some View {
         let active = (exitCategory ?? PickedCategory.swipe(drag, minimum: 68)) == category
         return Button { classify(work, as: category, size: size) } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: adaptive.visual(4)) {
                 Label(category.title, systemImage: category.icon)
                     .font(.subheadline.weight(.semibold)).lineLimit(1)
                     .foregroundStyle(active ? theme.palette.surface : classificationInk)
@@ -625,7 +644,7 @@ struct BoxPickClassificationDeck<Item: Identifiable, Card: View>: View {
                     .font(.caption2)
                     .foregroundStyle(active ? theme.palette.surface : DaytimePlayerColors.secondary)
             }
-            .frame(maxWidth: .infinity, minHeight: 48)
+            .frame(maxWidth: .infinity, minHeight: max(AppLayout.interactionHeight, adaptive.visual(48)))
             .background {
                 if active {
                     Capsule().fill(LinearGradient(
@@ -644,9 +663,9 @@ struct BoxPickClassificationDeck<Item: Identifiable, Card: View>: View {
         let later = items.filter { effectiveCategory($0) == .later }
         let love = items.filter { effectiveCategory($0) == .love }
         let skipped = items.filter { effectiveCategory($0) == .skip }
-        return VStack(spacing: 10) {
+        return VStack(spacing: adaptive.visual(10)) {
             reviewButton("重分跳过（\(skipped.count)）", items: skipped, title: "跳过", prominent: true)
-            HStack(spacing: 8) {
+            HStack(spacing: adaptive.visual(8)) {
                 reviewButton("重分待听", items: later, title: "待听")
                 reviewButton("重分爱听", items: love, title: "爱听")
                 reviewButton("全部重来", items: items, title: "全部重分")
@@ -665,19 +684,19 @@ struct BoxPickClassificationDeck<Item: Identifiable, Card: View>: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .foregroundStyle(prominent ? primaryInk : Color.white)
-                .frame(maxWidth: .infinity, minHeight: prominent ? 50 : 44)
+                .frame(maxWidth: .infinity, minHeight: prominent ? max(AppLayout.interactionHeight, adaptive.visual(50)) : AppLayout.interactionHeight)
                 .background {
-                    RoundedRectangle(cornerRadius: 16)
+                    RoundedRectangle(cornerRadius: adaptive.visual(16))
                         .fill(prominent ? primaryFill : Color.white.opacity(theme == .day ? 0.18 : 0.10))
                 }
                 .overlay {
                     if !prominent {
-                        RoundedRectangle(cornerRadius: 16)
-                            .strokeBorder(.white.opacity(theme == .day ? 0.32 : 0.20), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: adaptive.visual(16))
+                            .strokeBorder(.white.opacity(theme == .day ? 0.32 : 0.20), lineWidth: adaptive.stroke(1))
                     }
                 }
                 .opacity(items.isEmpty ? 0.62 : 1)
-                .contentShape(RoundedRectangle(cornerRadius: 16))
+                .contentShape(RoundedRectangle(cornerRadius: adaptive.visual(16)))
         }
         .buttonStyle(.plain)
         .disabled(items.isEmpty)
@@ -735,6 +754,8 @@ struct BoxPickClassificationDeck<Item: Identifiable, Card: View>: View {
 }
 
 private struct PickedStoryCard: View {
+    @Environment(\.appLayout) private var adaptive
+    @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 16
     let work: Work
     let width: CGFloat
     let height: CGFloat
@@ -750,6 +771,7 @@ private struct PickedStoryCard: View {
     @Environment(PlaybackStore.self) private var player
     @AppStorage(PlaybackStore.resumePlaybackKey) private var resumePlayback = true
     @State private var loadedArtwork: PickedArtwork?
+    @State private var leadingActors: [String] = []
     @State private var loadingPlayback = false
     @State private var playRequest = 0
     @State private var playError: String?
@@ -769,16 +791,21 @@ private struct PickedStoryCard: View {
                 cardActions
             }
         }
-        .padding(12)
+        .padding(adaptive.visual(12))
         .frame(width: width, height: height, alignment: .topLeading)
         .foregroundStyle(cardInk)
         .background {
             BoxPickCardBackplate(width: width, height: height, compact: compact,
                                  tintColor: artworkData?.tint, frostedCover: artworkData?.frostedCover)
         }
-        .contentShape(RoundedRectangle(cornerRadius: 26))
+        .contentShape(RoundedRectangle(cornerRadius: adaptive.visual(26)))
         .onChange(of: loadedArtwork?.input == request, initial: true) { _, ready in
             artworkReady?(ready)
+        }
+        .task(id: HomeGreetingCatalog.Snapshot(work)) {
+            let result = await HomeGreetingCatalog.shared.load([.init(work)], includingPeople: false, includingInformation: true)
+            guard !Task.isCancelled else { return }
+            leadingActors = result.information[work.id]?.names(for: .actors) ?? []
         }
         .task(id: request) {
             await PickedArtwork.load(request, staged: !compact) { artwork in
@@ -827,7 +854,7 @@ private struct PickedStoryCard: View {
         .artworkPrivacy()
         .accessibilityHidden(true)
         .frame(height: compact ? min(height, width * 1.55) * 0.45 : min(height, width * boxPickCardAspectRatio) * 0.40)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(16)))
         .overlay(alignment: .topLeading) {
             if let dragCategory {
                 BoxPickCategoryBadge(category: dragCategory, compact: compact, ink: cardInk)
@@ -839,18 +866,18 @@ private struct PickedStoryCard: View {
 
     private var information: some View {
         let details = overview ?? WorkOverview()
-        let names = WorkCV.names(overview: details, customCV: work.customCV, customCVAliases: work.customCVAliases)
+        let names = leadingActors
         let circles = LibraryWorkInfo.circleNames(in: details)
         return VStack(alignment: .leading, spacing: compact ? 10 : 6) {
             Text(work.presentedTitle(showCode: showWorkCodes, fallback: details.importFallbackTitle ?? "未命名故事"))
-                .font(.system(.headline, design: .serif).weight(.semibold))
+                .font(.system(size: titleSize, weight: .semibold, design: .serif))
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .workNamePrivacy()
                 .accessibilityAddTraits(.isHeader)
             if !names.isEmpty || !circles.isEmpty {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: adaptive.visual(6)) {
                         ForEach(names, id: \.self) { name in
                             WorkDetailMetadataChip(title: "CV", value: name, color: PickTagColor.rose.ink(for: theme))
                         }
@@ -871,15 +898,12 @@ private struct PickedStoryCard: View {
     }
 
     private var synopsisPanel: some View {
-        let preview = synopsis.split(separator: "\n", omittingEmptySubsequences: false)
-            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            .joined(separator: "\n")
-        return BoxPickIntroduction(text: preview.isEmpty ? (overview == nil ? " " : "暂无故事简介") : preview,
-                                   ink: cardInk)
+        BoxPickIntroduction(text: synopsis.isEmpty ? (overview == nil ? "" : "暂无故事简介") : synopsis,
+                            ink: cardInk)
     }
 
     private var cardActions: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: adaptive.visual(8)) {
             playbackButton
             Button { openInformation?() } label: {
                 RosterToolIcon(symbol: "book.closed")
@@ -940,19 +964,58 @@ private struct PickedStoryCard: View {
 }
 
 struct BoxPickIntroduction: View {
+    @Environment(\.appLayout) private var adaptive
     let text: String
     let ink: Color
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        Text(text)
-            .font(.subheadline)
-            .foregroundStyle(ink.opacity(0.90))
-            .padding(.horizontal, 10)
-            .padding(.top, 6)
-            .padding(.bottom, 2)
+        let paragraphs = text.components(separatedBy: .newlines)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            .joined(separator: "\n")
+        BoxPickParagraphLabel(text: paragraphs, ink: ink.opacity(0.90), paragraphSpacing: adaptive.visual(8))
+            .padding(adaptive.visual(8))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(.white.opacity(theme == .day ? 0.18 : 0.07), in: RoundedRectangle(cornerRadius: 14))
+            .background(.white.opacity(theme == .day ? 0.18 : 0.07), in: RoundedRectangle(cornerRadius: adaptive.visual(14)))
+    }
+}
+
+/// 正文两端对齐，段末自然收尾，并按卡片可用高度在末行截断。
+private struct BoxPickParagraphLabel: UIViewRepresentable {
+    let text: String
+    let ink: Color
+    let paragraphSpacing: CGFloat
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel()
+        label.numberOfLines = 0
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.isAccessibilityElement = true
+        return label
+    }
+
+    func updateUIView(_ label: UILabel, context: Context) {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .justified
+        paragraph.lineBreakMode = .byTruncatingTail
+        paragraph.lineBreakStrategy = []
+        paragraph.paragraphSpacing = paragraphSpacing
+        label.attributedText = NSAttributedString(string: text, attributes: [
+            .font: UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits),
+            .foregroundColor: UIColor(ink),
+            .paragraphStyle: paragraph
+        ])
+        label.accessibilityLabel = text
+        label.isAccessibilityElement = !text.isEmpty
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UILabel, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        let naturalHeight = ceil(uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        return CGSize(width: width, height: min(naturalHeight, proposal.height ?? naturalHeight))
     }
 }
 
@@ -975,6 +1038,7 @@ struct BoxPickFilters: View {
 private let boxPickCardAspectRatio: CGFloat = 1.62
 
 struct BoxPickCarousel<Item: Identifiable, Header: View, Filters: View, EmptyState: View, Card: View>: View {
+    @Environment(\.appLayout) private var adaptive
     let items: [Item]
     @Binding var selectedID: Item.ID?
     let filterID: String
@@ -996,12 +1060,12 @@ struct BoxPickCarousel<Item: Identifiable, Header: View, Filters: View, EmptySta
             VStack(spacing: 0) {
                 header()
                     .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, adaptive.visual(20))
 
                 filters()
-                    .padding(.horizontal, 20)
-                    .padding(.top, AppLayout.browserRowSpacing)
-                    .padding(.bottom, 12)
+                    .padding(.horizontal, adaptive.visual(20))
+                    .padding(.top, adaptive.visual(AppLayout.browserRowSpacing))
+                    .padding(.bottom, adaptive.visual(12))
 
                 ZStack(alignment: .top) {
                     Group {
@@ -1009,17 +1073,17 @@ struct BoxPickCarousel<Item: Identifiable, Header: View, Filters: View, EmptySta
                             empty()
                                 .frame(maxWidth: .infinity)
                         } else {
-                            VStack(spacing: 12) {
+                            VStack(spacing: adaptive.visual(12)) {
                                 GeometryReader { available in
                                     let widthOfCard = cardWidth(in: width)
                                     BoxPickCarouselTrack(items: items, selectedID: $selectedID,
                                                          width: widthOfCard,
-                                                         height: min(widthOfCard * boxPickCardAspectRatio + extraCardHeight + 32,
-                                                                     max(0, available.size.height - 6)),
+                                                         height: min(widthOfCard * boxPickCardAspectRatio + extraCardHeight + adaptive.visual(32),
+                                                                     max(0, available.size.height - adaptive.visual(6))),
                                                          inset: (width - widthOfCard) / 2, card: card)
                                         .id(shuffleSeed)
                                 }
-                                .frame(maxHeight: cardWidth(in: width) * boxPickCardAspectRatio + extraCardHeight + 38)
+                                .frame(maxHeight: cardWidth(in: width) * boxPickCardAspectRatio + extraCardHeight + adaptive.visual(38))
 
                                 position
                             }
@@ -1030,8 +1094,8 @@ struct BoxPickCarousel<Item: Identifiable, Header: View, Filters: View, EmptySta
                 }
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: filterID)
             }
-            .padding(.top, 16)
-            .padding(.bottom, playbackClearance + HomeSectionMetrics.spacing)
+            .padding(.top, adaptive.visual(16))
+            .padding(.bottom, playbackClearance + adaptive.visual(HomeSectionMetrics.spacing))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .foregroundStyle(theme == .day ? DaytimePlayerColors.primary : theme.palette.primaryText)
@@ -1169,6 +1233,7 @@ private struct BoxPickCarouselTrack<Item: Identifiable, Card: View>: View {
 }
 
 struct BoxPickCardBackplate: View {
+    @Environment(\.appLayout) private var adaptive
     let width: CGFloat
     let height: CGFloat
     var compact = false
@@ -1178,7 +1243,7 @@ struct BoxPickCardBackplate: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 26)
+        let shape = RoundedRectangle(cornerRadius: adaptive.visual(26))
         let day = theme == .day
         let themeTint = day ? theme.palette.accent : Color(red: 0.60, green: 0.46, blue: 0.76)
         let tint = tintColor ?? themeTint
@@ -1228,7 +1293,7 @@ struct BoxPickCardBackplate: View {
             shape.strokeBorder(LinearGradient(colors: [.white.opacity(day ? 0.85 : 0.60),
                                                        .white.opacity(0.15), .white.opacity(0.46)],
                                                startPoint: .topLeading, endPoint: .bottomTrailing),
-                               lineWidth: 0.7)
+                               lineWidth: adaptive.stroke(0.7))
         }
         .allowsHitTesting(false)
     }
@@ -1240,6 +1305,7 @@ struct BoxPickCardBackplate: View {
 
 
 struct BoxPickCategoryBadge: View {
+    @Environment(\.appLayout) private var adaptive
     let category: PickedCategory
     let compact: Bool
     let ink: Color
@@ -1249,7 +1315,7 @@ struct BoxPickCategoryBadge: View {
     var body: some View {
         Label(category.title, systemImage: category.icon)
             .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 8).padding(.vertical, 4)
+            .padding(.horizontal, adaptive.visual(8)).padding(.vertical, adaptive.visual(4))
             .foregroundStyle(ink)
             .background {
                 let tint = theme == .day ? theme.palette.accent : Color(red: 0.25, green: 0.22, blue: 0.39)
@@ -1269,7 +1335,7 @@ struct BoxPickCategoryBadge: View {
                         }
                 }
             }
-            .overlay { Capsule().strokeBorder(.white.opacity(theme == .day ? 0.32 : 0.18), lineWidth: 0.5) }
-            .padding(8)
+            .overlay { Capsule().strokeBorder(.white.opacity(theme == .day ? 0.32 : 0.18), lineWidth: adaptive.stroke(0.5)) }
+            .padding(adaptive.visual(8))
     }
 }

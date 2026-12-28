@@ -3,8 +3,10 @@ import SwiftData
 import UniformTypeIdentifiers
 
 struct WorkFolderAssociationSheet: View {
+    @Environment(\.appLayout) private var adaptive
     let work: Work
     var onSaved: () -> Void = {}
+    var compactHeight: Binding<CGFloat>? = nil
     var providedSource: URL? = nil
     var rematching: LibraryInventoryScan.MissingFile? = nil
     var requiresScannedCandidate = false
@@ -24,18 +26,25 @@ struct WorkFolderAssociationSheet: View {
     @State private var saved = false
     @State private var error: String?
     @State private var operation: Task<Void, Never>?
+    @ScaledMetric(relativeTo: .callout) private var bodyScale: CGFloat = 1
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: adaptive.visual(24)) {
                 if rematching == nil {
-                    SettingsSection("关联文件夹", symbol: "folder", solid: true) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("选择作品文件夹，确认后接入其中的音频和视频。原文件留在所选位置。")
-                                .font(.footnote).foregroundStyle(theme.palette.secondaryText)
-                            Button("选择这部故事的文件夹", systemImage: "folder") { picking = true }
-                                .buttonStyle(.bordered).disabled(busy || saved)
-                            if let preview { Text(preview.source.lastPathComponent).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
+                    VStack(alignment: .leading, spacing: adaptive.visual(12)) {
+                        Text("请选择这部故事所在的文件夹。确认后会关联其中的音频和视频，原文件保留在原处。")
+                            .font(.subheadline).foregroundStyle(theme.palette.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button { picking = true } label: {
+                            Text(preview == nil ? "选择文件夹" : "重新选择文件夹")
+                                .frame(maxWidth: .infinity, minHeight: AppLayout.interactionHeight)
+                                .background(PlayerSheetBackground.rowFill(for: theme),
+                                            in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .disabled(busy || saved)
                     }
                 }
                 if busy { ProgressView(rematching == nil ? "正在读取媒体文件…" : "正在核对对应关系…") }
@@ -47,16 +56,17 @@ struct WorkFolderAssociationSheet: View {
                         Text("所选文件夹里没有找到支持的音频或视频。")
                             .font(.footnote).foregroundStyle(theme.palette.secondaryText)
                     } else {
-                        SettingsSection("识别到的媒体 · \(preview.audio.count)", symbol: "waveform", solid: true) {
-                            LazyVStack(alignment: .leading, spacing: 8) {
-                                ForEach(preview.audio, id: \.self) { path in
-                                    Text(path).font(.subheadline).textSelection(.enabled)
-                                }
-                            }
-                        }
+                        Text("\(preview.source.lastPathComponent) · 已识别 \(preview.audio.count) 个媒体文件")
+                            .font(.subheadline).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-            }.padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity).playbackContentPadding()
+            }
+            .padding(adaptive.visual(20))
+            .frame(maxWidth: 640).frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                if let compactHeight { compactHeight.wrappedValue = ceil(height) + 64 }
+            }
+            .playbackContentPadding()
         }.background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
             .styledNavigationTitle(rematching == nil ? "重新关联文件夹" : "匹配文件").navigationBarBackButtonHidden()
             .toolbar {
@@ -65,15 +75,17 @@ struct WorkFolderAssociationSheet: View {
                         PageActionSymbol(symbol: "chevron.left", nightColor: theme.palette.primaryText).frame(width: 44, height: 44)
                     }.accessibilityLabel("返回")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        operation = Task {
-                            await check()
-                            await save()
-                        }
-                    } label: {
-                        PageActionSymbol(symbol: "checkmark", nightColor: theme.palette.primaryText).frame(width: 44, height: 44)
-                    }.disabled(busy || saved || !canSave).accessibilityLabel(rematching == nil ? "确认关联文件夹" : "保存对应")
+                if rematching != nil || canSave {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            operation = Task {
+                                await check()
+                                await save()
+                            }
+                        } label: {
+                            PageActionSymbol(symbol: "checkmark", nightColor: theme.palette.primaryText).frame(width: 44, height: 44)
+                        }.disabled(busy || saved || !canSave).accessibilityLabel(rematching == nil ? "确认关联文件夹" : "保存对应")
+                    }
                 }
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
@@ -89,9 +101,9 @@ struct WorkFolderAssociationSheet: View {
 
     private func rematchContent(row: WorkFolderAssociation.Row, paths: [String], selected: String?) -> some View {
         let visible = fileSearch.isEmpty ? paths : paths.filter { $0.localizedCaseInsensitiveContains(fileSearch) }
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: adaptive.visual(16)) {
             rematchCard(allowsExistingTracks ? "保留记录的原曲目" : "缺失音轨") {
-                Text(row.title).font(.system(size: 16))
+                Text(row.title).font(.system(size: adaptive.text(16, minimum: 15, dynamicScale: bodyScale)))
                 if let path = row.currentPath {
                     Text(path).font(.body).foregroundStyle(theme.palette.primaryText)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
@@ -108,7 +120,7 @@ struct WorkFolderAssociationSheet: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(visible, id: \.self) { path in
                         Button { set(path, for: row.id) } label: {
-                            HStack(spacing: 8) {
+                            HStack(spacing: adaptive.visual(8)) {
                                 Text(path).font(.body).fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 8)
                                 if selected == path { Image(systemName: "checkmark").foregroundStyle(theme.palette.accent) }
@@ -120,18 +132,18 @@ struct WorkFolderAssociationSheet: View {
             }.disabled(busy || saved)
             if selected?.isEmpty == false {
                 Toggle("确认将所选文件接到原曲目，并合并已有收听记录", isOn: $confirmed).font(.subheadline)
-                    .padding(20).background { HomeSettingsCardSurface(radius: 12) }
+                    .padding(adaptive.visual(20)).background { HomeSettingsCardSurface(radius: adaptive.visual(12)) }
                     .disabled(busy || saved)
             }
         }
     }
 
     private func rematchCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: adaptive.visual(8)) {
             Text(title).font(.subheadline.weight(.semibold))
             content()
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
-            .background { HomeSettingsCardSurface(radius: 12) }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(adaptive.visual(20))
+            .background { HomeSettingsCardSurface(radius: adaptive.visual(12)) }
     }
 
     private var canSave: Bool {
@@ -189,5 +201,19 @@ struct WorkFolderAssociationSheet: View {
             if error == nil { dismiss() }
         } catch is CancellationError { }
         catch { self.error = error.localizedDescription; self.checked = nil }
+    }
+}
+
+struct WorkFolderSelectionSheet: View {
+    let work: Work
+    let onSaved: () -> Void
+    @State private var height: CGFloat = 200
+
+    var body: some View {
+        LibraryNavigationStack {
+            WorkFolderAssociationSheet(work: work, onSaved: onSaved, compactHeight: $height)
+        }
+        .presentationDetents([.height(height)])
+        .presentationDragIndicator(.visible)
     }
 }

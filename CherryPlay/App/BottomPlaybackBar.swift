@@ -12,6 +12,7 @@ struct BottomPlaybackBar: View {
     let selectTab: (Int) -> Void
     let expandMenu: () -> Void
     @Environment(\.appTheme) private var theme
+    @Environment(\.appLayout) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let items = [
@@ -19,22 +20,22 @@ struct BottomPlaybackBar: View {
         ("首页", "house", 2), ("收藏夹", "heart", 3),
         ("设定", "gearshape", 4)
     ]
-    private var height: CGFloat { hasMiniPlayer ? 112 : 56 }
+    private var height: CGFloat { layout.bottomBarHeight(hasMiniPlayer: hasMiniPlayer) }
 
     var body: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
             let itemWidth = width / 5
-            let playerLeading = itemWidth + 10
+            let playerLeading = itemWidth + layout.visual(10)
             ZStack(alignment: .bottomLeading) {
-                Color.clear.frame(height: 56).modifier(MiniPlayerGlass(capsule: true))
+                Color.clear.frame(height: layout.bottomNavigationHeight).modifier(MiniPlayerGlass(capsule: true))
                     .opacity(compact ? 0 : 1)
                 HStack(spacing: 0) {
                     menuButton(items[compact ? selectedTab : 0], width: itemWidth, iconOnly: compact) {
                         if compact { expandMenu() } else { selectTab(0) }
                     }
                     .background {
-                        Color.clear.frame(width: 56, height: 56)
+                        Color.clear.frame(width: layout.bottomNavigationHeight, height: layout.bottomNavigationHeight)
                             .modifier(MiniPlayerGlass(capsule: true))
                             .opacity(compact ? 1 : 0)
                     }
@@ -51,10 +52,10 @@ struct BottomPlaybackBar: View {
                     MiniPlayerView(embedded: true, expandPlaybackCard: expandCard, showPlayer: {
                         if !cardExpanded { openPlayer() }
                     })
-                        .frame(width: compact ? width - playerLeading : width, height: compact ? 56 : 44)
+                        .frame(width: compact ? width - playerLeading : width, height: compact ? layout.bottomNavigationHeight : AppLayout.interactionHeight)
                         .background { CollapsedPlaybackProgress() }
                         .modifier(MiniPlayerGlass(capsule: true))
-                        .offset(x: compact ? playerLeading : 0, y: compact ? 0 : -68)
+                        .offset(x: compact ? playerLeading : 0, y: compact ? 0 : -layout.miniPlayerOffset)
                         .opacity(cardExpanded ? 0 : 1)
                         .allowsHitTesting(!cardExpanded)
                         .accessibilityHidden(cardExpanded)
@@ -66,22 +67,22 @@ struct BottomPlaybackBar: View {
         }
         .frame(height: height)
         .frame(maxWidth: 720)
-        .padding(.horizontal, 20).padding(.vertical, 6)
+        .padding(.horizontal, layout.pageInset).padding(.vertical, layout.bottomBarPadding)
         .frame(maxWidth: .infinity)
     }
 
     private func menuButton(_ item: (String, String, Int), width: CGFloat, iconOnly: Bool = false,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 3) {
+            VStack(spacing: layout.visual(3)) {
                 Image(systemName: item.1)
-                    .font(.system(size: 22, weight: .semibold))
-                    .frame(width: 24, height: 24)
+                    .font(.system(size: layout.symbol(22), weight: layout.prefersLighterInk ? .medium : .semibold))
+                    .frame(width: layout.visual(24), height: layout.visual(24))
                 if !iconOnly {
                     Text(item.0).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
-            .frame(width: width, height: 56)
+            .frame(width: width, height: layout.bottomNavigationHeight)
             .foregroundStyle(selectedTab == item.2 ? theme.palette.accent : theme.palette.primaryText)
             .background {
                 if selectedTab == item.2 && !iconOnly {
@@ -128,6 +129,7 @@ struct ExpandedPlaybackCard: View {
     @Environment(PlaybackStore.self) private var player
     @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.appLayout) private var layout
     @ScaledMetric(relativeTo: .subheadline) private var subtitleFontSize: CGFloat = 13
     @ScaledMetric(relativeTo: .subheadline) private var subtitlePanelHeight: CGFloat = 44
     @State private var scrubTime = 0.0
@@ -137,12 +139,12 @@ struct ExpandedPlaybackCard: View {
         scrubbingTrackID == track.id ? scrubTime : player.currentTime
     }
 
-    private let cardRadius: CGFloat = 22
-    private let cardInset: CGFloat = 10
-    private let coverSize: CGFloat = 88
+    private var cardRadius: CGFloat { layout.visual(22) }
+    private var cardInset: CGFloat { layout.visual(10) }
+    private var coverSize: CGFloat { max(AppLayout.interactionHeight, layout.visual(88)) }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: cardInset) {
             Button(action: openPlayer) {
                 LocalArtwork(url: track.coverURL)
                     .frame(width: coverSize, height: coverSize)
@@ -218,15 +220,15 @@ struct ExpandedPlaybackCard: View {
     private var subtitle: some View {
         let text = player.currentSubtitle?.text ?? (player.subtitles.cues.isEmpty ? "暂无字幕" : "")
         let tint = theme == .day ? Color.white.opacity(0.55) : theme.palette.accent.opacity(0.16)
-        return RoundedRectangle(cornerRadius: 10)
+        return RoundedRectangle(cornerRadius: layout.visual(10))
             .fill(tint)
             .frame(maxWidth: .infinity)
             .frame(height: subtitlePanelHeight)
             .overlay(alignment: .leading) {
                 Text(text)
-                    .font(.system(size: subtitleFontSize))
+                    .font(.system(size: subtitleFontSize * layout.text(13, minimum: 12) / 13))
                     .lineLimit(2, reservesSpace: true)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, layout.visual(8))
                     .contentTransition(.identity)
                     .animation(nil, value: text)
             }
@@ -268,8 +270,8 @@ struct ExpandedPlaybackCard: View {
                          action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: size, weight: .semibold))
-                .frame(width: width, height: 44)
+                .font(.system(size: layout.symbol(size), weight: layout.prefersLighterInk ? .medium : .semibold))
+                .frame(width: layout.controlWidth(width), height: AppLayout.interactionHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

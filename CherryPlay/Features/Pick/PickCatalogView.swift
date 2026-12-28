@@ -10,6 +10,7 @@ struct PreparedPickCatalog {
 }
 
 struct PickCatalogView: View {
+    @Environment(\.appLayout) private var adaptive
     var preparedCatalog: PreparedPickCatalog? = nil
     var sharedPeople: PreparedPeople? = nil
     var onQuickPlay: (([UUID]) -> Void)? = nil
@@ -69,9 +70,10 @@ struct PickCatalogView: View {
             imported: imported, listened: listened)) }, uniquingKeysWith: { first, _ in first })
     }
     private func periodWorkIDs(_ entry: PickEntry) -> [UUID] {
-        var ids = workScopeIDs.map { scope in entry.workIDs.filter { scope.contains($0) } } ?? entry.workIDs
+        var ids = entry.leadingWorkIDs
+        if let workScopeIDs { ids = ids.filter(workScopeIDs.contains) }
         if let cv = roleCVFilter, !entry.sources.isEmpty {
-            let creditedIDs = Set(entry.sources.filter { WorkCV.split($0.actor).contains(cv) }.map(\.id))
+            let creditedIDs = Set(entry.sources.filter { !$0.supporting && WorkCV.split($0.actor).contains(cv) }.map(\.id))
             ids = ids.filter { creditedIDs.contains($0) }
         }
         guard dateRange.isActive else { return ids }
@@ -86,7 +88,8 @@ struct PickCatalogView: View {
     private func filteredEntries(from visibleEntries: [PickEntry], metrics: [String: PickRosterMetric]) -> [PickEntry] {
         let entries = tag.map { PickTags.matching(visibleEntries, tag: $0) } ?? visibleEntries
         let matching = entries.filter {
-            (!dateRange.isActive || !periodWorkIDs($0).isEmpty) && PickRosterBrowsing.matches($0, query: query, selections: rosterTags.wrappedValue, favoritesOnly: favoritesOnly)
+            (!dateRange.isActive || !periodWorkIDs($0).isEmpty)
+                && PickRosterBrowsing.matches(cardEntry($0), query: query, selections: rosterTags.wrappedValue, favoritesOnly: favoritesOnly)
         }
         guard rosterMode != nil else { return matching }
         let sort = rosterSort.wrappedValue
@@ -98,9 +101,9 @@ struct PickCatalogView: View {
         let visibleEntries = self.visibleEntries
         let scopeEntries = workScopeIDs.map { ids in visibleEntries.filter { !ids.isDisjoint(with: $0.workIDs) } } ?? visibleEntries
         let creditedEntries = roleCVFilter.map { cv in scopeEntries.filter { entry in
-            if entry.sources.isEmpty { return entry.creditedActors.contains(cv) }
+            guard !entry.sources.isEmpty else { return false }
             return entry.sources.contains { source in
-                (workScopeIDs?.contains(source.id) ?? true) && WorkCV.split(source.actor).contains(cv)
+                !source.supporting && (workScopeIDs?.contains(source.id) ?? true) && WorkCV.split(source.actor).contains(cv)
             }
         } } ?? scopeEntries
         let scopedEntries = audioMatchingWorkIDs.map { ids in creditedEntries.filter { !ids.isDisjoint(with: $0.workIDs) } } ?? creditedEntries
@@ -111,7 +114,7 @@ struct PickCatalogView: View {
         let displayed = rosterMode == nil ? filtered : page.items
         let tagSuggestions = PickTags.unique(visibleEntries.flatMap(\.tags))
         let displayMetrics = rosterMode != nil && (rosterSort.wrappedValue == .price || rosterSort.wrappedValue == .listening) ? metrics : [:]
-        VStack(spacing: rosterMode == nil ? 16 : AppLayout.browserControlsSpacing) {
+        VStack(spacing: rosterMode == nil ? adaptive.visual(16) : adaptive.browserControlsSpacing) {
             if rosterMode != nil {
                 PickRosterControls(entries: scopedEntries, selections: rosterTags, sort: rosterSort,
                     descending: rosterDescending, randomSeed: randomSeed, count: loading ? nil : filtered.count,
@@ -136,12 +139,12 @@ struct PickCatalogView: View {
             }
             else {
                 if rosterMode == .list {
-                    LazyVStack(spacing: 12) {
+                    LazyVStack(spacing: adaptive.visual(12)) {
                         ForEach(displayed) { entry in rosterEntry(entry, metric: displayMetrics[entry.id], tagSuggestions: tagSuggestions) }
                     }
                 } else {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: rosterMode == nil ? 16 : 12, alignment: .top),
-                                             count: rosterMode == .compact ? 3 : 2), spacing: rosterMode == nil ? 20 : 16) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: adaptive.visual(rosterMode == nil ? 16 : 12), alignment: .top),
+                                             count: rosterMode == .compact ? 3 : 2), spacing: adaptive.visual(rosterMode == nil ? 20 : 16)) {
                         ForEach(displayed) { entry in rosterEntry(entry, metric: displayMetrics[entry.id], tagSuggestions: tagSuggestions) }
                     }
                 }
@@ -195,7 +198,7 @@ struct PickCatalogView: View {
         }
     }
     private func rosterEntry(_ entry: PickEntry, metric: PickRosterMetric?, tagSuggestions: [PickTag]) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: adaptive.visual(5)) {
             characterLink(entry, tagSuggestions: tagSuggestions)
             if let metric {
                 if rosterSort.wrappedValue == .price {
@@ -213,14 +216,26 @@ struct PickCatalogView: View {
         }
     }
 
+    private func hidesCardCV(_ entry: PickEntry) -> Bool {
+        roleCVFilter == nil && entry.selectedSourceIsSupporting
+    }
+
+    private func cardEntry(_ entry: PickEntry) -> PickEntry {
+        var displayed = entry
+        displayed.actor = roleCVFilter ?? entry.leadingActor
+        displayed.workIDs = entry.leadingWorkIDs
+        return displayed
+    }
+
     private func characterLink(_ entry: PickEntry, tagSuggestions: [PickTag]) -> some View {
-        PersonNavigationLink(entry: entry, tagSuggestions: tagSuggestions) {
+        let displayed = cardEntry(entry)
+        return PersonNavigationLink(entry: entry, tagSuggestions: tagSuggestions) {
             // 使用实体布局容器承载命中边界；Group不形成独立的布局区域。
             VStack(spacing: 0) {
                 if let rosterMode {
-                    RosterCharacterCard(entry: entry, mode: rosterMode, reservesFavoriteSpace: true)
+                    RosterCharacterCard(entry: displayed, mode: rosterMode, reservesFavoriteSpace: true, showsCV: !hidesCardCV(entry))
                 } else {
-                    PickCard(entry: entry).padding(12).appGlass()
+                    PickCard(entry: displayed, actor: displayed.actor).padding(adaptive.visual(12)).appGlass(radius: adaptive.visual(22))
                 }
             }
             // 图片及玻璃装饰可能越界绘制，导航只响应此卡片布局矩形。
@@ -238,18 +253,20 @@ struct PickCatalogView: View {
         .overlay(alignment: .topTrailing) {
             if let rosterMode {
                 Button {
-                    do { try PickProfileStore.setFavorite(!entry.isFavorite, for: [entry], in: context) }
-                    catch { favoriteError = error.localizedDescription }
+                    Task {
+                        do { try await PickFavorites.update(.person(entry.id), in: context) }
+                        catch { favoriteError = error.localizedDescription }
+                    }
                 } label: {
                     Image(systemName: entry.isFavorite ? "heart.fill" : "heart")
-                        .font(.system(size: rosterMode == .compact ? 12 : 14, weight: .medium))
+                        .font(.system(size: adaptive.symbol(rosterMode == .compact ? 12 : 14, minimum: 11), weight: .medium))
                         .foregroundStyle((entry.isFavorite ? theme.palette.accent : theme.palette.primaryText).opacity(0.85))
-                        .frame(width: 30, height: 30)
+                        .frame(width: adaptive.visual(30), height: adaptive.visual(30))
                         .background(theme.palette.surface.opacity(0.3), in: Circle())
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).padding(2)
+                .buttonStyle(.plain).padding(adaptive.visual(2))
                 .accessibilityLabel("\(entry.isFavorite ? "取消最爱" : "添加到最爱")：\(entry.name)")
                 .accessibilityValue(entry.isFavorite ? "已添加" : "未添加")
             }
@@ -341,15 +358,17 @@ struct PickCatalogView: View {
 }
 
 struct PickCard: View {
+    @Environment(\.appLayout) private var adaptive
     let entry: PickEntry
+    let actor: String
     @Environment(\.appTheme) private var theme
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: adaptive.visual(7)) {
             PickPortrait(cover: entry.cover, silhouette: entry.silhouette, photo: entry.photo, photoURL: entry.photoURL, builtinAdjustment: entry.builtinAdjustment).aspectRatio(4 / 3, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-            Text(entry.name).font(.subheadline.weight(.semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12)))
+            Text(entry.name).font(.subheadline.weight(adaptive.prefersLighterInk ? .medium : .semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .top) {
-                if !entry.actor.isEmpty { Text(entry.actor).lineLimit(2) }
+                if !actor.isEmpty { Text(actor).lineLimit(2) }
                 Spacer(minLength: 0)
                 Text("\(entry.workIDs.count) 部").fixedSize()
             }.font(.caption).foregroundStyle(theme.palette.secondaryText)

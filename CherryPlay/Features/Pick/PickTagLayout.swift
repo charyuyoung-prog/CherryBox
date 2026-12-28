@@ -9,20 +9,22 @@ struct PickTagBadge: View {
     var style: Style = .standard
     @Environment(\.pickTagLibrary) private var library
     @Environment(\.appTheme) private var theme
+    @Environment(\.appLayout) private var metrics
     @Environment(\.pickTagCategoryTexts) private var categoryTexts
     var body: some View {
         let tag = usesLibraryColor ? PickTagLibraryStore.resolved(self.tag, definitions: library) : self.tag
         let invitation = style == .invitation
+        let sizing = invitation ? metrics : .reference
         let fill = (tag.color?.ink(for: theme) ?? theme.palette.accent).opacity(theme == .day ? 0.12 : 0.16)
-        HStack(spacing: 6) {
+        HStack(spacing: sizing.visual(6)) {
             Text(tag.name).fixedSize(horizontal: false, vertical: true)
             if let symbol { Image(systemName: symbol).font(.caption2.weight(.semibold)) }
         }.font(.caption.weight(.medium))
-            .padding(.horizontal, invitation ? 12 : 10).padding(.vertical, invitation ? 8 : 6)
-            .frame(maxWidth: invitation ? .infinity : nil, minHeight: invitation ? 38 : nil)
+            .padding(.horizontal, sizing.visual(invitation ? 12 : 10)).padding(.vertical, sizing.visual(invitation ? 8 : 6))
+            .frame(maxWidth: invitation ? .infinity : nil, minHeight: invitation ? max(36, sizing.visual(38)) : nil)
             .foregroundStyle(tag.color?.ink(for: theme) ?? theme.palette.primaryText)
             .background {
-                if invitation { RoundedRectangle(cornerRadius: 14).fill(fill) }
+                if invitation { RoundedRectangle(cornerRadius: sizing.visual(14)).fill(fill) }
                 else { Capsule().fill(fill) }
             }
             .accessibilityLabel("\(categoryTexts.title(tag.category))：\(tag.name)，\(tag.color?.title ?? "主题色")")
@@ -57,6 +59,9 @@ struct PickTagLayout: Layout {
     var alignment: HorizontalAlignment = .leading
     var fillsRows = false
     var maxRows: Int? = nil
+    var fitsProposedHeight = false
+    // 开启时最后一个子视图是省略号，不参与常规换行。
+    var overflowChipPadding: CGFloat? = nil
 
     struct Row {
         var sizes: [CGSize] = []
@@ -83,7 +88,8 @@ struct PickTagLayout: Layout {
     private func rows(width: CGFloat, subviews: Subviews, cache: inout Cache) -> [Row] {
         if cache.width == width && cache.spacing == spacing { return cache.rows }
         var rows: [Row] = [], row = Row()
-        for (index, view) in subviews.enumerated() {
+        let chips = subviews.dropLast(overflowChipPadding == nil ? 0 : 1)
+        for (index, view) in chips.enumerated() {
             let ideal = cache.idealSizes[index]
             let size = view.sizeThatFits(ProposedViewSize(width: min(ideal.width, width), height: nil))
             let gap = row.sizes.isEmpty ? 0 : spacing
@@ -101,11 +107,25 @@ struct PickTagLayout: Layout {
         return rows
     }
 
+    private func visibleRows(_ rows: [Row], height: CGFloat?) -> ArraySlice<Row> {
+        let limited = rows.prefix(maxRows ?? Int.max)
+        guard fitsProposedHeight, let height, let first = limited.first else { return limited }
+        var used = first.height
+        var count = 1
+        for row in limited.dropFirst() {
+            used += (rowSpacing ?? spacing) + row.height
+            guard used <= height + 0.5 else { break }
+            count += 1
+        }
+        return limited.prefix(count)
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
-        let idealWidth = cache.idealSizes.reduce(CGFloat.zero) { $0 + $1.width }
-            + CGFloat(max(0, subviews.count - 1)) * spacing
+        let chipSizes = cache.idealSizes.dropLast(overflowChipPadding == nil ? 0 : 1)
+        let idealWidth = chipSizes.reduce(CGFloat.zero) { $0 + $1.width }
+            + CGFloat(max(0, chipSizes.count - 1)) * spacing
         let width = max(0, proposal.width ?? idealWidth)
-        let rows = rows(width: width, subviews: subviews, cache: &cache).prefix(maxRows ?? Int.max)
+        let rows = visibleRows(rows(width: width, subviews: subviews, cache: &cache), height: proposal.height)
         let height = rows.reduce(CGFloat.zero) { $0 + $1.height }
             + CGFloat(max(0, rows.count - 1)) * (rowSpacing ?? spacing)
         return CGSize(width: width, height: height)
@@ -113,10 +133,41 @@ struct PickTagLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         var index = 0, y: CGFloat = 0
-        for row in rows(width: bounds.width, subviews: subviews, cache: &cache).prefix(maxRows ?? Int.max) {
+        let visible = visibleRows(rows(width: bounds.width, subviews: subviews, cache: &cache), height: proposal.height)
+        let markerIndex = subviews.count - 1
+        var placedMarker = false
+        for (rowIndex, original) in visible.enumerated() {
+            var row = original
+            var markerSize: CGSize?
+            if let padding = overflowChipPadding, rowIndex == visible.count - 1,
+               index + row.sizes.count < markerIndex {
+                let marker = cache.idealSizes[markerIndex]
+                let remaining = bounds.width - row.width - spacing
+                // 还有空间时，让下一个标签用剩余宽度显示并在标签内截断。
+                if remaining > marker.width + padding,
+                   remaining < cache.idealSizes[index + row.sizes.count].width {
+                    row.sizes.append(CGSize(width: remaining, height: row.height))
+                    row.width += spacing + remaining
+                } else if let last = row.sizes.last,
+                          last.width < cache.idealSizes[index + row.sizes.count - 1].width {
+                    // 最后一个标签已经自带省略号。
+                } else if remaining < marker.width, let last = row.sizes.last,
+                          last.width - 1 > marker.width + padding {
+                    // 末尾连省略号也放不下时，就让已放入的最后一个标签截断。
+                    row.sizes[row.sizes.count - 1].width -= 1
+                    row.width -= 1
+                } else {
+                    while let last = row.sizes.last, row.width + spacing + marker.width > bounds.width {
+                        row.sizes.removeLast()
+                        row.width -= last.width + (row.sizes.isEmpty ? 0 : spacing)
+                    }
+                    markerSize = marker
+                    row.width += (row.sizes.isEmpty ? 0 : spacing) + marker.width
+                }
+            }
             var x: CGFloat = alignment == .center ? max(0, (bounds.width - row.width) / 2)
                 : (alignment == .trailing ? max(0, bounds.width - row.width) : 0)
-            let extra = fillsRows ? max(0, bounds.width - row.width) / CGFloat(row.sizes.count) : 0
+            let extra = fillsRows && !row.sizes.isEmpty ? max(0, bounds.width - row.width) / CGFloat(row.sizes.count) : 0
             if fillsRows { x = 0 }
             for size in row.sizes {
                 let width = size.width + extra
@@ -125,9 +176,15 @@ struct PickTagLayout: Layout {
                                       proposal: ProposedViewSize(width: width, height: size.height))
                 index += 1; x += width + spacing
             }
+            if let markerSize {
+                subviews[markerIndex].place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + (row.height - markerSize.height) / 2 + y),
+                                            anchor: .topLeading, proposal: ProposedViewSize(markerSize))
+                placedMarker = true
+            }
             y += row.height + (rowSpacing ?? spacing)
         }
-        for hidden in subviews.dropFirst(index) {
+        let hiddenEnd = placedMarker ? markerIndex : subviews.count
+        for hidden in subviews[index..<hiddenEnd] {
             hidden.place(at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .topLeading, proposal: .zero)
         }
     }

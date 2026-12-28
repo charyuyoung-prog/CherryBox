@@ -18,7 +18,12 @@ struct HomeGreetingCard: View {
     var cornerRadius: CGFloat = 12
     var counter: HomeGreetingPreferences.DayCounter? = nil
     @Environment(\.appTheme) private var theme
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.appLayout) private var metrics
+    @ScaledMetric(relativeTo: .body) private var dialogueScale: CGFloat = 1
+    private var renderedHeight: CGFloat { metrics.visual(cardHeight) }
+    private var dialoguePointSize: CGFloat {
+        metrics.text(fontSize, minimum: 12, dynamicScale: dialogueScale)
+    }
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @ViewBuilder private var portrait: some View {
@@ -38,10 +43,10 @@ struct HomeGreetingCard: View {
     @ViewBuilder private func words(message: String, days: Int?, size: Double, panelWidth: CGFloat) -> some View {
         if let days, self.message.contains(HomeGreetingPreferences.DayCounter.placeholder) {
             HomeGreetingCounterText(template: self.message, days: days, size: size,
-                                    availableWidth: max(0, panelWidth - 20), alignment: messageAlignment,
+                                    availableWidth: max(0, panelWidth - metrics.visual(20)), alignment: messageAlignment,
                                     placementAlignment: counterPlacementAlignment,
                                     centersDigits: placement.horizontal == .center)
-                .padding(.vertical, 10)
+                .padding(.vertical, metrics.visual(10))
                 .frame(width: panelWidth)
         } else {
             let text = HomeGreetingText(
@@ -52,15 +57,15 @@ struct HomeGreetingCard: View {
             .fixedSize(horizontal: false, vertical: true)
             Group {
                 if adaptiveDialogueSize {
-                    text.padding(.horizontal, 12).padding(.vertical, 10)
+                    text.padding(.horizontal, metrics.visual(12)).padding(.vertical, metrics.visual(10))
                 } else {
                     text.frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12).padding(.vertical, 10)
-                        .frame(width: max(0, panelWidth - 20), alignment: .leading)
+                        .padding(.horizontal, metrics.visual(12)).padding(.vertical, metrics.visual(10))
+                        .frame(width: max(0, panelWidth - metrics.visual(20)), alignment: .leading)
                 }
             }
-            .modifier(HomeGreetingWordsGlass(radius: 12))
-            .padding(10)
+            .modifier(HomeGreetingWordsGlass(radius: metrics.visual(12)))
+            .padding(metrics.visual(10))
         }
     }
     private var placement: HomeGreetingPreferences.Position {
@@ -86,27 +91,27 @@ struct HomeGreetingCard: View {
 
     private func card(message: String, days: Int? = nil) -> some View {
         GeometryReader { geometry in
-            let layout = HomeGreetingUnifiedLayout(position: placement, height: cardHeight,
+            let layout = HomeGreetingUnifiedLayout(position: placement, height: renderedHeight,
                                                    adaptiveWidth: usesAdaptiveWidth, fullWidth: counter != nil)
             let width = layout.panelWidth(in: geometry.size.width)
             layout {
-                words(message: message, days: days, size: fontSize, panelWidth: width).hidden().accessibilityHidden(true)
+                words(message: message, days: days, size: dialoguePointSize, panelWidth: width).hidden().accessibilityHidden(true)
                 ScrollView {
-                    words(message: message, days: days, size: fontSize, panelWidth: width)
+                    words(message: message, days: days, size: dialoguePointSize, panelWidth: width)
                 }
                 .frame(width: usesAdaptiveWidth ? nil : width)
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollClipDisabled(counter != nil)
             }
         }
-        .frame(height: cardHeight)
+        .frame(height: renderedHeight)
         .background {
             GeometryReader { geometry in
                 portrait.frame(width: geometry.size.width, height: geometry.size.height).clipped()
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
-        .overlay { if showsBorder { RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(.white.opacity(0.35), lineWidth: 1).allowsHitTesting(false) } }
+        .clipShape(RoundedRectangle(cornerRadius: metrics.visual(cornerRadius)))
+        .overlay { if showsBorder { RoundedRectangle(cornerRadius: metrics.visual(cornerRadius)).strokeBorder(.white.opacity(0.35), lineWidth: metrics.stroke(1)).allowsHitTesting(false) } }
         .accessibilityElement(children: editsImage ? .contain : .ignore).accessibilityLabel(message)
     }
 }
@@ -167,7 +172,7 @@ private struct HomeGreetingCounterText: View {
         let maximum = CGFloat(HomeGreetingPreferences.fontSizeRange.upperBound / HomeGreetingPreferences.defaultFontSize)
         let fit = availableWidth / max(1, layoutWidth)
         // 先确定完整滑块范围的可用比例，避免超过宽度上限后滑块不再改变尺寸。
-        return requested * min(1, fit / maximum)
+        return min(fit, requested * min(1, fit / maximum))
     }
     private var labelSize: CGFloat { 11 * scale }
 
@@ -324,6 +329,7 @@ private struct HomeGreetingUnifiedLayout: Layout {
 /// 人物问候原有轻薄玻璃，供模块管理卡片复用；默认参数保持原页面效果。
 struct HomeGreetingWordsGlass: ViewModifier {
     var radius: CGFloat = 16
+    @Environment(\.appLayout) private var metrics
     @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     func body(content: Content) -> some View {
@@ -342,7 +348,7 @@ struct HomeGreetingWordsGlass: ViewModifier {
             .overlay {
                 RoundedRectangle(cornerRadius: radius).strokeBorder(
                     LinearGradient(colors: [.white.opacity(0.55), theme.palette.accent.opacity(0.12)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.8)
+                                   startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: metrics.stroke(0.8))
                     .allowsHitTesting(false)
             }
     }

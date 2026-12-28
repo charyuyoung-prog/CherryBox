@@ -62,59 +62,77 @@ nonisolated struct DLsiteAmountDraft {
     }
 }
 
-struct DLsiteWatchAmountPad: View {
+struct DLsiteWatchAmountPad<Header: View, Supplement: View>: View {
+    @Environment(\.appLayout) private var adaptive
     let title: String
     let unit: String
     let emptyHint: String
-    let onSave: (String) -> Void
+    let onSave: (String) throws -> Void
+    let header: Header
+    let supplement: Supplement
     @State private var draft: DLsiteAmountDraft
     @State private var error: String?
     @Environment(\.appTheme) private var theme
     @Environment(\.dismiss) private var dismiss
     private let keys = ["7", "8", "9", "⌫", "4", "5", "6", "−", "1", "2", "3", "+", "清空", "0", ".", "="]
-    init(title: String, unit: String, initial: String, emptyHint: String, onSave: @escaping (String) -> Void) {
+    init(title: String, unit: String, initial: String, emptyHint: String,
+         @ViewBuilder header: () -> Header = { EmptyView() },
+         @ViewBuilder supplement: () -> Supplement, onSave: @escaping (String) throws -> Void) {
         self.title = title; self.unit = unit; self.emptyHint = emptyHint; self.onSave = onSave
+        self.header = header()
+        self.supplement = supplement()
         _draft = State(initialValue: DLsiteAmountDraft(text: initial))
     }
+    @ScaledMetric(relativeTo: .title) private var amountScale: CGFloat = 1
+    @ScaledMetric(relativeTo: .title2) private var keyScale: CGFloat = 1
+
     var body: some View {
         LibraryNavigationStack {
             ScrollView {
-                VStack(spacing: 12) {
-                    VStack(alignment: .trailing, spacing: 4) {
-                        Text(draft.expression).font(.caption).foregroundStyle(theme.palette.secondaryText).frame(height: 16)
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(spacing: adaptive.visual(12)) {
+                    header
+                    VStack(alignment: .trailing, spacing: adaptive.visual(4)) {
+                        Text(draft.expression).font(.caption).foregroundStyle(theme.palette.secondaryText).frame(minHeight: 16)
+                        HStack(alignment: .firstTextBaseline, spacing: adaptive.visual(8)) {
                             Spacer(minLength: 0)
-                            Text(draft.text.isEmpty ? "0" : draft.text).font(.system(size: 30, weight: .medium, design: .rounded))
+                            Text(draft.text.isEmpty ? "0" : draft.text).font(.system(size: adaptive.text(30, minimum: 24, dynamicScale: amountScale), weight: .medium, design: .rounded))
                                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
                             Text(unit).font(.subheadline).foregroundStyle(theme.palette.secondaryText)
                         }
-                    }.padding(16).background { HomeSettingsCardSurface(radius: 14) }
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                    }.padding(adaptive.visual(16)).background { HomeSettingsCardSurface(radius: 14) }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: adaptive.visual(8)), count: 4), spacing: adaptive.visual(8)) {
                         ForEach(keys, id: \.self) { key in
                             Button { do { try draft.press(key) } catch { self.error = error.localizedDescription } } label: {
                                 Group {
                                     if key == "⌫" { Image(systemName: "delete.left") }
-                                    else { Text(key).font(.system(size: key == "清空" ? 15 : 24, weight: .medium, design: .rounded)) }
+                                    else { Text(key).font(.system(size: adaptive.text(key == "清空" ? 15 : 24, minimum: key == "清空" ? 14 : 20, dynamicScale: keyScale), weight: .medium, design: .rounded)) }
                                 }.frame(maxWidth: .infinity, minHeight: 48)
                                     .foregroundStyle(key == "=" ? (theme == .day ? Color.white : theme.palette.backgroundBottom) : theme.palette.primaryText)
-                                    .background(key == "=" ? theme.palette.accent : theme.palette.accent.opacity(["+", "−", "⌫"].contains(key) ? 0.18 : 0.07), in: RoundedRectangle(cornerRadius: 12))
+                                    .background(key == "=" ? theme.palette.accent : theme.palette.accent.opacity(["+", "−", "⌫"].contains(key) ? 0.18 : 0.07), in: RoundedRectangle(cornerRadius: adaptive.visual(12)))
                             }.buttonStyle(.plain).accessibilityLabel(key == "⌫" ? "退格" : key)
                         }
                     }
+                    supplement
                     Text(emptyHint).font(.caption).foregroundStyle(theme.palette.secondaryText)
-                }.padding(.horizontal, 20).padding(.vertical, 12)
+                }.padding(.horizontal, adaptive.visual(20)).padding(.vertical, adaptive.visual(12))
             }.background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
                 .styledNavigationTitle(title)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { PageActionSymbol(symbol: "xmark") }.accessibilityLabel("取消金额输入") }
                     ToolbarItem(placement: .confirmationAction) {
                         Button {
-                            do { try draft.finish(); onSave(draft.text); dismiss() }
+                            do { try draft.finish(); try onSave(draft.text); dismiss() }
                             catch { self.error = error.localizedDescription }
                         } label: { PageActionSymbol(symbol: "checkmark") }.accessibilityLabel("采用金额")
                     }
                 }
                 .alert("金额无效", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) { Button("好", role: .cancel) {} } message: { Text(error ?? "") }
         }
+    }
+}
+
+extension DLsiteWatchAmountPad where Header == EmptyView, Supplement == EmptyView {
+    init(title: String, unit: String, initial: String, emptyHint: String, onSave: @escaping (String) throws -> Void) {
+        self.init(title: title, unit: unit, initial: initial, emptyHint: emptyHint, supplement: { EmptyView() }, onSave: onSave)
     }
 }

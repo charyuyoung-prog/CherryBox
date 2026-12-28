@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 单份OpenList连接的草稿、主动测试与保存，不创建作品或改动媒体。
 struct OpenListConnectionView: View {
+    @Environment(\.appLayout) private var adaptive
     var targetWork: Work? = nil
     var browserMode: OpenListBrowserView.Mode = .associate
     var onAssociated: ((Work) -> Void)? = nil
@@ -21,7 +22,7 @@ struct OpenListConnectionView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: adaptive.visual(24)) {
                 field("OpenList 地址", key: "address") {
                     TextField("https://服务器地址/", text: $connection.address)
                         .keyboardType(.URL).textContentType(.URL)
@@ -39,7 +40,7 @@ struct OpenListConnectionView: View {
                 field("起始文件夹", key: "rootPath") {
                     TextField("/", text: $connection.rootPath)
                 }
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                     note("填写 OpenList 站点地址，不需要添加 /dav/。文件夹路径从账号可访问的根目录开始。")
                     if connection.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://") {
                         note("HTTP 请仅用于可信局域网或已连接的加密私人组网。")
@@ -47,7 +48,7 @@ struct OpenListConnectionView: View {
                 }
                 Button(action: test) {
                     Text(testing ? "取消测试" : "测试连接")
-                        .font(.system(size: 16)).foregroundStyle(theme == .day ? Color.white : theme.palette.backgroundBottom)
+                        .appFormFont(.body).foregroundStyle(theme == .day ? Color.white : theme.palette.backgroundBottom)
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background(theme.palette.accent, in: Capsule()).contentShape(Capsule())
                 }.buttonStyle(.plain).disabled(!loaded).accessibilityIdentifier("openlist.test")
@@ -55,7 +56,7 @@ struct OpenListConnectionView: View {
                     NavigationLink { [savedConnection, targetWork, browserMode, onAssociated, onImportFinished] in
                         OpenListBrowserView(connection: savedConnection, targetWork: targetWork, mode: browserMode, onAssociated: onAssociated, onImportFinished: onImportFinished)
                     } label: {
-                        Text("浏览文件夹").font(.system(size: 16))
+                        Text("浏览文件夹").appFormFont(.body)
                             .frame(maxWidth: .infinity, minHeight: 48)
                             .background(theme.palette.accent.opacity(0.10), in: Capsule()).contentShape(Capsule())
                     }.buttonStyle(.plain).disabled(testing || connection != savedConnection)
@@ -63,11 +64,11 @@ struct OpenListConnectionView: View {
                     if connection != savedConnection { note("保存修改后可浏览文件夹。") }
                 }
                 if testing {
-                    ProgressView("正在连接…").font(.system(size: 13))
+                    ProgressView("正在连接…").appFormFont(.note)
                 }
                 if let status { note(status).accessibilityIdentifier("openlist.status") }
                 if let error { note(error).accessibilityIdentifier("openlist.error") }
-            }.padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity).playbackContentPadding()
+            }.padding(adaptive.visual(20)).frame(maxWidth: 640).frame(maxWidth: .infinity).playbackContentPadding()
         }
         .background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
         .scrollDismissesKeyboard(.interactively)
@@ -98,10 +99,10 @@ struct OpenListConnectionView: View {
     private func field<Content: View>(_ label: String, key: String, allowsPasswordVisibility: Bool = false,
                                       @ViewBuilder content: () -> Content) -> some View {
         let focusKey = allowsPasswordVisibility && showsPassword ? "visiblePassword" : key
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(label).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText).frame(minHeight: 16)
+        return VStack(alignment: .leading, spacing: adaptive.visual(8)) {
+            Text(label).appFormFont(.note).foregroundStyle(theme.palette.secondaryText).frame(minHeight: 16)
             HStack(spacing: 0) {
-                content().font(.system(size: 16)).textFieldStyle(.plain)
+                content().appFormFont(.body).textFieldStyle(.plain)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .focused($focusedField, equals: focusKey).submitLabel(.done).onSubmit { focusedField = nil }
                     .accessibilityIdentifier("openlist." + key)
@@ -112,7 +113,7 @@ struct OpenListConnectionView: View {
                         if wasEditingPassword { focusedField = showsPassword ? "visiblePassword" : key }
                     } label: {
                         Image(systemName: showsPassword ? "eye.slash" : "eye")
-                            .font(.system(size: 16))
+                            .appFormFont(.body)
                             .foregroundStyle(theme.palette.secondaryText)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
@@ -122,16 +123,16 @@ struct OpenListConnectionView: View {
                 }
             }
             .disabled(testing || !loaded)
-            .padding(.horizontal, 20).frame(minHeight: 52)
+            .padding(.horizontal, adaptive.visual(20)).frame(minHeight: 52)
             .background {
-                if theme == .day { RoundedRectangle(cornerRadius: 14).fill(.white) }
+                if theme == .day { RoundedRectangle(cornerRadius: adaptive.visual(14)).fill(.white) }
                 else { HomeSettingsCardSurface(radius: 14) }
             }
         }
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+        Text(text).appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
     }
 

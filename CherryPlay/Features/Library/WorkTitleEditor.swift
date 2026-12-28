@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 /// 新建和编辑共用资料草稿；新建只在保存时插入，取消不产生档案。
 struct WorkTitleEditor: View {
+    @Environment(\.appLayout) private var adaptive
     let work: Work
     let overview: WorkOverview
     private let onCreated: ((Work) -> Void)?
@@ -57,14 +58,14 @@ struct WorkTitleEditor: View {
                 if isManualCreation {
                     manualContent
                 } else {
-                    VStack(alignment: .leading, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(16)) {
+                        VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                             Text("作品名称 · 必填").font(.headline)
                             TextField("输入作品名称", text: $title, axis: .vertical)
-                                .font(.system(size: 16)).lineLimit(2...5).padding(14)
+                                .appFormFont(.body).lineLimit(2...5).padding(adaptive.visual(14))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(theme.editorSurface,
-                                            in: RoundedRectangle(cornerRadius: 16))
+                                            in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
                                 .accessibilityIdentifier("workdraft.title")
                         }
                         if onCreated != nil {
@@ -83,7 +84,7 @@ struct WorkTitleEditor: View {
                         }
                         if let error { Text(error).font(.footnote).foregroundStyle(.red) }
                     }
-                    .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 20)
+                    .padding(.horizontal, adaptive.visual(16)).padding(.top, adaptive.visual(12)).padding(.bottom, adaptive.visual(20))
                     .frame(maxWidth: 700).frame(maxWidth: .infinity)
                 }
             }
@@ -159,50 +160,50 @@ struct WorkTitleEditor: View {
     }
 
     private func manualCaption(_ text: String) -> some View {
-        Text(text).font(.system(size: 13, weight: .regular)).foregroundStyle(theme.palette.secondaryText)
-            .frame(height: 16, alignment: .leading).accessibilityAddTraits(.isHeader)
+        Text(text).appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
+            .frame(minHeight: 16, alignment: .leading).accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder private var manualFieldSurface: some View {
-        if theme == .day { RoundedRectangle(cornerRadius: 14).fill(.white) }
+        if theme == .day { RoundedRectangle(cornerRadius: adaptive.visual(14)).fill(.white) }
         else { HomeSettingsCardSurface(radius: 14) }
     }
 
     private var manualContent: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: adaptive.visual(24)) {
             manualDLsiteOptions
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                 manualCaption("作品名称 · 必填")
                 TextField("输入作品名称", text: $title, axis: .vertical)
                     .textFieldStyle(.plain).lineLimit(1...5)
                     .focused($focusedField, equals: "title")
-                    .padding(.horizontal, 20).padding(.vertical, 14).frame(minHeight: 52)
+                    .padding(.horizontal, adaptive.visual(20)).padding(.vertical, adaptive.visual(14)).frame(minHeight: 52)
                     .background { manualFieldSurface }
                     .accessibilityIdentifier("workdraft.title")
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                 manualCaption("CV · 选填")
                 Button(action: chooseCV) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: adaptive.visual(8)) {
                         Text(WorkCV.split(cv).isEmpty ? "选择或填写 CV" : WorkCV.split(cv).joined(separator: "、"))
                             .multilineTextAlignment(.leading)
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                             .foregroundStyle(theme.palette.secondaryText)
-                    }.padding(.horizontal, 20).frame(minHeight: 52)
-                        .contentShape(RoundedRectangle(cornerRadius: 14))
+                    }.padding(.horizontal, adaptive.visual(20)).frame(minHeight: 52)
+                        .contentShape(RoundedRectangle(cornerRadius: adaptive.visual(14)))
                         .background { manualFieldSurface }
                 }.buttonStyle(.plain).disabled(busy).accessibilityIdentifier("workdraft.cv")
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                 manualCaption("社团 · 选填")
                 TextField("社团名称", text: $circle)
                     .textFieldStyle(.plain).focused($focusedField, equals: "circle")
                     .submitLabel(.done).onSubmit { focusedField = nil }
-                    .padding(.horizontal, 20).frame(minHeight: 52)
+                    .padding(.horizontal, adaptive.visual(20)).frame(minHeight: 52)
                     .background { manualFieldSurface }.accessibilityIdentifier("workdraft.circle")
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                 manualCaption("封面 · 选填")
                 Button {
                     focusedField = nil; showingCoverPicker = true
@@ -213,14 +214,14 @@ struct WorkTitleEditor: View {
                         } else {
                             ZStack {
                                 manualFieldSurface
-                                Text("选择本地图片").font(.system(size: 13, weight: .regular))
+                                Text("选择本地图片").appFormFont(.note)
                                     .foregroundStyle(theme.palette.secondaryText)
                             }
                         }
                     }
                     .aspectRatio(4.0 / 3.0, contentMode: .fit).frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .contentShape(RoundedRectangle(cornerRadius: 14))
+                    .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(14)))
+                    .contentShape(RoundedRectangle(cornerRadius: adaptive.visual(14)))
                 }
                 .buttonStyle(.plain).disabled(busy)
                 .accessibilityLabel(cover == nil ? "选择本地图片" : "重新选择本地图片")
@@ -229,25 +230,25 @@ struct WorkTitleEditor: View {
                     HStack {
                         Spacer()
                         Button("移除图片", role: .destructive) { WorkArtworkUpdateStore.discard(cover); cover = nil }
-                            .font(.system(size: 13)).frame(minHeight: 44).disabled(busy)
+                            .appFormFont(.note).frame(minHeight: 44).disabled(busy)
                     }
                 }
             }
             if busy { ProgressView("正在处理…") }
-            if let error { Text(error).font(.system(size: 13)).foregroundStyle(.red) }
+            if let error { Text(error).appFormFont(.note).foregroundStyle(.red) }
         }
-        .font(.system(size: 16, weight: .regular))
+        .appFormFont(.body)
         .textInputAutocapitalization(.never).autocorrectionDisabled()
-        .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 20)
+        .padding(.horizontal, adaptive.visual(20)).padding(.top, adaptive.visual(20)).padding(.bottom, adaptive.visual(20))
         .frame(maxWidth: 640).frame(maxWidth: .infinity).playbackContentPadding()
     }
 
     private var manualDLsiteOptions: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: adaptive.visual(8)) {
             if let metadata {
                 manualCaption("DLsite · " + metadata.code)
-                VStack(spacing: 12) {
-                    HStack(spacing: 12) {
+                VStack(spacing: adaptive.visual(12)) {
+                    HStack(spacing: adaptive.visual(12)) {
                         collectionButton("采集图片", id: "workdraft.collect.images") { collection = .images }
                         collectionButton("采集介绍", id: "workdraft.collect.introduction") { collection = .introduction }
                     }
@@ -255,7 +256,7 @@ struct WorkTitleEditor: View {
                 }.disabled(busy)
             } else {
                 Button { focusedField = nil; showingDLsite = true } label: {
-                    Text("从 DLsite 填入").font(.system(size: 16, weight: .regular))
+                    Text("从 DLsite 填入").appFormFont(.body)
                         .foregroundStyle(theme == .day ? Color.white : theme.palette.backgroundBottom)
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background(theme.palette.accent, in: Capsule()).contentShape(Capsule())
@@ -266,7 +267,7 @@ struct WorkTitleEditor: View {
 
     private func collectionButton(_ title: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.system(size: 16, weight: .regular))
+            Text(title).appFormFont(.body)
                 .frame(maxWidth: .infinity).frame(height: 48)
                 .background(theme.palette.accent.opacity(0.10), in: Capsule()).contentShape(Capsule())
         }.buttonStyle(.plain).accessibilityIdentifier(id)
@@ -277,7 +278,8 @@ struct WorkTitleEditor: View {
         do {
             let works = try context.fetch(FetchDescriptor<Work>())
             existingCVs = Array(Set(works.filter { !$0.isDeleted && $0.trashedAt == nil }.flatMap { work in
-                WorkCV.names(overview: WorkMetadataArchive.read(work.overviewArchive)?.applying(to: WorkOverview()) ?? WorkOverview(), customCV: work.customCV, customCVAliases: work.customCVAliases)
+                let overview = WorkMetadataArchive.read(work.overviewArchive)?.applying(to: WorkOverview()) ?? WorkOverview()
+                return WorkSupportingCast.leadingNames(for: WorkRoleCVStore.source(for: work, overview: overview))
             })).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
             cvLoadError = nil
         } catch { existingCVs = []; cvLoadError = "未能读取已有 CV，可先手动填写。" }
@@ -293,8 +295,8 @@ struct WorkTitleEditor: View {
     }
 
     private var creationOptions: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: adaptive.visual(16)) {
+            VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                 Text("CV · 选填").font(.headline)
                 Button(action: chooseCV) {
                     HStack {
@@ -302,21 +304,21 @@ struct WorkTitleEditor: View {
                             .multilineTextAlignment(.leading)
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption)
-                    }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(theme.editorSurface, in: RoundedRectangle(cornerRadius: 16))
+                    }.padding(adaptive.visual(14)).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.editorSurface, in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
                 }.buttonStyle(.plain).disabled(busy)
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                 Text("社团 · 选填").font(.headline)
-                TextField("社团名称", text: $circle).autocorrectionDisabled().font(.subheadline).padding(14)
-                    .background(theme.editorSurface, in: RoundedRectangle(cornerRadius: 16))
+                TextField("社团名称", text: $circle).autocorrectionDisabled().font(.subheadline).padding(adaptive.visual(14))
+                    .background(theme.editorSurface, in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
             }.disabled(busy)
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                 Text("封面 · 选填").font(.headline)
                 LocalArtwork(url: cover?.file, fit: true)
                     .aspectRatio(4.0 / 3.0, contentMode: .fit)
                     .frame(maxWidth: 320)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(16)))
                 HStack {
                     Button(cover == nil ? "选择本地图片" : "重新选择", systemImage: "photo") { showingCoverPicker = true }
                     Spacer()
@@ -383,6 +385,7 @@ struct WorkTitleEditor: View {
 
 /// 这里只修改新作品的草稿；已有 CV 复用姓名，不新建人物名片。
 private struct ManualWorkCVPicker: View {
+    @Environment(\.appLayout) private var adaptive
     let names: [String]
     @Binding var selection: String
     let loadError: String?
@@ -402,37 +405,37 @@ private struct ManualWorkCVPicker: View {
         let results = matches
         LibraryNavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: adaptive.visual(24)) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                         caption("CV · 选填")
                         TextField("填写 CV，多位用顿号分隔", text: $draft, axis: .vertical)
                             .textFieldStyle(.plain).lineLimit(1...5)
                             .focused($focusedField, equals: "draft")
-                            .padding(.horizontal, 20).padding(.vertical, 14).frame(minHeight: 52)
+                            .padding(.horizontal, adaptive.visual(20)).padding(.vertical, adaptive.visual(14)).frame(minHeight: 52)
                             .background { fieldSurface }
                             .accessibilityIdentifier("workdraft.cv.input")
                     }
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                         caption("已有 CV")
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: adaptive.visual(12)) {
                             TextField("搜索已有 CV", text: $query)
                                 .textFieldStyle(.plain).focused($focusedField, equals: "query")
                                 .submitLabel(.done).onSubmit { focusedField = nil }
-                                .padding(.horizontal, 20).frame(minHeight: 52)
+                                .padding(.horizontal, adaptive.visual(20)).frame(minHeight: 52)
                                 .background { fieldSurface }
                                 .accessibilityIdentifier("workdraft.cv.search")
                             VStack(alignment: .leading, spacing: 0) {
                                 if let loadError {
-                                    Text(loadError).font(.system(size: 13)).foregroundStyle(.red).padding(.vertical, 16)
+                                    Text(loadError).appFormFont(.note).foregroundStyle(.red).padding(.vertical, adaptive.visual(16))
                                 }
                                 if results.isEmpty {
                                     Text(query.isEmpty ? "暂无已有 CV" : "暂无匹配")
-                                        .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+                                        .appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
                                         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                                 }
                                 ForEach(results, id: \.self) { name in
                                     Button { toggle(name) } label: {
-                                        HStack(spacing: 8) {
+                                        HStack(spacing: adaptive.visual(8)) {
                                             Text(name)
                                             Spacer(minLength: 8)
                                             if selectedNames.contains(name) {
@@ -446,20 +449,20 @@ private struct ManualWorkCVPicker: View {
                                     if name != results.last { Divider() }
                                 }
                             }
-                            .padding(.horizontal, 20).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, adaptive.visual(20)).frame(maxWidth: .infinity, alignment: .leading)
                             .background { fieldSurface }
                         }
                     }
                     .accessibilityElement(children: .contain).accessibilityIdentifier("workdraft.cv.existing")
                 }
-                .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 20)
+                .padding(.horizontal, adaptive.visual(20)).padding(.top, adaptive.visual(20)).padding(.bottom, adaptive.visual(20))
                 .frame(maxWidth: 640).frame(maxWidth: .infinity).playbackContentPadding()
             }
             .scrollDismissesKeyboard(.immediately)
             .onChange(of: focusedField) { _, field in setPlaybackInputActive(field != nil) }
             .onDisappear { setPlaybackInputActive(false) }
             .background { HomeAtmosphere() }
-            .font(.system(size: 16, weight: .regular))
+            .appFormFont(.body)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
             .styledNavigationTitle("手动建档")
@@ -478,12 +481,12 @@ private struct ManualWorkCVPicker: View {
     }
 
     private func caption(_ text: String) -> some View {
-        Text(text).font(.system(size: 13, weight: .regular)).foregroundStyle(theme.palette.secondaryText)
-            .frame(height: 16, alignment: .leading).accessibilityAddTraits(.isHeader)
+        Text(text).appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
+            .frame(minHeight: 16, alignment: .leading).accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder private var fieldSurface: some View {
-        if theme == .day { RoundedRectangle(cornerRadius: 14).fill(.white) }
+        if theme == .day { RoundedRectangle(cornerRadius: adaptive.visual(14)).fill(.white) }
         else { HomeSettingsCardSurface(radius: 14) }
     }
 

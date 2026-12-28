@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct HiddenWorksView: View {
+    @Environment(\.appLayout) private var adaptive
     @Query(filter: #Predicate<Work> { $0.isHidden && $0.trashedAt == nil }, sort: \Work.importedAt, order: .reverse) private var works: [Work]
     @Environment(\.modelContext) private var context
     @Environment(\.appTheme) private var theme
@@ -13,19 +14,19 @@ struct HiddenWorksView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: adaptive.visual(24)) {
                 controls
                 if works.isEmpty {
                     ContentUnavailableView("没有隐藏的作品", systemImage: "eye.slash")
                 }
-                LazyVStack(spacing: AppLayout.listSpacing) {
+                LazyVStack(spacing: adaptive.visual(AppLayout.listSpacing)) {
                     ForEach(works) { work in
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                             if selecting {
                                 Button {
                                     if !selected.insert(work.id).inserted { selected.remove(work.id) }
                                 } label: {
-                                    HStack(spacing: 12) {
+                                    HStack(spacing: adaptive.visual(12)) {
                                         Image(systemName: selected.contains(work.id) ? "checkmark.circle.fill" : "circle")
                                             .frame(width: 26)
                                         workLabel(work)
@@ -35,7 +36,7 @@ struct HiddenWorksView: View {
                                 .accessibilityValue(selected.contains(work.id) ? "已选" : "未选")
                             } else {
                                 NavigationLink(value: LibraryRoute.work(work.id)) {
-                                    HStack(spacing: 12) {
+                                    HStack(spacing: adaptive.visual(12)) {
                                         workLabel(work)
                                         Image(systemName: "chevron.right").font(.caption)
                                             .foregroundStyle(theme.palette.secondaryText)
@@ -45,13 +46,13 @@ struct HiddenWorksView: View {
                                     .font(.subheadline).frame(minHeight: 44)
                             }
                         }
-                        .buttonStyle(.plain).padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                        .buttonStyle(.plain).padding(adaptive.visual(20)).frame(maxWidth: .infinity, alignment: .leading)
                         .background { HomeSettingsCardSurface(radius: 12) }
                     }
                 }
             }
             .frame(maxWidth: 640, alignment: .leading)
-            .padding(AppLayout.pageHorizontalInset)
+            .padding(adaptive.pageInset)
             .frame(maxWidth: .infinity).playbackContentPadding()
         }
         .background { HomeAtmosphere() }
@@ -78,7 +79,7 @@ struct HiddenWorksView: View {
     }
 
     private var controls: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: adaptive.visual(8)) {
             HStack {
                 Button(selecting ? "完成" : "多选") { selecting.toggle(); selected.removeAll() }
                 Spacer()
@@ -87,13 +88,13 @@ struct HiddenWorksView: View {
             if selecting {
                 Divider()
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 16) { selectionActions }
-                    VStack(alignment: .leading, spacing: 8) { selectionActions }
+                    HStack(spacing: adaptive.visual(16)) { selectionActions }
+                    VStack(alignment: .leading, spacing: adaptive.visual(8)) { selectionActions }
                 }
             }
         }
         .font(.subheadline).buttonStyle(.plain).disabled(works.isEmpty)
-        .padding(.horizontal, 20).padding(.vertical, 4)
+        .padding(.horizontal, adaptive.visual(20)).padding(.vertical, adaptive.visual(4))
         .background { HomeSettingsCardSurface(radius: 12) }
     }
     @ViewBuilder private var selectionActions: some View {
@@ -105,9 +106,9 @@ struct HiddenWorksView: View {
             .frame(minHeight: 44).disabled(selected.isEmpty)
     }
     private func workLabel(_ work: Work) -> some View {
-        HStack(spacing: 12) {
-            LocalArtwork(url: covers[work.id]).frame(width: 72, height: 72)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+        HStack(spacing: adaptive.visual(12)) {
+            LocalArtwork(url: covers[work.id]).frame(width: adaptive.visual(72), height: adaptive.visual(72))
+                .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12)))
             Text(work.displayTitle).font(.body)
                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)

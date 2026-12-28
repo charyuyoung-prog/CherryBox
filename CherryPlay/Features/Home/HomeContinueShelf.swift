@@ -10,12 +10,13 @@ struct HomeContinueShelf: View {
     @Environment(PlaybackStore.self) private var player
     @Environment(\.showPlayer) private var showPlayer
     @Environment(\.appTheme) private var theme
+    @Environment(\.appLayout) private var metrics
     @Environment(\.modelContext) private var modelContext
     var body: some View {
-        HomeSection(title: "继续指名", accessory: {
+        HomeSection(title: "继续指名", homeMetrics: metrics, accessory: {
             if let workID = player.currentTrack?.workID {
                 NavigationLink(value: LibraryRoute.work(workID)) {
-                    sectionActionLabel("查看作品")
+                    HomeSectionActionLabel(title: "查看作品")
                 }.buttonStyle(.plain)
                     .accessibilityHint("打开当前音轨所属的故事详情")
             }
@@ -23,24 +24,27 @@ struct HomeContinueShelf: View {
             if let track = player.currentTrack {
                 let title = player.presentedWorkTitle(for: track, showCode: showWorkCodes)
                 HomeArtworkCard(cover: track.coverURL, minimumHeight: 132, leadingFraction: 0.40, contentPadding: 10) {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: metrics.visual(8)) {
                         Button { showPlayer() } label: {
                             Group {
                                 if let title = HomeContinueTitle.resolve(workID: track.workID, workTitle: title,
                                                                         entries: entries, peopleLoaded: peopleLoaded, hidesWorkName: hideWorkNames) {
-                                    Text(title).font(.headline).lineLimit(2)
+                                    Text(title).font(.headline.weight(metrics.prefersLighterInk ? .medium : .semibold)).lineLimit(2)
                                 } else if !peopleLoaded {
                                     Color.clear.frame(height: 24).accessibilityHidden(true)
                                 }
-                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: metrics.visualScale < 1 ? AppLayout.interactionHeight : nil,
+                                   alignment: .leading)
+                            .contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityHint("打开播放器")
-                            .padding(.top, 4)
+                            .padding(.top, metrics.visual(4))
                         Text(player.currentSubtitle?.text ?? "暂无字幕台词")
                             .font(.caption).lineLimit(3, reservesSpace: true)
                             .foregroundStyle(theme.palette.primaryText)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(8)
-                            .background(theme.palette.surface.opacity(0.24), in: RoundedRectangle(cornerRadius: 10))
+                            .padding(metrics.visual(8))
+                            .background(theme.palette.surface.opacity(0.24), in: RoundedRectangle(cornerRadius: metrics.visual(10)))
                         continuePlaybackControls
                     }
                 }
@@ -53,24 +57,30 @@ struct HomeContinueShelf: View {
 
     /// 时间不参与按钮对齐：以进度条自身的中心作为共同对齐线。
     private var continuePlaybackControls: some View {
-        HStack(alignment: .continueProgressCenter, spacing: 8) {
-            VStack(spacing: 6) {
+        HStack(alignment: .continueProgressCenter, spacing: metrics.visual(8)) {
+            VStack(spacing: metrics.visual(6)) {
                 ProgressView(value: min(max(player.currentTime, 0), max(player.duration, 1)),
                              total: max(player.duration, 1))
                     .tint(theme.palette.accent)
                     .frame(maxWidth: .infinity)
                     .alignmentGuide(.continueProgressCenter) { $0[VerticalAlignment.center] }
-                HStack {
-                    Text(playbackTime(player.currentTime))
-                    Spacer(minLength: 0)
-                    Text(playbackTime(player.duration))
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 0) {
+                        Text(playbackTime(player.currentTime)).fixedSize()
+                        Spacer(minLength: metrics.visual(4))
+                        Text(playbackTime(player.duration)).fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: metrics.visual(2)) {
+                        Text(playbackTime(player.currentTime))
+                        Text(playbackTime(player.duration))
+                    }
                 }
                 .font(.caption2).monospacedDigit().foregroundStyle(theme.palette.secondaryText)
             }
             Button { player.togglePlayback() } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 30, height: 30)
+                    .font(.system(size: metrics.symbol(12, minimum: 11), weight: metrics.prefersLighterInk ? .medium : .semibold))
+                    .frame(width: metrics.visual(30), height: metrics.visual(30))
                     .foregroundStyle(theme.palette.surface)
                     .background(theme.palette.accent, in: Circle())
                     .frame(width: AppLayout.interactionHeight, height: AppLayout.interactionHeight)
@@ -79,18 +89,7 @@ struct HomeContinueShelf: View {
             .buttonStyle(.plain).accessibilityLabel(player.isPlaying ? "暂停" : "播放")
             .alignmentGuide(.continueProgressCenter) { $0[VerticalAlignment.center] }
         }
-        .padding(.top, 4)
-    }
-
-    private func sectionActionLabel(_ title: String) -> some View {
-        Text(title).font(.caption2.weight(.medium))
-            .foregroundStyle(theme.palette.secondaryText)
-            .padding(.horizontal, 10).frame(minHeight: 26)
-            .homeGlass(radius: 13, showsFlowers: false, softEdges: true)
-            // 扩大点击范围后抵消布局留白，角标不会把题头撑成44点高。
-            .padding(.vertical, (AppLayout.interactionHeight - 26) / 2)
-            .contentShape(Rectangle())
-            .padding(.vertical, -(AppLayout.interactionHeight - 26) / 2)
+        .padding(.top, metrics.visual(4))
     }
 
     private func emptyShelf(_ message: String) -> some View {

@@ -10,6 +10,7 @@ struct CompactOptionPopover<Content: View>: View {
     var fitsHost = false
     @ViewBuilder let content: () -> Content
     @Environment(\.appTheme) private var theme
+    @Environment(\.appLayout) private var layout
     @Environment(\.usesNeutralPlayerControls) private var usesNeutralPlayerControls
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -17,15 +18,19 @@ struct CompactOptionPopover<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 0) { content() }.padding(6)
+            VStack(spacing: 0) { content() }.padding(layout.visual(6))
         }
-        .frame(width: fitsHost ? nil : (typeSize.isAccessibilitySize ? max(width, 200) : width),
-               height: fitsHost ? nil : min(max(minimumHeight, CGFloat(rowCount) * rowHeight + CGFloat(dividerCount) * 11 + 12),
-                                            verticalSizeClass == .compact ? 230 : 420))
+        .frame(width: fitsHost ? nil : layout.popoverWidth(width, accessibility: typeSize.isAccessibilitySize),
+               height: fitsHost ? nil : layout.popoverHeight(contentHeight, compactHeight: verticalSizeClass == .compact))
         .font(font)
         .foregroundStyle(usesNeutralPlayerControls ? DaytimePlayerColors.coverPrimaryInk : theme.palette.primaryText)
         .buttonStyle(.plain)
         .presentationCompactAdaptation(.popover)
+    }
+
+    private var contentHeight: CGFloat {
+        max(minimumHeight, CGFloat(rowCount) * max(AppLayout.interactionHeight, rowHeight)
+            + CGFloat(dividerCount) * (2 * layout.visual(5) + 1) + 2 * layout.visual(6))
     }
 }
 
@@ -36,19 +41,20 @@ struct CompactOptionRow: View {
     var leadingCheck = false
     var singleLine = false
     let action: () -> Void
+    @Environment(\.appLayout) private var layout
     @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 44
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                if leadingCheck { Image(systemName: "checkmark").opacity(selected ? 1 : 0).frame(width: 20).accessibilityHidden(true) }
-                if let symbol { Image(systemName: symbol).frame(width: 20).accessibilityHidden(true) }
+            HStack(spacing: layout.visual(8)) {
+                if leadingCheck { Image(systemName: "checkmark").opacity(selected ? 1 : 0).frame(width: layout.visual(20)).accessibilityHidden(true) }
+                if let symbol { Image(systemName: symbol).frame(width: layout.visual(20)).accessibilityHidden(true) }
                 Text(title).lineLimit(singleLine ? 1 : nil).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
-                Spacer(minLength: 4)
+                Spacer(minLength: layout.visual(4))
                 if selected && !leadingCheck { Image(systemName: "checkmark").accessibilityHidden(true) }
             }
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+            .padding(.horizontal, layout.visual(8))
+            .frame(maxWidth: .infinity, minHeight: max(AppLayout.interactionHeight, rowHeight), alignment: .leading)
             .contentShape(Rectangle())
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -56,7 +62,8 @@ struct CompactOptionRow: View {
 }
 
 struct CompactOptionDivider: View {
-    var body: some View { Divider().padding(.vertical, 5) }
+    @Environment(\.appLayout) private var layout
+    var body: some View { Divider().padding(.vertical, layout.visual(5)) }
 }
 
 extension View {

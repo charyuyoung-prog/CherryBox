@@ -3,6 +3,7 @@ import SwiftData
 
 /// 选择、排序和新建保留为草稿；已有标签编辑复用标签库，独立保存并同步关联人物。
 struct PickTagEditor: View {
+    @Environment(\.appLayout) private var adaptive
     let entry: PickEntry
     let suggestions: [PickTag]
     @Environment(\.modelContext) private var context
@@ -42,20 +43,20 @@ struct PickTagEditor: View {
         let availableTags = available
         LibraryNavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: adaptive.visual(16)) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(12)) {
                         HStack {
                             Text("已选标签 · \(selected.count)").font(.headline)
                             Spacer()
                             if PickTagCategory.allCases.contains(where: { group in selected.filter { $0.category == group }.count > 1 }) {
                                 Button("排序") { sorting = true }.font(.subheadline)
-                                    .frame(minHeight: 44).contentShape(Rectangle()).padding(.vertical, -10)
+                                    .frame(minHeight: 44).contentShape(Rectangle()).padding(.vertical, adaptive.visual(-10))
                             }
                         }
                         if selected.isEmpty {
                             Text("从下方选择标签").font(.subheadline).foregroundStyle(theme.palette.secondaryText)
                         } else {
-                            VStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading, spacing: adaptive.visual(12)) {
                                 ForEach(PickTagCategory.allCases) { group in
                                     let tags = selected.filter { $0.category == group }
                                     if !tags.isEmpty {
@@ -84,31 +85,31 @@ struct PickTagEditor: View {
                             .font(.caption).foregroundStyle(theme.palette.secondaryText)
                         Text("编辑标签会单独保存，并同步所有关联人物；本页保存仅应用当前人物的选择与排序。")
                             .font(.caption).foregroundStyle(theme.palette.secondaryText)
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                        .background(theme.editorSurface, in: RoundedRectangle(cornerRadius: 16))
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(adaptive.visual(14))
+                        .background(theme.editorSurface, in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
 
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                         HStack {
                             Text("可选标签").font(.headline)
                             Spacer()
                             Button("新建", systemImage: "plus") { creating = true }
-                                .font(.subheadline).frame(minHeight: 44).contentShape(Rectangle()).padding(.vertical, -10)
+                                .font(.subheadline).frame(minHeight: 44).contentShape(Rectangle()).padding(.vertical, adaptive.visual(-10))
                         }
                         HStack {
                             Image(systemName: "magnifyingglass").foregroundStyle(theme.palette.secondaryText)
                             TextField("搜索标签", text: $search)
-                        }.padding(12).background(theme.palette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                        }.padding(adaptive.visual(12)).background(theme.palette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: adaptive.visual(12)))
                         ScrollView(.horizontal) {
-                            HStack(spacing: 8) {
+                            HStack(spacing: adaptive.visual(8)) {
                                 categoryChoice("全部", value: nil)
                                 ForEach(PickTagCategory.allCases) { categoryChoice(categoryTexts.title($0), value: $0) }
                             }
                         }.scrollIndicators(.hidden)
                         if availableTags.isEmpty {
                             Text(search.isEmpty ? "没有未选的标签，可点击新建" : "没有匹配的标签")
-                                .font(.subheadline).foregroundStyle(theme.palette.secondaryText).padding(.vertical, 8)
+                                .font(.subheadline).foregroundStyle(theme.palette.secondaryText).padding(.vertical, adaptive.visual(8))
                         } else {
-                            VStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading, spacing: adaptive.visual(12)) {
                                 ForEach(PickTagCategory.allCases) { group in
                                     let tags = availableTags.filter { $0.category == group }
                                     if !tags.isEmpty {
@@ -119,10 +120,10 @@ struct PickTagEditor: View {
                                 }
                             }
                         }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                        .background(theme.editorSurface, in: RoundedRectangle(cornerRadius: 16))
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(adaptive.visual(14))
+                        .background(theme.editorSurface, in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
                     if let error { Text(error).font(.subheadline).foregroundStyle(.red) }
-                }.padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 20).frame(maxWidth: 700).frame(maxWidth: .infinity)
+                }.padding(.horizontal, adaptive.visual(16)).padding(.top, adaptive.visual(12)).padding(.bottom, adaptive.visual(20)).frame(maxWidth: 700).frame(maxWidth: .infinity)
             }
             .background { AppAtmosphere() }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
@@ -158,7 +159,7 @@ struct PickTagEditor: View {
     }
 
     private func tagGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: adaptive.visual(4)) {
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(theme.palette.accent)
             content()
         }
@@ -167,7 +168,7 @@ struct PickTagEditor: View {
     private func categoryChoice(_ title: String, value: PickTagCategory?) -> some View {
         Button { category = value } label: {
             Text(title).font(.caption.weight(category == value ? .semibold : .regular))
-                .padding(.horizontal, 12).frame(minHeight: 44)
+                .padding(.horizontal, adaptive.visual(12)).frame(minHeight: 44)
                 .background(theme.palette.accent.opacity(category == value ? 0.18 : 0.05), in: Capsule())
         }.buttonStyle(.plain).accessibilityAddTraits(category == value ? .isSelected : [])
     }
@@ -178,7 +179,7 @@ struct PickTagEditor: View {
             else { selected.append(tag) }
         } label: {
             PickTagBadge(tag: tag, symbol: isSelected ? "xmark" : "plus")
-                .padding(.vertical, 9).contentShape(Rectangle()).padding(.vertical, -9)
+                .padding(.vertical, adaptive.visual(9)).contentShape(Rectangle()).padding(.vertical, adaptive.visual(-9))
         }.buttonStyle(.plain).accessibilityLabel("\(isSelected ? "移除" : "选择")\(tag.name)")
     }
 

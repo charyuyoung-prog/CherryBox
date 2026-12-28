@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct WorkBasicInfoEditor: View {
+    @Environment(\.appLayout) private var adaptive
     let work: Work
     let overview: WorkOverview
     let onSaved: () -> Void
@@ -35,20 +36,20 @@ struct WorkBasicInfoEditor: View {
     var body: some View {
         LibraryNavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 24) {
+                LazyVStack(alignment: .leading, spacing: adaptive.visual(24)) {
                     ForEach($rows) { $row in
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: adaptive.visual(6)) {
                             TextField("项目名称", text: $row.name)
                                 .font(.headline.weight(.semibold)).foregroundStyle(theme.palette.secondaryText)
-                                .padding(.horizontal, 4).accessibilityLabel("项目名称")
+                                .padding(.horizontal, adaptive.visual(4)).accessibilityLabel("项目名称")
                             CompactEditorGroup {
-                                HStack(alignment: .center, spacing: 8) {
+                                HStack(alignment: .center, spacing: adaptive.visual(8)) {
                                     TextField(valuePlaceholder(row.name), text: $row.value, axis: .vertical)
                                         .keyboardType(WorkInfoEditing.key(row.name) == DLsiteMetadataDraft.officialPriceField ? .numberPad : .default)
                                         .lineLimit(1...5).accessibilityLabel("\(row.name)内容")
                                     Button(role: .destructive) {
                                         rows.removeAll { $0.id == row.id }; restoring = false
-                                    } label: { Image(systemName: "minus.circle").frame(width: 44, height: 32) }
+                                    } label: { Image(systemName: "minus.circle").frame(width: 44, height: 44) }
                                         .buttonStyle(.plain).accessibilityLabel("移除\(row.name)")
                                 }
                                 if isDate(row.name) {
@@ -65,7 +66,7 @@ struct WorkBasicInfoEditor: View {
                             }
                         }
                     }
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(6)) {
                         Text("操作").font(.headline.weight(.semibold))
                             .foregroundStyle(theme.palette.secondaryText).accessibilityAddTraits(.isHeader)
                         Menu {
@@ -88,9 +89,9 @@ struct WorkBasicInfoEditor: View {
                         }.buttonStyle(.plain)
                     }.foregroundStyle(theme.palette.accent)
                     if let error { Text(error).font(.caption).foregroundStyle(.red) }
-                }.padding(.horizontal, 20).padding(.vertical, 12)
+                }.padding(.horizontal, adaptive.visual(20)).padding(.vertical, adaptive.visual(12))
                     .frame(maxWidth: 750).frame(maxWidth: .infinity)
-            }.font(.system(size: 16))
+            }.appFormFont(.body)
                 .scrollDismissesKeyboard(.interactively).background { HomeAtmosphere() }
                 .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
                 .styledNavigationTitle("编辑基本信息")

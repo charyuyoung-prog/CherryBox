@@ -3,6 +3,7 @@ import SwiftData
 
 /// 一个页面勾选全部成员；搜索只改变展示，保存时一次应用当前标签的增减。
 struct PickTagMembershipEditor: View {
+    @Environment(\.appLayout) private var adaptive
     let tag: PickTag
     let entries: [PickEntry]
     @State private var initialIDs: Set<String>
@@ -24,7 +25,7 @@ struct PickTagMembershipEditor: View {
     private var filtered: [PickEntry] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return entries.filter {
-            text.isEmpty || $0.name.localizedStandardContains(text) || $0.actor.localizedStandardContains(text)
+            text.isEmpty || $0.name.localizedStandardContains(text) || $0.leadingActor.localizedStandardContains(text)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     private var surface: Color { theme.editorSurface }
@@ -34,8 +35,8 @@ struct PickTagMembershipEditor: View {
         let resultIDs = Set(results.map(\.id))
         LibraryNavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: adaptive.visual(16)) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                         HStack {
                             PickTagBadge(tag: tag)
                             Spacer(minLength: 8)
@@ -45,10 +46,10 @@ struct PickTagMembershipEditor: View {
                         Text("勾选加入，取消勾选移除；保存后生效。")
                             .font(.footnote).foregroundStyle(theme.palette.secondaryText)
                     }
-                    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(surface, in: RoundedRectangle(cornerRadius: 16))
+                    .padding(adaptive.visual(14)).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(surface, in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
 
-                    HStack(spacing: 8) {
+                    HStack(spacing: adaptive.visual(8)) {
                         Image(systemName: "magnifyingglass").foregroundStyle(theme.palette.secondaryText)
                         TextField("搜索角色名或 CV", text: $query)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -58,41 +59,41 @@ struct PickTagMembershipEditor: View {
                             }.accessibilityLabel("清除搜索")
                         }
                     }
-                    .font(.subheadline).padding(.horizontal, 14).frame(minHeight: 44)
-                    .background(surface, in: RoundedRectangle(cornerRadius: 12))
+                    .font(.subheadline).padding(.horizontal, adaptive.visual(14)).frame(minHeight: 44)
+                    .background(surface, in: RoundedRectangle(cornerRadius: adaptive.visual(12)))
 
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                         HStack {
                             Text("人物 · \(results.count) 位").font(.subheadline.weight(.semibold))
                                 .accessibilityAddTraits(.isHeader)
                             Spacer()
-                        }.padding(.horizontal, 4)
+                        }.padding(.horizontal, adaptive.visual(4))
                         VStack(spacing: 0) {
-                            HStack(spacing: 12) {
+                            HStack(spacing: adaptive.visual(12)) {
                                 Button("全选当前结果") { selected.formUnion(resultIDs) }
                                     .disabled(resultIDs.isEmpty || resultIDs.isSubset(of: selected))
                                 Spacer(minLength: 4)
                                 Button("取消当前结果") { selected.subtract(resultIDs) }
                                     .disabled(resultIDs.isDisjoint(with: selected))
                             }
-                            .font(.footnote).frame(minHeight: 44).padding(.horizontal, 14)
-                            Divider().padding(.horizontal, 14)
+                            .font(.footnote).frame(minHeight: 44).padding(.horizontal, adaptive.visual(14))
+                            Divider().padding(.horizontal, adaptive.visual(14))
                             LazyVStack(spacing: 0) {
                                 ForEach(results) { entry in
                                     memberRow(entry)
-                                    if entry.id != results.last?.id { Divider().padding(.horizontal, 14) }
+                                    if entry.id != results.last?.id { Divider().padding(.horizontal, adaptive.visual(14)) }
                                 }
                             }
                             if results.isEmpty {
                                 Text(query.isEmpty ? "暂无可管理的人物" : "没有匹配的人物")
                                     .font(.subheadline).foregroundStyle(theme.palette.secondaryText)
-                                    .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(adaptive.visual(14))
                             }
-                        }.background(surface, in: RoundedRectangle(cornerRadius: 16))
+                        }.background(surface, in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
                     }
                     if let error { Text(error).font(.footnote).foregroundStyle(.red) }
                 }
-                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 20)
+                .padding(.horizontal, adaptive.visual(16)).padding(.top, adaptive.visual(12)).padding(.bottom, adaptive.visual(20))
                 .frame(maxWidth: 700).frame(maxWidth: .infinity)
             }
             .background { AppAtmosphere() }
@@ -118,10 +119,10 @@ struct PickTagMembershipEditor: View {
         return Button {
             if !selected.insert(entry.id).inserted { selected.remove(entry.id) }
         } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: adaptive.visual(12)) {
+                VStack(alignment: .leading, spacing: adaptive.visual(4)) {
                     Text(entry.name).font(.subheadline.weight(.medium))
-                    Text(([entry.actor.isEmpty ? nil : "CV · \(entry.actor)", "\(entry.workIDs.count) 部作品"]
+                    Text(([entry.leadingActor.isEmpty ? nil : "CV · \(entry.leadingActor)", "\(entry.workIDs.count) 部作品"]
                         .compactMap { $0 }).joined(separator: " · "))
                         .font(.caption).foregroundStyle(theme.palette.secondaryText)
                 }
@@ -131,7 +132,7 @@ struct PickTagMembershipEditor: View {
                     .accessibilityHidden(true)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .padding(.horizontal, 14).padding(.vertical, 6).contentShape(Rectangle())
+            .padding(.horizontal, adaptive.visual(14)).padding(.vertical, adaptive.visual(6)).contentShape(Rectangle())
         }.accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

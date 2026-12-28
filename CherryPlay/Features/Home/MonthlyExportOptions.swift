@@ -40,6 +40,7 @@ extension EnvironmentValues {
 }
 
 struct MonthlyExportOptionsPanel: View {
+    @Environment(\.appLayout) private var adaptive
     @Binding var options: MonthlyExportOptions
     let dismiss: () -> Void
     let save: () -> Void
@@ -55,8 +56,8 @@ struct MonthlyExportOptionsPanel: View {
         ZStack {
             Color.black.opacity(theme == .day ? 0.20 : 0.42)
                 .ignoresSafeArea().onTapGesture(perform: dismiss).accessibilityHidden(true)
-            VStack(spacing: 4) {
-                HStack(spacing: 8) {
+            VStack(spacing: adaptive.visual(4)) {
+                HStack(spacing: adaptive.visual(8)) {
                     Button(action: dismiss) {
                         RosterToolIcon(symbol: "xmark", subdued: true, pageAction: true)
                     }.accessibilityLabel("取消导出")
@@ -71,12 +72,12 @@ struct MonthlyExportOptionsPanel: View {
                     Toggle(isOn: coverVisibility) {
                         settingLabel("隐藏封面", symbol: "lock")
                     }
-                    .frame(minHeight: rowHeight)
+                    .frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(rowHeight)))
                     .toggleStyle(SettingsCompactToggleStyle())
                     if options.hidesCovers {
                         Divider()
                         Button { withAnimation(panelAnimation) { coverModeExpanded.toggle() } } label: {
-                            HStack(spacing: 8) {
+                            HStack(spacing: adaptive.visual(8)) {
                                 settingLabel("隐藏封面模式", symbol: "photo")
                                 Spacer(minLength: 8)
                                 Text(options.coverMode.title).font(.subheadline).foregroundStyle(theme.palette.accent)
@@ -85,7 +86,7 @@ struct MonthlyExportOptionsPanel: View {
                                     .font(.caption.weight(.semibold)).foregroundStyle(theme.palette.secondaryText)
                                     .accessibilityHidden(true)
                             }
-                            .frame(minHeight: rowHeight).contentShape(Rectangle())
+                            .frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(rowHeight))).contentShape(Rectangle())
                         }
                         .accessibilityLabel("隐藏封面模式").accessibilityValue(options.coverMode.title)
                         if coverModeExpanded {
@@ -103,7 +104,7 @@ struct MonthlyExportOptionsPanel: View {
                                     }
                                     .font(.subheadline)
                                     .foregroundStyle(options.coverMode == mode ? theme.palette.accent : theme.palette.primaryText)
-                                    .padding(.leading, iconWidth + 12).padding(.trailing, 4)
+                                    .padding(.leading, adaptive.visual(iconWidth + 12)).padding(.trailing, adaptive.visual(4))
                                     .frame(minHeight: 44).contentShape(Rectangle())
                                 }
                                 .accessibilityAddTraits(options.coverMode == mode ? .isSelected : [])
@@ -114,32 +115,32 @@ struct MonthlyExportOptionsPanel: View {
                     Toggle(isOn: nameVisibility) {
                         settingLabel("隐藏作品名", symbol: "textformat")
                     }
-                    .frame(minHeight: rowHeight)
+                    .frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(rowHeight)))
                     .toggleStyle(SettingsCompactToggleStyle())
                     if !options.hidesNames {
                         Divider()
-                        HStack(spacing: 8) {
+                        HStack(spacing: adaptive.visual(8)) {
                             settingLabel("名称显示", symbol: "number")
                             Spacer(minLength: 8)
                             SettingsSegmentedControl(selection: $options.showsCodes, values: [false, true],
                                 title: { $0 ? "门牌号" : "作品名" }, accessibilityTitle: { $0 ? "门牌号" : "作品名" },
                                 label: "名称显示", fontSize: controlFontSize)
-                                .frame(width: controlWidth)
-                        }.frame(minHeight: rowHeight)
+                                .frame(width: max(3 * AppLayout.interactionHeight, adaptive.visual(controlWidth)))
+                        }.frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(rowHeight)))
                     }
                 }
-                .font(.system(size: 16, weight: .regular))
+                .appFormFont(.body)
             }
             .foregroundStyle(theme.palette.primaryText)
             .tint(theme.palette.accent)
-            .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 20)
+            .padding(.horizontal, adaptive.visual(20)).padding(.top, adaptive.visual(12)).padding(.bottom, adaptive.visual(20))
             .frame(maxWidth: 320)
-            .homeGlass(radius: 24, showsFlowers: false)
+            .homeGlass(radius: adaptive.visual(24), showsFlowers: false)
             .background {
                 if theme == .day { HomeSettingsCardSurface(radius: 24) }
-                else { RoundedRectangle(cornerRadius: 24).fill(theme.palette.backgroundBottom) }
+                else { RoundedRectangle(cornerRadius: adaptive.visual(24)).fill(theme.palette.backgroundBottom) }
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, adaptive.visual(24))
             .buttonStyle(.plain)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)

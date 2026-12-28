@@ -3,10 +3,13 @@ import UIKit
 import AVFoundation
 
 struct SubtitleTimingTransport<Trailing: View>: View {
+    @Environment(\.appLayout) private var adaptive
     let track: PlayingTrack
     @ViewBuilder let trailing: () -> Trailing
     @Environment(PlaybackStore.self) private var player
     @Environment(\.appTheme) private var theme
+    @Environment(\.playerSecondaryInk) private var secondaryInk
+    @Environment(\.playerControlAccent) private var controlAccent
     @State private var scrubPosition: Double?
     @State private var waveform: [Float] = []
     @State private var readingWaveform = true
@@ -16,18 +19,18 @@ struct SubtitleTimingTransport<Trailing: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
+        VStack(alignment: .leading, spacing: adaptive.visual(9)) {
+            VStack(alignment: .leading, spacing: adaptive.visual(8)) {
+                HStack(alignment: .firstTextBaseline, spacing: adaptive.visual(7)) {
                     Text(clockLabel(scrubPosition ?? player.currentTime))
                         .font(.title2.weight(.semibold).monospacedDigit())
                         .foregroundStyle(theme.palette.primaryText)
                     Spacer(minLength: 0)
                     Text("/ " + clockLabel(player.duration))
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(theme.palette.secondaryText)
+                        .foregroundStyle(secondaryInk)
                 }
-                HStack(spacing: 6) {
+                HStack(spacing: adaptive.visual(6)) {
                     nudge("−1s", by: -1, label: "后退 1 秒")
                     nudge("−0.1s", by: -0.1, label: "后退 0.1 秒")
                     nudge("+0.1s", by: 0.1, label: "前进 0.1 秒")
@@ -35,12 +38,12 @@ struct SubtitleTimingTransport<Trailing: View>: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .tint(theme.palette.accent)
+                .tint(controlAccent)
                 waveformSeek
             }
-            .padding(10)
-            .homeGlass(radius: 12, showsFlowers: false, softEdges: true)
-            HStack(spacing: 4) {
+            .padding(adaptive.visual(10))
+            .homeGlass(radius: adaptive.visual(12), showsFlowers: false, softEdges: true)
+            HStack(spacing: adaptive.visual(4)) {
                 SubtitleTimingBoundaryButton(title: "开始", height: 36) { player.seek(to: 0) }
                     .accessibilityLabel("回到音轨开头")
                 Button { movePosition(-5) } label: { transportIcon("gobackward.5") }
@@ -50,7 +53,7 @@ struct SubtitleTimingTransport<Trailing: View>: View {
                         .font(.headline)
                         .foregroundStyle(theme.palette.primaryText)
                         .frame(width: 44, height: 44)
-                        .background(theme.palette.accent.opacity(0.24), in: Circle())
+                        .background(controlAccent.opacity(0.24), in: Circle())
                 }
                 .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
                 Button { movePosition(5) } label: { transportIcon("goforward.5") }
@@ -84,7 +87,7 @@ struct SubtitleTimingTransport<Trailing: View>: View {
                     player.seek(to: position)
                 }
             })
-            .tint(theme.palette.accent)
+            .tint(controlAccent)
             .accessibilityLabel("打轴播放位置")
             if readingWaveform { ProgressView("读取波形").font(.caption) }
         } else {
@@ -97,7 +100,7 @@ struct SubtitleTimingTransport<Trailing: View>: View {
                         let x = (CGFloat(index) + 0.5) * step
                         let rect = CGRect(x: x - step * 0.32, y: (size.height - height) / 2,
                                           width: max(0.5, step * 0.64), height: height)
-                        let color = x <= size.width * progress ? theme.palette.accent : theme.palette.secondaryText.opacity(0.48)
+                        let color = x <= size.width * progress ? controlAccent : secondaryInk.opacity(0.48)
                         context.fill(Path(rect), with: .color(color))
                     }
                     let x = min(max(1, size.width * progress), max(1, size.width - 1))
@@ -116,8 +119,8 @@ struct SubtitleTimingTransport<Trailing: View>: View {
                     })
             }
             .frame(height: 56)
-            .padding(.horizontal, 4)
-            .background(PlayerSheetBackground.rowFill(for: theme), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, adaptive.visual(4))
+            .background(PlayerSheetBackground.rowFill(for: theme), in: RoundedRectangle(cornerRadius: adaptive.visual(8)))
             .accessibilityElement()
             .accessibilityLabel("音频波形")
             .accessibilityValue(clockLabel(scrubPosition ?? player.currentTime))
@@ -140,8 +143,8 @@ struct SubtitleTimingTransport<Trailing: View>: View {
     private func transportIcon(_ symbol: String) -> some View {
         Image(systemName: symbol)
             .font(.title2)
-            .foregroundStyle(theme.palette.accent)
-            .frame(width: 56, height: 44)
+            .foregroundStyle(controlAccent)
+            .frame(width: max(AppLayout.interactionHeight, adaptive.visual(56)), height: 44)
             .contentShape(Rectangle())
     }
 
@@ -185,6 +188,7 @@ struct SubtitleTimingTransport<Trailing: View>: View {
 }
 
 struct SubtitleTimingBoundaryButton: View {
+    @Environment(\.appLayout) private var adaptive
     let title: String
     var height: CGFloat = 44
     let action: () -> Void
@@ -195,21 +199,21 @@ struct SubtitleTimingBoundaryButton: View {
             Text(title)
                 .font(.caption.weight(.semibold))
                 .frame(maxWidth: .infinity, minHeight: height)
-                .background(PlayerSheetBackground.rowFill(for: theme), in: .rect(cornerRadius: 8))
-                .contentShape(Rectangle())
+                .background(PlayerSheetBackground.rowFill(for: theme), in: .rect(cornerRadius: adaptive.visual(8)))
+                .frame(minHeight: AppLayout.interactionHeight).contentShape(Rectangle())
         }
     }
 }
 
 struct SubtitleKeyboardDismissButton: View {
     let action: () -> Void
-    @Environment(\.appTheme) private var theme
+    @Environment(\.playerControlAccent) private var controlAccent
 
     var body: some View {
         Button(action: dismissKeyboard) {
             Image(systemName: "keyboard.chevron.compact.down")
                 .font(.body)
-                .foregroundStyle(theme.palette.accent)
+                .foregroundStyle(controlAccent)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
@@ -233,6 +237,7 @@ struct SubtitleKeyboardDismissButton: View {
 
 /// 修改与打轴共用同一套播放器、列表和键盘布局。
 struct SubtitleEditorPage<Row: Identifiable, Cue: View, Footer: View>: View {
+    @Environment(\.appLayout) private var adaptive
     let track: PlayingTrack
     let rows: [Row]
     let focus: FocusState<Row.ID?>.Binding
@@ -250,11 +255,14 @@ struct SubtitleEditorPage<Row: Identifiable, Cue: View, Footer: View>: View {
     let capture: () -> Void
     let canUndo: Bool
     let undo: () -> Void
+    var redoAction: (enabled: Bool, perform: () -> Void)? = nil
     let resetTimingSelection: () -> Void
     let insertFirst: () -> Void
     @ViewBuilder let cue: (Int, Row) -> Cue
     @ViewBuilder let footer: () -> Footer
     @Environment(\.appTheme) private var theme
+    @Environment(\.playerSecondaryInk) private var secondaryInk
+    @Environment(\.playerControlAccent) private var controlAccent
     @State private var captionViewportHeight: CGFloat = 0
 
     var body: some View {
@@ -264,8 +272,8 @@ struct SubtitleEditorPage<Row: Identifiable, Cue: View, Footer: View>: View {
                     .disabled(!canCapture)
                     .accessibilityHint("将当前播放位置填入选中的时间")
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .padding(.horizontal, adaptive.visual(16))
+            .padding(.top, adaptive.visual(8))
             .disabled(!current || saving)
 
             if !current { message(unavailableMessage) }
@@ -281,14 +289,14 @@ struct SubtitleEditorPage<Row: Identifiable, Cue: View, Footer: View>: View {
                             Text(markingStatus.text)
                                 .fontWeight(.semibold)
                                 .monospacedDigit()
-                                .foregroundStyle(theme.palette.accent)
+                                .foregroundStyle(controlAccent)
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint("定位到标记目标")
                     } else {
                         Text(markingStatus.text)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(theme.palette.secondaryText)
+                            .foregroundStyle(secondaryInk)
                             .accessibilityAddTraits(.isHeader)
                     }
                 } else if let playingCueID, let playingIndex = rows.firstIndex(where: { $0.id == playingCueID }) {
@@ -300,14 +308,14 @@ struct SubtitleEditorPage<Row: Identifiable, Cue: View, Footer: View>: View {
                         Text("当前第 \(playingIndex + 1) / \(rows.count) 条")
                             .fontWeight(.semibold)
                             .monospacedDigit()
-                            .foregroundStyle(theme.palette.accent)
+                            .foregroundStyle(controlAccent)
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("定位到当前字幕")
                 } else {
                     Text(current && !rows.isEmpty ? "无当前字幕 · 共 \(rows.count) 条" : "共 \(rows.count) 条字幕")
                         .font(.subheadline.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(theme.palette.secondaryText)
+                        .foregroundStyle(secondaryInk)
                         .accessibilityAddTraits(.isHeader)
                 }
                 Spacer()
@@ -317,12 +325,28 @@ struct SubtitleEditorPage<Row: Identifiable, Cue: View, Footer: View>: View {
                 if rows.isEmpty {
                     Button("添加字幕", systemImage: "plus", action: insertFirst)
                 }
-                Button("撤销", systemImage: "arrow.uturn.backward", action: undo)
-                    .disabled(!canUndo || saving)
+                if let redoAction {
+                    HStack(spacing: 4) {
+                        historyButton("撤销", symbol: "arrow.uturn.backward", action: undo)
+                            .disabled(!canUndo)
+                        historyButton("重做", symbol: "arrow.uturn.forward", action: redoAction.perform)
+                            .disabled(!redoAction.enabled)
+                        historyButton("定位当前句", symbol: "scope") {
+                            focus.wrappedValue = nil
+                            resetTimingSelection()
+                            scrollTarget = playingCueID
+                        }
+                        .disabled(!rows.contains { $0.id == playingCueID })
+                    }
+                    .disabled(!current || saving)
+                } else {
+                    Button("撤销", systemImage: "arrow.uturn.backward", action: undo)
+                        .disabled(!canUndo || saving)
+                }
             }
             .font(.subheadline)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.horizontal, adaptive.visual(16))
+            .padding(.vertical, adaptive.visual(8))
 
             ScrollViewReader { proxy in
                 List {
@@ -369,11 +393,24 @@ struct SubtitleEditorPage<Row: Identifiable, Cue: View, Footer: View>: View {
         }
     }
 
+    private func historyButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.subheadline.weight(.semibold))
+                .frame(width: 40, height: 30)
+                .background(PlayerSheetBackground.rowFill(for: theme), in: Capsule())
+                .frame(minHeight: AppLayout.interactionHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
     private func message(_ text: String) -> some View {
         Text(text)
             .font(.caption)
-            .foregroundStyle(theme.palette.secondaryText)
-            .padding(.horizontal, 16)
+            .foregroundStyle(secondaryInk)
+            .padding(.horizontal, adaptive.visual(16))
     }
 }
 
@@ -394,6 +431,7 @@ struct SubtitleEditorCaption<ID: Hashable>: View {
 
 /// 两个字幕编辑入口共享同一行时间、正文与增删操作。
 struct SubtitleEditableCueRow<Caption: View>: View {
+    @Environment(\.appLayout) private var adaptive
     let index: Int
     let start: Int?
     let end: Int?
@@ -409,34 +447,36 @@ struct SubtitleEditableCueRow<Caption: View>: View {
     let delete: () -> Void
     @ViewBuilder let caption: () -> Caption
     @Environment(\.appTheme) private var theme
+    @Environment(\.playerSecondaryInk) private var secondaryInk
+    @Environment(\.playerControlAccent) private var controlAccent
 
     var body: some View {
         SubtitleCueCard(highlighted: highlighted, compactCorners: true, isPlayingCue: isPlayingCue) {
-            HStack(spacing: 6) {
+            HStack(spacing: adaptive.visual(6)) {
                 if let selectCue {
                     Button(action: selectCue) {
                         Text("\(index + 1)")
-                            .foregroundStyle(theme.palette.accent)
+                            .foregroundStyle(controlAccent)
                             .frame(minWidth: 26, minHeight: 32)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("跳到第 \(index + 1) 句")
                 } else {
                     Text("\(index + 1)").monospacedDigit()
-                        .foregroundStyle(theme.palette.secondaryText)
+                        .foregroundStyle(secondaryInk)
                         .accessibilityLabel(isPlayingCue ? "当前字幕，第 \(index + 1) 条" : "第 \(index + 1) 条")
                 }
                 timeChip(start, isStart: true)
                 if showsEnd {
                     Image(systemName: "arrow.right")
-                        .foregroundStyle(theme.palette.secondaryText)
+                        .foregroundStyle(secondaryInk)
                         .accessibilityHidden(true)
                     timeChip(end, isStart: false)
                 }
                 Spacer(minLength: 0)
                 if showsEnd, let start, let end {
                     Text("\(Double(end - start) / 1000, specifier: "%.1f") 秒")
-                        .foregroundStyle(theme.palette.secondaryText)
+                        .foregroundStyle(secondaryInk)
                 }
                 Button(action: insert) { Image(systemName: "plus.circle") }
                     .accessibilityLabel("在第 \(index + 1) 句后插入")
@@ -444,25 +484,25 @@ struct SubtitleEditableCueRow<Caption: View>: View {
                     .accessibilityLabel("删除第 \(index + 1) 句")
             }
             .buttonStyle(.borderless)
-            .tint(theme.palette.accent)
+            .tint(controlAccent)
             .font(.caption.monospacedDigit())
         } caption: { caption() }
     }
 
     private func timeChip(_ time: Int?, isStart: Bool) -> some View {
-        let color = isStart ? Color.green : theme.palette.accent
+        let color = isStart ? Color.green : controlAccent
         let selected = selectedBoundaryIsStart == isStart
         return Button { editTime(isStart) } label: {
             Text(time.map { SRTDocument.CueTiming.label($0) } ?? "待标记")
-                .foregroundStyle(time == nil ? theme.palette.secondaryText : theme.palette.primaryText)
+                .foregroundStyle(time == nil ? secondaryInk : theme.palette.primaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .background(color.opacity(selected ? 0.3 : 0.14), in: RoundedRectangle(cornerRadius: 5))
+                .padding(.horizontal, adaptive.visual(6))
+                .padding(.vertical, adaptive.visual(4))
+                .background(color.opacity(selected ? 0.3 : 0.14), in: RoundedRectangle(cornerRadius: adaptive.visual(5)))
                 .overlay {
                     if selected {
-                        RoundedRectangle(cornerRadius: 5).strokeBorder(color)
+                        RoundedRectangle(cornerRadius: adaptive.visual(5)).strokeBorder(color)
                     }
                 }
         }

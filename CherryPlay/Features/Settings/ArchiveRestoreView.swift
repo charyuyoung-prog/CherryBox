@@ -3,6 +3,7 @@ import SwiftData
 import UniformTypeIdentifiers
 
 struct ArchiveRestoreView: View {
+    @Environment(\.appLayout) private var adaptive
     @Environment(PlaybackStore.self) private var player
     @State private var restore = BackupCoordinator()
     @Environment(\.appTheme) private var theme
@@ -26,14 +27,14 @@ struct ArchiveRestoreView: View {
     }
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: adaptive.visual(24)) {
                 if reviewing { reviewContent } else { setupContent }
             }
             .frame(maxWidth: 640, alignment: .leading)
-            .padding(.horizontal, 20).padding(.top, 32).playbackContentPadding()
+            .padding(.horizontal, adaptive.visual(20)).padding(.top, adaptive.visual(32)).playbackContentPadding()
             .frame(maxWidth: .infinity)
         }
-        .font(.system(size: 16, weight: .regular)).buttonStyle(.plain)
+        .appFormFont(.body).buttonStyle(.plain)
         .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
         .background { HomeAtmosphere() }
         .styledNavigationTitle(reviewing ? "恢复预览" : "恢复档案").navigationBarBackButtonHidden()
@@ -92,7 +93,7 @@ struct ArchiveRestoreView: View {
             }
             Button { importing = true } label: { capsule("选择备份文件") }
                 .disabled(inspection.busy || selected.isEmpty)
-            if inspection.busy { ProgressView("正在核对备份…").font(.system(size: 13)) }
+            if inspection.busy { ProgressView("正在核对备份…").appFormFont(.note) }
             notes {
                 Text(handling == .existing ? "匹配现有档案并覆盖，未匹配的跳过。" : handling == .combined ? "匹配现有档案并覆盖，缺少的档案新增。" : "只新增缺少的档案，已有档案保持现状。")
                 Text("仅恢复勾选的类别。")
@@ -107,11 +108,11 @@ struct ArchiveRestoreView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             section("本次恢复") {
-                Button { showingHandling = true } label: { HStack(spacing: 8) {
+                Button { showingHandling = true } label: { HStack(spacing: adaptive.visual(8)) {
                         Text("处理方式").foregroundStyle(theme.palette.secondaryText)
                         Spacer(minLength: 8)
                         Text(handling.rawValue)
-                        Text("更换").font(.system(size: 13, weight: .regular)).foregroundStyle(theme.palette.accent)
+                        Text("更换").appFormFont(.note).foregroundStyle(theme.palette.accent)
                     }.frame(minHeight: rowHeight).contentShape(Rectangle()) }
                     .popover(isPresented: $showingHandling) {
                         CompactOptionPopover(rowCount: 3, width: 240) {
@@ -155,14 +156,14 @@ struct ArchiveRestoreView: View {
     private func detailSheet(_ target: Detail) -> some View {
         LibraryNavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: adaptive.visual(24)) {
                     if target == .contents {
                         section("本次恢复类别") {
                             ForEach(categories, id: \.self) { item in
                                 if item != categories.first { Divider() }
                                 summary(item.rawValue, "已选")
                             }
-                            if categories.isEmpty { Text("此备份没有适用的已选类别").padding(.vertical, 16) }
+                            if categories.isEmpty { Text("此备份没有适用的已选类别").padding(.vertical, adaptive.visual(16)) }
                         }
                     } else {
                         let entries = target == .matched ? inspection.matched : target == .missing ? inspection.missing : inspection.ambiguous
@@ -170,19 +171,19 @@ struct ArchiveRestoreView: View {
                             LazyVStack(alignment: .leading, spacing: 0) {
                                 ForEach(entries) { entry in
                                     if entry.id != entries.first?.id { Divider() }
-                                    VStack(alignment: .leading, spacing: 8) {
+                                    VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                                         Text(entry.title)
-                                        Text(entry.code).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
-                                        Text(entry.reason).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
-                                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 16)
+                                        Text(entry.code).appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
+                                        Text(entry.reason).appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
+                                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, adaptive.visual(16))
                                 }
-                                if entries.isEmpty { Text("没有此类档案").padding(.vertical, 16) }
+                                if entries.isEmpty { Text("没有此类档案").padding(.vertical, adaptive.visual(16)) }
                             }
                         }
                     }
-                }.frame(maxWidth: 640).padding(20).frame(maxWidth: .infinity)
+                }.frame(maxWidth: 640).padding(adaptive.visual(20)).frame(maxWidth: .infinity)
             }
-            .font(.system(size: 16, weight: .regular)).foregroundStyle(theme.palette.primaryText)
+            .appFormFont(.body).foregroundStyle(theme.palette.primaryText)
             .background { HomeAtmosphere() }.styledNavigationTitle(target.rawValue)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -198,7 +199,7 @@ struct ArchiveRestoreView: View {
                         titleMinHeight: 16, radius: 12, content: content)
     }
     private func summary(_ title: String, _ value: String, chevron: Bool = false) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .firstTextBaseline, spacing: adaptive.visual(12)) {
             Text(title).foregroundStyle(theme.palette.secondaryText)
             Spacer(minLength: 8)
             Text(value).multilineTextAlignment(.trailing)
@@ -209,7 +210,7 @@ struct ArchiveRestoreView: View {
         Button { detail = target } label: { summary(title, "\(count) 部", chevron: true) }
     }
     private func choice(_ title: String, chosen: Bool) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: adaptive.visual(12)) {
             Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
                 .font(.system(size: 18, weight: .medium)).frame(width: 18)
                 .foregroundStyle(chosen ? theme.palette.accent : theme.palette.secondaryText)
@@ -221,6 +222,6 @@ struct ArchiveRestoreView: View {
         Text(title).frame(maxWidth: .infinity, minHeight: 44).background(theme.palette.accent.opacity(0.10), in: Capsule())
     }
     private func notes<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8, content: content).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+        VStack(alignment: .leading, spacing: adaptive.visual(8), content: content).appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
     }
 }

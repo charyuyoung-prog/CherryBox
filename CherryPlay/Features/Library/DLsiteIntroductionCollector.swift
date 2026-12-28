@@ -10,6 +10,7 @@ enum DLsiteCollectionField: Hashable {
 
 /// 网页阅读与归档项目分开；一个来源段落可以摘取到多个角色。
 struct DLsiteIntroductionCollector: View {
+    @Environment(\.appLayout) private var adaptive
     @Binding var description: DLsiteDescription
     @Binding var projects: [DLsiteDescription.Section]
     let roleNames: [String]
@@ -33,12 +34,15 @@ struct DLsiteIntroductionCollector: View {
     private var sourceText: String {
         description.sections.map { useTranslation ? $0.collectionText : $0.originalText }.joined(separator: "\n\n")
     }
+    @ScaledMetric(relativeTo: .callout) private var bodyScale: CGFloat = 1
+    @ScaledMetric(relativeTo: .footnote) private var footnoteScale: CGFloat = 1
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: adaptive.visual(24)) {
+            VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                 sectionLabel("网页全文")
                 Button { useTranslation = true; onTranslateAll() } label: {
-                    Text("一键翻译").font(.system(size: 16))
+                    Text("一键翻译").font(.system(size: adaptive.text(16, minimum: 15, dynamicScale: bodyScale)))
                         .foregroundStyle(theme == .day ? Color.white : theme.palette.backgroundBottom)
                         .frame(maxWidth: .infinity).frame(height: 48)
                         .background(theme.palette.accent, in: Capsule())
@@ -46,34 +50,34 @@ struct DLsiteIntroductionCollector: View {
                 Picker("阅读内容", selection: $useTranslation) {
                     Text("原文").tag(false); Text("译文").tag(true)
                 }.pickerStyle(.segmented)
-                VStack(spacing: 8) {
+                VStack(spacing: adaptive.visual(8)) {
                     DLsiteSelectableText(text: sourceText)
                         .frame(height: expanded ? expandedReadingHeight : min(100, expandedReadingHeight * 0.55))
-                        .padding(20).frame(maxWidth: .infinity, alignment: .leading)
-                        .background { HomeSettingsCardSurface(radius: 12) }
+                        .padding(adaptive.visual(20)).frame(maxWidth: .infinity, alignment: .leading)
+                        .background { HomeSettingsCardSurface(radius: adaptive.visual(12)) }
                     expansionButton(expanded: expanded, label: expanded ? "收起全文" : "展开全文") { expanded.toggle() }
                         .accessibilityIdentifier("dlsite.reader.open")
-                }.padding(8)
-                    .background { RoundedRectangle(cornerRadius: 24).fill(theme.palette.accent.opacity(0.045)) }
-                    .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(theme.palette.accent.opacity(0.10), lineWidth: 0.5) }
+                }.padding(adaptive.visual(8))
+                    .background { RoundedRectangle(cornerRadius: adaptive.visual(24)).fill(theme.palette.accent.opacity(0.045)) }
+                    .overlay { RoundedRectangle(cornerRadius: adaptive.visual(24)).strokeBorder(theme.palette.accent.opacity(0.10), lineWidth: adaptive.stroke(0.5)) }
 
             }
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                 sectionLabel("采集项目")
                 addMenu()
             ForEach($projects) { $project in
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                     HStack {
                         Text(project.destination == .character ? "角色介绍" : "剧情简介")
-                            .font(.system(size: 16, weight: .semibold)).kerning(0.5)
+                            .font(.system(size: adaptive.text(16, minimum: 15, dynamicScale: bodyScale), weight: .semibold)).kerning(0.5)
                         Spacer()
                         Button("移除") { projects.removeAll { $0.id == project.id } }
-                            .font(.system(size: 13)).buttonStyle(.bordered).buttonBorderShape(.capsule)
-                    }.padding(.horizontal, 20).padding(.vertical, 8)
-                        .background { HomeSettingsCardSurface(radius: 12) }
+                            .font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: footnoteScale))).buttonStyle(.bordered).buttonBorderShape(.capsule)
+                    }.padding(.horizontal, adaptive.visual(20)).padding(.vertical, adaptive.visual(8))
+                        .background { HomeSettingsCardSurface(radius: adaptive.visual(12)) }
                     if project.destination == .character {
-                        HStack(spacing: 8) {
+                        HStack(spacing: adaptive.visual(8)) {
                             TextField("角色姓名", text: Binding(get: { project.characterName ?? "" }, set: {
                                 project.characterName = $0
                                 if roleNames.contains(where: { PickCatalog.normalized($0) == PickCatalog.normalized(project.characterName ?? "") }) {
@@ -83,7 +87,7 @@ struct DLsiteIntroductionCollector: View {
                             .focused(focusedField, equals: .characterName(project.id))
                             if !roleNames.isEmpty {
                                 Button("已有角色") { choosingRoleID = project.id }
-                                    .font(.system(size: 13)).buttonStyle(.bordered).buttonBorderShape(.capsule)
+                                    .font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: footnoteScale))).buttonStyle(.bordered).buttonBorderShape(.capsule)
                                     .background {
                                         ImmediateOptionPopover(isPresented: Binding(get: { choosingRoleID == project.id }, set: { if !$0 { choosingRoleID = nil } }), size: CGSize(width: 160, height: min(CGFloat(roleNames.count) * 44 + 12, 420))) {
                                             CompactOptionPopover(rowCount: roleNames.count) {
@@ -94,14 +98,14 @@ struct DLsiteIntroductionCollector: View {
                                         }
                                     }
                             }
-                        }.padding(20).background { HomeSettingsCardSurface(radius: 12) }
+                        }.padding(adaptive.visual(20)).background { HomeSettingsCardSurface(radius: adaptive.visual(12)) }
                             .id(DLsiteCollectionField.characterName(project.id))
                     }
                     TextEditor(text: Binding(get: { project.editedText ?? "" }, set: { project.editedText = $0 }))
-                        .font(.system(size: 16)).scrollContentBackground(.hidden)
+                        .font(.system(size: adaptive.text(16, minimum: 15, dynamicScale: bodyScale))).scrollContentBackground(.hidden)
                         .focused(focusedField, equals: .body(project.id))
                         .frame(height: expandedProjects.contains(project.id) ? expandedReadingHeight : min(100, expandedReadingHeight * 0.55))
-                        .padding(20).background { HomeSettingsCardSurface(radius: 12) }
+                        .padding(adaptive.visual(20)).background { HomeSettingsCardSurface(radius: adaptive.visual(12)) }
                         .accessibilityLabel("填写或粘贴采集内容")
                         .accessibilityIdentifier("dlsite.project.body." + project.id)
                         .id(DLsiteCollectionField.body(project.id))
@@ -111,9 +115,9 @@ struct DLsiteIntroductionCollector: View {
                     if project.destination == .character {
                         characterCreation($project)
                     }
-                }.font(.system(size: 16)).padding(8)
-                    .background { RoundedRectangle(cornerRadius: 24).fill(theme.palette.accent.opacity(0.045)) }
-                    .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(theme.palette.accent.opacity(0.10), lineWidth: 0.5) }
+                }.font(.system(size: adaptive.text(16, minimum: 15, dynamicScale: bodyScale))).padding(adaptive.visual(8))
+                    .background { RoundedRectangle(cornerRadius: adaptive.visual(24)).fill(theme.palette.accent.opacity(0.045)) }
+                    .overlay { RoundedRectangle(cornerRadius: adaptive.visual(24)).strokeBorder(theme.palette.accent.opacity(0.10), lineWidth: adaptive.stroke(0.5)) }
             }
             }
         }
@@ -124,29 +128,29 @@ struct DLsiteIntroductionCollector: View {
         let existing = roleNames.contains { PickCatalog.normalized($0) == name }
         let ready = !name.isEmpty && !value.collectionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if value.createCharacter == true || (ready && !existing) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                 Toggle("快速创建角色", isOn: Binding(get: { project.wrappedValue.createCharacter == true }, set: {
                     project.wrappedValue.createCharacter = $0
                 })).disabled(!ready || existing)
                 if value.createCharacter == true {
                     cvField(project)
                     Text("保存作品资料时创建，角色图沿用作品封面。")
-                        .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+                        .font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: footnoteScale))).foregroundStyle(theme.palette.secondaryText)
                 }
-            }.padding(20).background { HomeSettingsCardSurface(radius: 12) }
+            }.padding(adaptive.visual(20)).background { HomeSettingsCardSurface(radius: adaptive.visual(12)) }
         }
     }
 
     private func cvField(_ project: Binding<DLsiteDescription.Section>) -> some View {
         let value = project.wrappedValue
         let choices = WorkCV.split((sourceCVs + savedCVs).joined(separator: "、"))
-        return HStack(spacing: 8) {
+        return HStack(spacing: adaptive.visual(8)) {
             TextField("填写 CV（选填）", text: Binding(get: { project.wrappedValue.characterCV ?? "" }, set: {
                 project.wrappedValue.characterCV = $0
             })).autocorrectionDisabled()
                 .focused(focusedField, equals: .cv(value.id))
             Button("已有 CV") { choosingCV = value.id }
-                .font(.system(size: 13)).buttonStyle(.bordered).buttonBorderShape(.capsule)
+                .font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: footnoteScale))).buttonStyle(.bordered).buttonBorderShape(.capsule)
                 .background {
                     ImmediateOptionPopover(isPresented: Binding(get: { choosingCV == value.id }, set: { if !$0 { choosingCV = nil } }),
                                            size: CGSize(width: 200, height: min(CGFloat(max(choices.count, 1)) * 44 + 12, 360))) {
@@ -182,7 +186,7 @@ struct DLsiteIntroductionCollector: View {
     private func addMenu() -> some View {
         Button { choosingAdd = true } label: {
             Text("添加项目")
-                .font(.system(size: 16))
+                .font(.system(size: adaptive.text(16, minimum: 15, dynamicScale: bodyScale)))
                 .foregroundStyle(theme == .day ? Color.white : theme.palette.backgroundBottom)
                 .frame(maxWidth: .infinity).frame(height: 48)
                 .background(theme.palette.accent, in: Capsule())
@@ -201,13 +205,13 @@ struct DLsiteIntroductionCollector: View {
                               characterName: nil, editedText: text, useOriginal: false))
     }
     private func sectionLabel(_ title: String) -> some View {
-        Text(title).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
-            .frame(height: 16, alignment: .leading)
+        Text(title).font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: footnoteScale))).foregroundStyle(theme.palette.secondaryText)
+            .frame(minHeight: 16, alignment: .leading)
     }
     private func expansionButton(expanded: Bool, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                .font(.system(size: 13)).foregroundStyle(theme.palette.primaryText)
+                .font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: footnoteScale))).foregroundStyle(theme.palette.primaryText)
                 .frame(maxWidth: .infinity).frame(height: 44)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(label)

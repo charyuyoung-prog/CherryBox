@@ -4,6 +4,8 @@ import QuickLook
 import UIKit
 
 struct WorkDetailView: View {
+    @Environment(\.appLayout) private var adaptive
+    @AppStorage(WorkNamePrivacy.key) private var hidesWorkNames = false
     @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     let work: Work
     @Environment(\.modelContext) private var modelContext
@@ -11,6 +13,7 @@ struct WorkDetailView: View {
     @Environment(LibraryNavigation.self) private var navigation
     @State private var createdRole: PickEntry?
     @State private var relatedPeople = PreparedPeople()
+    @State private var castCredits = ObservedPreparation([WorkSupportingCast.Credit]())
     @Environment(PlaybackStore.self) private var player
     @Environment(\.showPlayer) private var showPlayer
     @Environment(\.appTheme) private var theme
@@ -81,15 +84,18 @@ struct WorkDetailView: View {
             if let content {
                 let documents = section == .documents ? visibleDocuments(in: content) : []
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(16)) {
                         hero(content)
                         VStack(alignment: .leading, spacing: section == .related ? 16 : 6) {
                             audioControls(documentCount: documents.count)
                             detailContent(content, documents: documents)
                         }
                     }
-                    .padding(.horizontal, 20).padding(.bottom, 24).playbackContentPadding()
+                    .padding(.horizontal, adaptive.visual(20)).padding(.bottom, adaptive.visual(24)).playbackContentPadding()
                     .frame(maxWidth: 750).frame(maxWidth: .infinity)
+                }
+                .prepareObserved(castCredits, input: HomeGreetingCatalog.Snapshot(work)) { [work, overview = content.overview] in
+                    WorkSupportingCast.storyCredits(for: work, overview: overview)
                 }
             } else if let loadError {
                 ContentUnavailableView("未能读取作品", systemImage: "exclamationmark.triangle", description: Text(loadError))
@@ -165,9 +171,7 @@ struct WorkDetailView: View {
                 WorkManualListeningSheet(work: work)
                     .presentationDetents([.medium, .large])
             case .associateFolder:
-                LibraryNavigationStack {
-                    WorkFolderAssociationSheet(work: work) { refresh += 1 }
-                }
+                WorkFolderSelectionSheet(work: work) { refresh += 1 }
             case .panel(let panel):
                 if let content {
                     WorkDetailSheet(work: work, panel: panel, overview: content.overview,
@@ -253,26 +257,37 @@ struct WorkDetailView: View {
     }
 
     private func hero(_ content: WorkPresentation) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let credits = castCredits.value
+        let circles = LibraryWorkInfo.circleNames(in: content.overview)
+        let cvColor = (theme == .day ? PickTagColor.rose : .lavender).ink(for: theme)
+        let circleColor = PickTagColor.blue.ink(for: theme)
+        return WorkDetailExpandableHeader(isExpanded: Binding(
+            get: { navigation.storyHeaderIsExpanded(work.id) },
+            set: { navigation.setStoryHeaderExpanded($0, for: work.id) }
+        )) {
             Button { destination = .panel(.information) } label: {
                 LocalArtwork(url: content.overview.cover)
-                    .aspectRatio(4.0 / 3.0, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-            }.buttonStyle(.plain).accessibilityLabel("打开作品资料")
-            WorkDetailTitle(text: work.presentedTitle(showCode: showWorkCodes), fontSize: 18).workNamePrivacy()
-                .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .leading, spacing: 6) {
-                metadataTags("CV", values: WorkCV.names(overview: content.overview, customCV: work.customCV, customCVAliases: work.customCVAliases), color: theme == .day ? PickTagColor.rose.ink(for: theme) : PickTagColor.lavender.ink(for: theme))
-                metadataTags("社团", values: LibraryWorkInfo.circleNames(in: content.overview), color: PickTagColor.blue.ink(for: theme))
+                    .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(16)))
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("打开作品资料")
+            // 自定义题头布局按封面、标题、CV、社团定位，隐藏标题时保留该位置。
+            VStack(spacing: 0) {
+                if !hidesWorkNames {
+                    WorkDetailTitle(text: work.presentedTitle(showCode: showWorkCodes), fontSize: 16,
+                                    fitsHeaderHeight: true).clipped()
+                }
+            }
+            WorkDetailMetadataTags(title: "CV", values: credits.map(\.name), color: cvColor,
+                                   supportingValues: Set(credits.filter(\.supporting).map(\.name)),
+                                   fitsHeaderHeight: true).clipped()
+            WorkDetailMetadataTags(title: "社团", values: circles, color: circleColor, fitsHeaderHeight: true).clipped()
             if content.missingTrackCount > 0 {
-                Text("\(content.missingTrackCount) 轨媒体缺失").font(.caption).foregroundStyle(theme.palette.secondaryText)
+                Text("\(content.missingTrackCount) 轨媒体缺失")
+                    .font(.caption).foregroundStyle(theme.palette.secondaryText)
             }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(12).appGlass()
-    }
-
-    private func metadataTags(_ title: String, values: [String], color: Color) -> some View {
-        WorkDetailMetadataTags(title: title, values: values, color: color)
+        }
+        .appGlass()
     }
 
     @ViewBuilder private func audio(_ content: WorkPresentation) -> some View {
@@ -281,7 +296,7 @@ struct WorkDetailView: View {
                 Text(work.audioCount == 0 ? "暂无音频" : "暂无显示的音频").font(.subheadline).foregroundStyle(theme.palette.secondaryText)
             }
         } else if groupTracks {
-            VStack(spacing: 12) {
+            VStack(spacing: adaptive.visual(12)) {
                 ForEach(content.groups) { group in
                     WorkDetailCard(title: group.path.isEmpty ? "音频" : group.title, contentSpacing: 6, inset: 12) { tracks(group.tracks) }
                 }
@@ -292,19 +307,23 @@ struct WorkDetailView: View {
     private func tracks(_ tracks: [PresentedTrack]) -> some View {
         LazyVStack(spacing: 0) {
             ForEach(tracks) { track in
-                HStack(alignment: .top, spacing: 4) {
+                HStack(alignment: .top, spacing: adaptive.visual(4)) {
                     Button { play(track) } label: {
                         Image(systemName: player.preparingTrackID == track.id ? "hourglass" : player.currentTrack?.id == track.id && player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 14)).frame(width: 44, height: 44)
+                            .font(.system(size: adaptive.symbol(14))).frame(width: 44, height: 44)
                     }.buttonStyle(.plain).disabled(work.isHidden)
-                        .padding(.horizontal, -6)
+                        .padding(.horizontal, adaptive.visual(-6))
                         .accessibilityLabel("播放或暂停：\(track.title)")
                     trackRow(track)
                     Button { destination = .track(track) } label: {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 15, weight: .medium))
                             .frame(width: 44, height: 44)
+                            .padding(.horizontal, 4)
+                            .padding(.bottom, 4)
+                            .contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                        .padding(.horizontal, -4)
                         .accessibilityLabel("音轨选项：\(track.title)")
                 }
                 if track.id != tracks.last?.id { Divider().overlay(theme.palette.border.opacity(0.4)) }
@@ -320,11 +339,11 @@ struct WorkDetailView: View {
     }
 
     private func trackRow(_ track: PresentedTrack) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: adaptive.visual(6)) {
             Text(track.title).font(.system(size: itemTitleSize, weight: .medium))
                 .lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 6) {
+            HStack(spacing: adaptive.visual(6)) {
                 if !track.isAvailable { Text("媒体缺失") }
                 Text((track.relativePath as NSString).pathExtension.uppercased())
                 Image(systemName: !track.hasSubtitle ? "captions.bubble" : "captions.bubble.fill")
@@ -336,7 +355,7 @@ struct WorkDetailView: View {
             if showContentElements && !track.tags.isEmpty {
                 TrackContentElementsLabel(text: track.tags.joined(separator: "／"))
             }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, adaptive.visual(10))
     }
 
     /// 只在可见、已加入清单且媒体存在的音轨中选择；失效记录回退到首轨。
@@ -361,7 +380,7 @@ struct WorkDetailView: View {
     }
 
     private func audioControls(documentCount: Int) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: adaptive.visual(6)) {
             detailCategories
             if section == .audio, content != nil {
                 RosterControlsRow {
@@ -391,6 +410,7 @@ struct WorkDetailView: View {
                                     }
                                 }
                             }
+                        syncFilesButton
                         Button { destination = .documents } label: { RosterToolIcon(symbol: "pencil", subdued: true) }.accessibilityLabel("编辑文档清单")
                     }
                 }.buttonStyle(.plain)
@@ -403,9 +423,9 @@ struct WorkDetailView: View {
         let durations = visible.groups.flatMap(\.tracks).compactMap(\.duration).filter { $0.isFinite && $0 >= 0 }
         let totalSeconds = durations.reduce(0, +)
         let incomplete = durations.count < visible.trackCount
-        let canShowTotal = !durations.isEmpty && totalSeconds < Double(Int.max) && (!work.usesOpenList || !incomplete)
+        let canShowTotal = !durations.isEmpty && totalSeconds < Double(Int.max)
         let total = canShowTotal ? " · " + WorkPresentation.timeLabel(totalSeconds) + (incomplete ? "+" : "") : ""
-        return HStack(spacing: 6) {
+        return HStack(spacing: adaptive.visual(6)) {
             Text("\(work.usesOpenList ? "OpenList" : "本地") · \(visible.trackCount) 轨\(total)")
                 .fixedSize(horizontal: false, vertical: true)
             Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
@@ -423,13 +443,7 @@ struct WorkDetailView: View {
                 .disabled(start == nil)
                 .accessibilityLabel(start?.resumes == true ? "继续收听" : "从第一首开始播放")
             TrackContentElementsButton(isOn: $showContentElements)
-            Button { Task { await syncCurrentFiles() } } label: {
-                if syncingFiles {
-                    ProgressView().controlSize(.small).frame(width: AppLayout.interactionHeight, height: AppLayout.interactionHeight)
-                } else {
-                    RosterToolIcon(symbol: "arrow.clockwise", subdued: true)
-                }
-            }.accessibilityLabel("同步最新文件").disabled(syncingFiles)
+            syncFilesButton
             Button { showingAudioOptions.toggle() } label: {
                 RosterToolIcon(symbol: showingAudioOptions ? "minus" : "plus", active: showingAudioOptions, subdued: true)
             }
@@ -438,10 +452,20 @@ struct WorkDetailView: View {
         }.buttonStyle(.plain)
     }
 
+    private var syncFilesButton: some View {
+        Button { Task { await syncCurrentFiles() } } label: {
+            if syncingFiles {
+                ProgressView().controlSize(.small).frame(width: AppLayout.interactionHeight, height: AppLayout.interactionHeight)
+            } else {
+                RosterToolIcon(symbol: "arrow.clockwise", subdued: true)
+            }
+        }.accessibilityLabel("同步最新文件").disabled(syncingFiles)
+    }
+
     private var audioOptions: some View {
         VStack(spacing: 0) {
             CompactOptionRow(title: "编辑清单与顺序", symbol: "pencil") { openAudioOption(.order) }
-            CompactOptionRow(title: "加入播放列表", symbol: "music.note.list") { openAudioOption(.playlist) }
+            CompactOptionRow(title: "添加到音轨收藏夹", symbol: "music.note.list") { openAudioOption(.playlist) }
                 .disabled(content?.trackCount == 0 || work.isHidden)
             CompactOptionDivider()
             CompactOptionRow(title: "匹配历史记录", symbol: "arrow.triangle.2.circlepath") { openAudioOption(.rescan) }
@@ -450,7 +474,7 @@ struct WorkDetailView: View {
                 openAudioOption(work.usesOpenList ? .openList : .associateFolder)
             }
         }
-        .padding(6)
+        .padding(adaptive.visual(6))
         .font(.subheadline)
         .buttonStyle(.plain)
         .appGlass()
@@ -724,14 +748,19 @@ struct TrackContentElementsButton: View {
 }
 
 struct TrackContentElementsLabel: View {
+    @Environment(\.appLayout) private var adaptive
     let text: String
+    var dayFill: Color? = nil
+    var nightInk: Color? = nil
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        WorkDetailTitle(text: text, fontSize: 11, serif: false, secondary: true)
-            .padding(.horizontal, 8).padding(.vertical, 4)
+        let defaultFill = theme.palette.accent.opacity(theme == .day ? 0.07 : 0.14)
+        WorkDetailTitle(text: text, fontSize: 11, serif: false, secondary: true,
+                        ink: theme == .night ? nightInk : nil)
+            .padding(.horizontal, adaptive.visual(8)).padding(.vertical, adaptive.visual(4))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.palette.accent.opacity(theme == .day ? 0.07 : 0.14),
-                        in: RoundedRectangle(cornerRadius: 6))
+            .background((theme == .day ? dayFill : nil) ?? defaultFill,
+                        in: RoundedRectangle(cornerRadius: adaptive.visual(6)))
     }
 }

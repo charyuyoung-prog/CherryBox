@@ -22,6 +22,7 @@ private enum RecentPlaybackProgress: String, CaseIterable, Identifiable {
 
 /// 仅从现有收听时间展示近期记录，不创建历史副本、不清除统计。
 struct RecentPlaybackView: View {
+    @Environment(\.appLayout) private var adaptive
     let query: String
     var onPageChange: () -> Void = {}
     @Query(filter: #Predicate<Track> { $0.lastListenedAt != nil }, sort: \Track.lastListenedAt, order: .reverse)
@@ -29,7 +30,8 @@ struct RecentPlaybackView: View {
     @AppStorage(BrowsePageSettings.key) private var itemsPerPage = 12
     @Environment(\.modelContext) private var context
     @Environment(LibraryNavigation.self) private var navigation
-    @Environment(\.appTheme) private var theme
+    @Environment(\.playerSecondaryInk) private var secondaryInk
+    @Environment(\.playerControlAccent) private var controlAccent
     @Environment(\.usesPlayerPanelGlass) private var usesPlayerPanelGlass
     @Environment(PlaybackStore.self) private var player
     @AppStorage("collections.recentSection") private var section: RecentPlaybackSection = .works
@@ -73,34 +75,34 @@ struct RecentPlaybackView: View {
         let trackPage = BrowsePage(visibleTracks, page: currentPage, size: itemsPerPage)
         let pageCount = section == .works ? workPage.count : trackPage.count
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: adaptive.visual(8)) {
                 ForEach(RecentPlaybackSection.allCases) { option in
                     Button { section = option } label: {
                         Text(option.title).font(.subheadline.weight(section == option ? .semibold : .regular))
-                            .foregroundStyle(section == option ? theme.palette.accent : theme.palette.secondaryText)
+                            .foregroundStyle(section == option ? controlAccent : secondaryInk)
                             .frame(maxWidth: .infinity).frame(height: AppLayout.secondaryCategoryHeight)
                             .background {
-                                if section == option { Capsule().fill(theme.palette.accent.opacity(0.12)) }
+                                if section == option { Capsule().fill(controlAccent.opacity(0.12)) }
                             }
                             .frame(minHeight: AppLayout.interactionHeight).contentShape(Rectangle())
                     }.buttonStyle(.plain).frame(maxWidth: .infinity)
                         .accessibilityAddTraits(section == option ? .isSelected : [])
                 }
-            }.padding(.horizontal, 4)
+            }.padding(.horizontal, adaptive.visual(4))
                 .padding(.bottom, AppLayout.browserSecondaryToControlsSpacing)
             RosterControlsRow(enlarged: true) {
                 summary(workCount: visibleWorks.count, trackCount: visibleTracks.count)
             } tools: {
                 recentTools
-            }.padding(.bottom, AppLayout.browserControlsSpacing)
+            }.padding(.bottom, adaptive.browserControlsSpacing)
             if let feedback {
-                Text(feedback).font(.caption).foregroundStyle(theme.palette.accent).padding(.bottom, 6)
+                Text(feedback).font(.caption).foregroundStyle(controlAccent).padding(.bottom, adaptive.visual(6))
             }
             if (section == .works && visibleWorks.isEmpty) || (section == .tracks && visibleTracks.isEmpty) {
                 ContentUnavailableView("没有匹配的播放记录", systemImage: "clock",
                     description: Text("可调整筛选条件，或播放后再查看。"))
             } else {
-                LazyVStack(spacing: AppLayout.listSpacing) {
+                LazyVStack(spacing: adaptive.visual(AppLayout.listSpacing)) {
                     if section == .works {
                         ForEach(workPage.items) { work in
                             CollectionWorkRow(work: work, information: information[work.id],
@@ -173,7 +175,7 @@ struct RecentPlaybackView: View {
         .accessibilityLabel("音轨选项")
         .popover(isPresented: presented, arrowEdge: .top) {
             CompactOptionPopover(rowCount: track.work == nil ? 2 : 3, width: 180) {
-                CompactOptionRow(title: "添加到播放列表", symbol: "music.note.list") {
+                CompactOptionRow(title: "添加到音轨收藏夹", symbol: "music.note.list") {
                     pendingDestinationTrack = track
                     presented.wrappedValue = false
                 }
@@ -207,17 +209,17 @@ struct RecentPlaybackView: View {
     }
 
     private func summary(workCount: Int, trackCount: Int) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: adaptive.visual(4)) {
             Text(section == .works ? "\(workCount) 部作品" : "\(trackCount) 轨")
             Text("·").accessibilityHidden(true)
             Text("最近7天")
             Image(systemName: descending ? "arrow.down" : "arrow.up").font(.caption2)
-        }.font(.caption).foregroundStyle(theme.palette.secondaryText).lineLimit(1)
+        }.font(.caption).foregroundStyle(secondaryInk).lineLimit(1)
             .fixedSize(horizontal: true, vertical: false).modifier(RosterSummaryFrame(enlarged: true))
     }
 
     private var recentTools: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: adaptive.visual(4)) {
             filterMenu
             Button { showingSort.toggle() } label: {
                 RosterToolIcon(symbol: "arrow.up.arrow.down", subdued: true, enlarged: true)

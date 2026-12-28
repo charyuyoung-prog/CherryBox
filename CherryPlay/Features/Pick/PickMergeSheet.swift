@@ -3,6 +3,7 @@ import SwiftData
 
 /// 先选择目标并核对，再一次保存；不按同名或 CV 自动归并。
 struct PickMergeSheet: View {
+    @Environment(\.appLayout) private var adaptive
     let source: PickEntry
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -39,7 +40,7 @@ struct PickMergeSheet: View {
                         .font(.footnote).foregroundStyle(theme.palette.secondaryText)
                 }.listRowBackground(theme.editorSurface)
                 Section {
-                    HStack(spacing: 8) {
+                    HStack(spacing: adaptive.visual(8)) {
                         Image(systemName: "magnifyingglass").foregroundStyle(theme.palette.secondaryText)
                         TextField("搜索角色名或 CV", text: $query)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -54,8 +55,8 @@ struct PickMergeSheet: View {
                     if loading { ProgressView("正在读取人物…") }
                     ForEach(candidates) { entry in
                         Button { targetID = entry.id } label: {
-                            HStack(spacing: 8) {
-                                VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: adaptive.visual(8)) {
+                                VStack(alignment: .leading, spacing: adaptive.visual(4)) {
                                     Text(entry.name).font(.subheadline.weight(.medium))
                                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                                     Text((entry.creditedActors.isEmpty ? "CV 未确定" : "CV · " + entry.creditedActors.joined(separator: "、")) + " · \(entry.workIDs.count) 部作品")
@@ -117,6 +118,7 @@ struct PickMergeSheet: View {
 
 /// 原人物的用户整理记录只读保留，便于归并后核对冲突内容。
 struct PickMergeRecordsView: View {
+    @Environment(\.appLayout) private var adaptive
     let targetID: String
     @Query private var profiles: [PickProfile]
     @Environment(\.appTheme) private var theme
@@ -140,7 +142,7 @@ struct PickMergeRecordsView: View {
                     if !profile.actor.isEmpty { LabeledContent("旧 CV 记录", value: profile.actor) }
                     PickPortrait(cover: nil, silhouette: profile.silhouette, photo: profile.photo,
                                 photoURL: profile.photoURL, builtinAdjustment: profile.builtinAdjustment)
-                        .frame(width: 140, height: 170).clipShape(RoundedRectangle(cornerRadius: 12))
+                        .frame(width: adaptive.visual(140), height: adaptive.visual(170)).clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12)))
                     let tags = profile.tags
                     if !tags.isEmpty { PickTagLayout { ForEach(tags) { PickTagBadge(tag: $0) } } }
                     if !profile.fields.isEmpty {

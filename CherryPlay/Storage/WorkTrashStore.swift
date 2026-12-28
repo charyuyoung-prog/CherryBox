@@ -45,7 +45,7 @@ enum WorkTrashStore {
         let profiles = try context.fetch(FetchDescriptor<PickProfile>()).sorted { $0.catalogID < $1.catalogID }
         let expectedWorks = works.map(PickEntriesCache.WorkState.init)
         let expectedPeople = profiles.map(PickEntriesCache.ProfileState.init)
-        let stories = works.map { PickStoryFoundation.Story(id: $0.id, archive: $0.overviewArchive) }
+        let stories = works.map { PickStoryFoundation.Story(id: $0.id, archive: $0.overviewArchive, supportingCast: $0.supportingCast) }
         let people = profiles.map { profile in
             PickStoryFoundation.Person(id: profile.catalogID, mergedInto: profile.mergedIntoCatalogID,
                 links: Set(profile.linkedWorks.filter { !$0.isDeleted }.map(\.id)), selected: profile.sourceWorkID,

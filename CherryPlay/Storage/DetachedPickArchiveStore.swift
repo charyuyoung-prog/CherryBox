@@ -66,7 +66,7 @@ nonisolated enum DetachedPickArchiveStore {
                 let match = PickCatalog.build([source]).first { PickCatalog.matchesSourceName($0, anchor: originalName, overview: source.overview) }
                 return PickCharacterSource(id: source.id, name: match?.name ?? base.name,
                     actor: match?.actor ?? WorkCV.roleActor("", overview: source.overview, customCV: source.customCV, singleRole: true, customCVAliases: source.customCVAliases),
-                    cover: match != nil ? match?.cover : PickCatalog.portrait(for: originalName, overview: source.overview),
+                    cover: match == nil ? PickCatalog.portrait(for: originalName, overview: source.overview) : match?.cover,
                     fields: match?.fields ?? base.fields, introduction: match?.introduction ?? base.introduction)
             }
             resolved.workIDs = related.map(\.id)
@@ -82,7 +82,8 @@ nonisolated enum DetachedPickArchiveStore {
             return PickCharacterSource(id: source.id, name: match?.name ?? name,
                 actor: assignment.map { WorkRoleCV.actor($0, overview: source.overview, customCV: source.customCV, aliases: source.customCVAliases) }
                     ?? match?.actor ?? WorkCV.roleActor("", overview: source.overview, customCV: source.customCV, singleRole: true, customCVAliases: source.customCVAliases),
-                cover: match != nil ? match?.cover : source.overview.cover, fields: match?.fields ?? [], introduction: match?.introduction ?? "")
+                cover: match == nil ? source.overview.cover : match?.cover,
+                fields: match?.fields ?? [], introduction: match?.introduction ?? "")
         }
         return PickEntry(id: id, name: name, actor: "", circle: "", cover: nil,
             workIDs: related.map(\.id), sources: details)

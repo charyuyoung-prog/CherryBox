@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 浏览页只在内容底部显示同一居中页码；少于两页不占空间。
 struct BrowsePager: View {
+    @Environment(\.appLayout) private var adaptive
     @Binding var page: Int
     let count: Int
     var jump: (() -> Void)? = nil
@@ -10,7 +11,7 @@ struct BrowsePager: View {
     private var current: Int { min(max(1, page), count) }
     var body: some View {
         if count > 1 {
-            HStack(spacing: 12) {
+            HStack(spacing: adaptive.visual(12)) {
                 Button { page = current - 1 } label: {
                     Image(systemName: "chevron.left").frame(width: 44, height: 44)
                 }.disabled(current == 1).accessibilityLabel("上一页")

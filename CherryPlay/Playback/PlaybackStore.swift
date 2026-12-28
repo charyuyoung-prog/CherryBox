@@ -657,12 +657,13 @@ final class PlaybackStore: NSObject {
         updateNowPlaying()
     }
 
-    /// 逐轨改名只更新队列与锁屏文字，不中断播放。
-    func refreshTrackTitle(for record: Track) {
+    /// 更新逐轨资料快照与锁屏文字，不中断播放。
+    func refreshTrackTitle(for record: Track, tags: [String]? = nil) {
         func updated(_ item: PlaybackQueueItem) -> PlaybackQueueItem {
             guard item.id == record.id else { return item }
             return PlaybackQueueItem(track: item.track, title: record.displayTitle,
-                groupTitle: item.groupTitle, cover: item.cover, subtitle: item.subtitle, mediaVersion: item.mediaVersion)
+                groupTitle: item.groupTitle, cover: item.cover, subtitle: item.subtitle,
+                mediaVersion: item.mediaVersion, tags: tags ?? item.tags)
         }
         queue = queue.map(updated)
         laterQueue = laterQueue.map(updated)
@@ -710,7 +711,7 @@ final class PlaybackStore: NSObject {
 
     private func sameDetails(_ first: PlaybackQueueItem, _ second: PlaybackQueueItem) -> Bool {
         first.id == second.id && first.title == second.title && first.groupTitle == second.groupTitle
-            && first.cover == second.cover && first.subtitle == second.subtitle
+            && first.cover == second.cover && first.subtitle == second.subtitle && first.tags == second.tags
     }
 
     /// 从持久音轨重新建立展示信息；缺失文件仍保留待听，点播时再提示失败。
@@ -950,9 +951,14 @@ final class PlaybackStore: NSObject {
                 try install(candidate, track: track, url: url, cover: cover, subtitle: nil,
                     startPlaying: startPlaying, fromBeginning: fromBeginning,
                     mediaVersion: track.work.map { MediaContentChanges.shared.version(for: $0.id) })
-                accepted = true; track.duration = candidate.duration
+                accepted = true
+                let durationChanged = track.duration != candidate.duration
+                if durationChanged { track.duration = candidate.duration }
                 if let newQueue { replaceQueue(newQueue, title: track.work?.displayTitle ?? "当前队列", queueName: queueName) }
                 if startPlaying { savePosition(); removeFromLater(track) }
+                if durationChanged, let work = track.work {
+                    MediaContentChanges.shared.publish(work, kinds: .audio)
+                }
             } catch is CancellationError { }
             catch let failure as URLError where failure.code == .cancelled { }
             catch {
@@ -1329,7 +1335,8 @@ final class PlaybackStore: NSObject {
                   MediaContentChanges.shared.version(for: work.id) == version, WorkVisibility.allows(track) else { return }
             let imageChanged = unverified || previous.artwork != version.artwork
             let subtitlesChanged = unverified || previous.subtitles != version.subtitles
-            let subtitle = presentation.groups.flatMap(\.tracks).first { $0.id == track.id }?.subtitle
+            let presentedTrack = presentation.groups.flatMap(\.tracks).first { $0.id == track.id }
+            let subtitle = presentedTrack?.subtitle
             if imageChanged, let current = currentTrack {
                 currentTrack = PlayingTrack(id: current.id, workID: current.workID, title: current.title,
                     workTitle: current.workTitle, fileURL: current.fileURL, coverURL: presentation.overview.cover)
@@ -1339,7 +1346,8 @@ final class PlaybackStore: NSObject {
                 return PlaybackQueueItem(track: item.track, title: item.title, groupTitle: item.groupTitle,
                     cover: imageChanged ? presentation.overview.cover : item.cover,
                     subtitle: subtitlesChanged && item.id == track.id ? subtitle : item.subtitle,
-                    mediaVersion: item.id == track.id ? version : item.mediaVersion)
+                    mediaVersion: item.id == track.id ? version : item.mediaVersion,
+                    tags: (item.id == track.id ? presentedTrack?.tags : nil) ?? item.tags)
             }
             queue = queue.map(updated); laterQueue = laterQueue.map(updated)
             preparedMediaVersion = version
@@ -1444,11 +1452,19 @@ final class PlaybackStore: NSObject {
               let limit = SRTDocument.CueTiming.milliseconds(duration), end <= limit else {
             throw SRTDocument.EditError.sourceChanged
         }
-        let audio = track.fileURL
-        let destination = audio.deletingPathExtension().appendingPathExtension("srt")
         let data = try await Task.detached(priority: .userInitiated) {
             try SRTDocument.makeSRT(lines: lines, starts: starts, end: end)
         }.value
+        try await saveSubtitleFile(data, for: track, fileExtension: "srt")
+    }
+
+    func saveTranslatedSRT(_ data: Data, for track: PlayingTrack) async throws {
+        try await saveSubtitleFile(data, for: track, fileExtension: "机翻简中.srt")
+    }
+
+    private func saveSubtitleFile(_ data: Data, for track: PlayingTrack, fileExtension: String) async throws {
+        let audio = track.fileURL
+        let destination = audio.deletingPathExtension().appendingPathExtension(fileExtension)
         guard subtitleTimingTrack?.id == track.id, subtitleTimingTrack?.fileURL == audio else {
             throw SRTDocument.EditError.sourceChanged
         }

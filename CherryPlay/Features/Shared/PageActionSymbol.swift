@@ -6,7 +6,7 @@ struct PageActionSymbol: View {
     var nightColor: Color? = nil
     @Environment(\.appTheme) private var theme
 
-    static var font: Font { .system(size: 18, weight: .medium) }
+    @Environment(\.appLayout) private var layout
 
     @ViewBuilder var body: some View {
         if theme == .day {
@@ -19,6 +19,7 @@ struct PageActionSymbol: View {
     }
 
     private var image: some View {
-        Image(systemName: symbol).font(Self.font)
+        Image(systemName: symbol)
+            .font(.system(size: layout.symbol(18), weight: layout.prefersLighterInk ? .regular : .medium))
     }
 }

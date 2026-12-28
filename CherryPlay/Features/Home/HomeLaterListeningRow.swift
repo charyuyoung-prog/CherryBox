@@ -13,6 +13,7 @@ struct HomeLaterListeningRow: View {
     let play: () -> Void
     let remove: () -> Void
     @Environment(\.appTheme) private var theme
+    @Environment(\.appLayout) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var revealed = false
     @State private var translation: CGFloat = 0
@@ -34,11 +35,11 @@ struct HomeLaterListeningRow: View {
             .accessibilityHidden(!revealed)
             .accessibilityLabel("移出稍后再听：\(title)")
 
-            HStack(spacing: 12) {
-                if showsPosition { HomeRankNumber(position: position) }
-                LocalArtwork(url: cover).frame(width: 48, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: 8)).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: metrics.visual(12)) {
+                if showsPosition { HomeRankNumber(position: position, metrics: metrics) }
+                LocalArtwork(url: cover).frame(width: metrics.visual(48), height: metrics.visual(48))
+                    .clipShape(RoundedRectangle(cornerRadius: metrics.visual(8))).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: metrics.visual(5)) {
                     Text(title).workNamePrivacy(applies: hidesTitle).font((showsPosition ? Font.subheadline : .footnote).weight(.medium)).lineLimit(1).truncationMode(.tail)
                     if !subtitle.isEmpty {
                         Text(subtitle).font(.caption).foregroundStyle(theme.palette.secondaryText)
@@ -47,7 +48,7 @@ struct HomeLaterListeningRow: View {
                 }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 actionIcon("play.fill").accessibilityHidden(true)
             }
-            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: max(actionWidth, metrics.visual(60)), alignment: .leading)
             .contentShape(Rectangle())
             .overlay {
                 if allowsInteraction { HomeLaterGestureSurface(
@@ -74,8 +75,8 @@ struct HomeLaterListeningRow: View {
     }
 
     private func actionIcon(_ symbol: String) -> some View {
-        Image(systemName: symbol).font(.caption.weight(.semibold))
-            .foregroundStyle(theme.palette.accent).frame(width: 32, height: 32)
+        Image(systemName: symbol).font(.caption.weight(metrics.prefersLighterInk ? .medium : .semibold))
+            .foregroundStyle(theme.palette.accent).frame(width: metrics.visual(32), height: metrics.visual(32))
             .background(theme.palette.accent.opacity(0.1), in: Circle())
     }
 }

@@ -99,7 +99,6 @@ nonisolated struct ListeningReviewData: Sendable {
         var tracks: [TrackLeader] = []
         var monthlyWorks: [String: [UUID: MonthlyWork]] = [:]
         var firstWorkDays: [UUID: String] = [:]
-        var listenedWorks: Set<UUID> = []
         var cumulativeSecondsByWork: [UUID: Double] = [:]
     }
 
@@ -115,13 +114,11 @@ nonisolated struct ListeningReviewData: Sendable {
             let work = WorkTotal(source, onlyDays: days, includeHistory: includeHistory, comparisonDays: comparisonDays)
             result.tracks = rankTracks(result.tracks + work.trackRanking)
             if includeHistory, work.cumulative.isFinite, work.cumulative > 0 {
-                result.listenedWorks.insert(source.id)
                 result.cumulativeSecondsByWork[source.id] = work.cumulative
             }
             for (day, seconds) in work.days where seconds.isFinite && seconds > 0 {
                 if comparisonDays.contains(day) { result.comparisonSeconds += seconds }
                 if includeHistory {
-                    result.listenedWorks.insert(source.id)
                     if day < (result.firstWorkDays[source.id] ?? "9999") {
                         result.firstWorkDays[source.id] = day
                     }

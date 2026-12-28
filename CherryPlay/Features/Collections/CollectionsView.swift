@@ -5,7 +5,7 @@ import SwiftData
 nonisolated enum CollectionSection: String, CaseIterable, Identifiable {
     case works, tracks, recent
     var id: Self { self }
-    var title: String { switch self { case .works: "收藏夹"; case .recent: "最近播放"; case .tracks: "播放列表" } }
+    var title: String { switch self { case .works: "收藏夹"; case .recent: "最近播放"; case .tracks: "音轨收藏夹" } }
     var symbol: String { switch self { case .works: "folder"; case .recent: "clock"; case .tracks: "music.note.list" } }
 }
 
@@ -13,6 +13,7 @@ struct CollectionsView: View {
     @AppStorage(BrowsePageSettings.key) private var itemsPerPage = 12
     @Environment(\.modelContext) private var context
     @Environment(\.appTheme) private var theme
+    @Environment(\.appLayout) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query private var workLists: [WorkList]
     @Query private var trackCollections: [TrackCollection]
@@ -124,7 +125,7 @@ struct CollectionsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 heading
-                categories.padding(.top, AppLayout.browserRowSpacing)
+                categories.padding(.top, layout.visual(AppLayout.browserRowSpacing))
                 if showingSearch { searchField.padding(.top, 8) }
                 Color.clear.frame(height: 0).id("collectionsTop")
                 ZStack(alignment: .topLeading) {
@@ -135,7 +136,8 @@ struct CollectionsView: View {
                 }
             }
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: kind)
-                .padding(.horizontal, AppLayout.pageHorizontalInset).padding(.top, 16).padding(.bottom, 24)
+                .padding(.horizontal, layout.pageInset)
+                .padding(.top, layout.visual(16)).padding(.bottom, layout.visual(24))
                 .frame(maxWidth: 760).frame(maxWidth: .infinity).playbackContentPadding()
         }
         .onChange(of: currentPage) {
@@ -148,23 +150,23 @@ struct CollectionsView: View {
     private func sectionContent(proxy: ScrollViewProxy, folders: [Folder], ordered: [Folder], page: BrowsePage<Folder>) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if kind == .recent {
-                RecentPlaybackView(query: query, onPageChange: { proxy.scrollTo("collectionsTop", anchor: .top) }).padding(.top, AppLayout.browserSecondarySpacing)
+                RecentPlaybackView(query: query, onPageChange: { proxy.scrollTo("collectionsTop", anchor: .top) }).padding(.top, layout.browserSecondarySpacing)
             } else {
-                controls(count: ordered.count, hasFolders: !folders.isEmpty).padding(.vertical, AppLayout.browserControlsSpacing)
+                controls(count: ordered.count, hasFolders: !folders.isEmpty).padding(.vertical, layout.browserControlsSpacing)
                 if folders.isEmpty {
                     ContentUnavailableView("还没有\(kind.title)", systemImage: kind.symbol,
                         description: Text("点击右上角 ＋，新建我的\(kind.title)。"))
                 } else if ordered.isEmpty {
                     ContentUnavailableView.search(text: query)
                 } else if mode == .list {
-                    LazyVStack(spacing: AppLayout.workListSpacing) {
+                    LazyVStack(spacing: layout.visual(AppLayout.workListSpacing)) {
                         ForEach(page.items) { folder in
                             folderLink(folder)
                         }
                     }
                 } else {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top),
-                                             count: mode == .compact ? 3 : 2), alignment: .leading, spacing: 16) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: layout.visual(12), alignment: .top),
+                                             count: mode == .compact ? 3 : 2), alignment: .leading, spacing: layout.visual(16)) {
                         ForEach(page.items) { folderLink($0) }
                     }
                 }
@@ -229,11 +231,11 @@ struct CollectionsView: View {
     }
 
     private var categories: some View {
-        primaryCategories.padding(4).homeGlass(radius: 28, showsFlowers: false)
+        primaryCategories.padding(4).homeGlass(radius: layout.visual(28), showsFlowers: false)
     }
 
     private var primaryCategories: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: layout.visual(4)) {
             ForEach(CollectionSection.allCases) { option in
                 let label = option == .works ? "作品" : (option == .tracks ? "音轨" : option.title)
                 Button {
@@ -270,7 +272,7 @@ struct CollectionsView: View {
     private var searchPrompt: String {
         switch kind {
         case .works: "搜索收藏夹、作品或音轨名等"
-        case .tracks: "搜索播放列表、作品或音轨名等"
+        case .tracks: "搜索音轨收藏夹、作品或音轨名等"
         case .recent: "搜索作品名、人物、CV、社团或音轨名"
         }
     }
@@ -286,7 +288,7 @@ struct CollectionsView: View {
     }
 
     private func folderSummary(count: Int) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: layout.visual(4)) {
             Text("\(count) 个")
             Text("·").accessibilityHidden(true)
             Text(sort == .frequent ? listeningPeriod.sortTitle : sort.title)
@@ -297,17 +299,17 @@ struct CollectionsView: View {
     }
 
     private func folderTools(hasFolders: Bool) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: layout.visual(4)) {
             if sort == .random {
                 Button { randomSeedText = String(UInt64.random(in: 0...UInt64.max)) } label: {
-                    RosterToolIcon(symbol: "shuffle", subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
+                    RosterToolIcon(symbol: "shuffle", subdued: true, enlarged: true, hitWidth: layout.browserToolHitWidth)
                 }
                 .accessibilityLabel("随机换一批")
             }
-            Button { showingManagement = true } label: { RosterToolIcon(symbol: "checklist", subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth) }
+            Button { showingManagement = true } label: { RosterToolIcon(symbol: "checklist", subdued: true, enlarged: true, hitWidth: layout.browserToolHitWidth) }
                 .disabled(!hasFolders).accessibilityLabel("管理\(kind.title)")
             Button { descending.toggle() } label: {
-                RosterToolIcon(symbol: descending ? "arrow.down" : "arrow.up", subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
+                RosterToolIcon(symbol: descending ? "arrow.down" : "arrow.up", subdued: true, enlarged: true, hitWidth: layout.browserToolHitWidth)
             }.disabled(sort == .custom || sort == .random)
                 .opacity(sort == .random ? 0.4 : 1)
                 .accessibilityLabel(descending ? "当前降序，切换升序" : "当前升序，切换降序")
@@ -331,7 +333,7 @@ struct CollectionsView: View {
             Group {
                 if mode == .list {
                     LibraryListCard(cover: folderCovers[folder.id]) {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: layout.visual(4)) {
                             Text(folder.name).font(.system(.subheadline, design: .serif).weight(.semibold))
                                 .foregroundStyle(theme.palette.primaryText).lineLimit(2).truncationMode(.tail)
                                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)

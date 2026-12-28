@@ -9,6 +9,7 @@ $(SRCROOT)/CherryPlay/Features/Cloud/OpenListBrowserView.swift
 $(SRCROOT)/CherryPlay/Features/Cloud/OpenListConnectionView.swift
 $(SRCROOT)/CherryPlay/Features/Cloud/OpenListWorkLinkSheet.swift
 $(SRCROOT)/CherryPlay/Features/Cloud/OpenListWorkSyncSheet.swift
+$(SRCROOT)/CherryPlay/Features/Cloud/OpenListZIPView.swift
 $(SRCROOT)/CherryPlay/Features/Collections
 $(SRCROOT)/CherryPlay/Features/Collections/CollectionPresentation.swift
 $(SRCROOT)/CherryPlay/Features/Collections/CollectionReviewText.swift
@@ -66,6 +67,7 @@ $(SRCROOT)/CherryPlay/Features/Library/LibrarySeparatedCard.swift
 $(SRCROOT)/CherryPlay/Features/Library/LibraryView.swift
 $(SRCROOT)/CherryPlay/Features/Library/LocalArtwork.swift
 $(SRCROOT)/CherryPlay/Features/Library/RosterCharacterCard.swift
+$(SRCROOT)/CherryPlay/Features/Library/StoryFavoriteButton.swift
 $(SRCROOT)/CherryPlay/Features/Library/TrackMetadataEditor.swift
 $(SRCROOT)/CherryPlay/Features/Library/WorkAddToListSheet.swift
 $(SRCROOT)/CherryPlay/Features/Library/WorkAdditionView.swift
@@ -90,8 +92,11 @@ $(SRCROOT)/CherryPlay/Features/Library/WorkManualListeningSheet.swift
 $(SRCROOT)/CherryPlay/Features/Library/WorkMediaFileModules.swift
 $(SRCROOT)/CherryPlay/Features/Library/WorkMediaFileTypography.swift
 $(SRCROOT)/CherryPlay/Features/Library/WorkMetadataMergeSheet.swift
+$(SRCROOT)/CherryPlay/Features/Library/WorkMetadataReviewSheet.swift
 $(SRCROOT)/CherryPlay/Features/Library/WorkResourcesSheet.swift
 $(SRCROOT)/CherryPlay/Features/Library/WorkRoleCVEditor.swift
+$(SRCROOT)/CherryPlay/Features/Library/WorkSeriesEditor.swift
+$(SRCROOT)/CherryPlay/Features/Library/WorkSeriesRelatedView.swift
 $(SRCROOT)/CherryPlay/Features/Library/WorkTitleEditor.swift
 $(SRCROOT)/CherryPlay/Features/Library/WorkTrackOptionsSheet.swift
 $(SRCROOT)/CherryPlay/Features/Library/WorkTrackOrderEditor.swift
@@ -117,6 +122,8 @@ $(SRCROOT)/CherryPlay/Features/Player/FullScreenSubtitles.swift
 $(SRCROOT)/CherryPlay/Features/Player/PlaybackQueueView.swift
 $(SRCROOT)/CherryPlay/Features/Player/PlaybackTimeEntry.swift
 $(SRCROOT)/CherryPlay/Features/Player/PlayerArtworkEditor.swift
+$(SRCROOT)/CherryPlay/Features/Player/PlayerEffectOverlay.swift
+$(SRCROOT)/CherryPlay/Features/Player/PlayerRecommendations.swift
 $(SRCROOT)/CherryPlay/Features/Player/PlayerRotationButton.swift
 $(SRCROOT)/CherryPlay/Features/Player/PlayerView.swift
 $(SRCROOT)/CherryPlay/Features/Player/SleepTimerMenu.swift
@@ -135,6 +142,7 @@ $(SRCROOT)/CherryPlay/Features/Settings/HomeHeaderSettingsView.swift
 $(SRCROOT)/CherryPlay/Features/Settings/HomeModuleSettingsView.swift
 $(SRCROOT)/CherryPlay/Features/Settings/InventoryFileReviewSheet.swift
 $(SRCROOT)/CherryPlay/Features/Settings/LibraryBackupView.swift
+$(SRCROOT)/CherryPlay/Features/Settings/LibraryIndexView.swift
 $(SRCROOT)/CherryPlay/Features/Settings/LibraryInventoryView.swift
 $(SRCROOT)/CherryPlay/Features/Settings/LibraryResetView.swift
 $(SRCROOT)/CherryPlay/Features/Settings/LightBackupRestorePreview.swift
@@ -166,6 +174,7 @@ $(SRCROOT)/CherryPlay/Features/Statistics
 $(SRCROOT)/CherryPlay/Features/Statistics/ListeningCheckInCalendar.swift
 $(SRCROOT)/CherryPlay/Features/Statistics/ListeningReviewCharts.swift
 $(SRCROOT)/CherryPlay/Features/Statistics/ListeningStatisticsView.swift
+$(SRCROOT)/CherryPlay/Features/Statistics/PurchaseListeningView.swift
 $(SRCROOT)/CherryPlay/Features/Statistics/PurchaseRankingView.swift
 $(SRCROOT)/CherryPlay/Features/Statistics/PurchaseReviewCharts.swift
 $(SRCROOT)/CherryPlay/Features/Statistics/PurchaseSummaryCards.swift

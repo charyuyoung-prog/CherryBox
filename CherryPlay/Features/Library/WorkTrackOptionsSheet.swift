@@ -3,6 +3,7 @@ import SwiftData
 
 /// 音轨操作固定在半弹窗中，完整名称可滚动阅读。
 struct WorkTrackOptionsSheet: View {
+    @Environment(\.appLayout) private var adaptive
     let work: Work
     let track: PresentedTrack
     let presentation: WorkPresentation?
@@ -21,42 +22,46 @@ struct WorkTrackOptionsSheet: View {
     var body: some View {
         LibraryNavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: adaptive.visual(16)) {
                     Text(track.title).font(.subheadline.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .background(theme.editorSurface,
-                                    in: RoundedRectangle(cornerRadius: 20))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, adaptive.visual(12))
+                        .background(PlayerSheetBackground.rowFill(for: theme),
+                                    in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
                     VStack(spacing: 0) {
                         Button { editingMetadata = true } label: {
                             option("编辑曲目信息", symbol: "pencil")
                         }.disabled(record == nil || presentation == nil)
-                        Divider()
+                        optionDivider
                         Button(action: addLater) {
                             option(record?.laterPosition == nil ? "添加到稍后再听" : "已在稍后再听中",
                                    symbol: record?.laterPosition == nil ? "bookmark" : "checkmark")
                         }.disabled(!canAdd || record?.laterPosition != nil || presentation == nil)
-                        Divider()
+                        optionDivider
                         Button { choosingPlaylist = true } label: {
-                            option("添加到播放列表", symbol: "music.note.list")
+                            option("添加到音轨收藏夹", symbol: "music.note.list")
                         }.disabled(!canAdd)
-                    }.padding(.horizontal, 14)
-                        .background(theme.editorSurface,
-                                    in: RoundedRectangle(cornerRadius: 20))
-                }.padding(16)
+                    }
+                        .background(PlayerSheetBackground.rowFill(for: theme),
+                                    in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
+                }
+                .padding(.horizontal, adaptive.pageInset)
+                .padding(.vertical, 12)
                     .onGeometryChange(for: CGFloat.self) { proxy in
                         proxy.size.height
                     } action: { height in
                         contentHeight = ceil(height)
                     }
-            }.background { AppAtmosphere() }
+            }
+                .modifier(PlayerSheetBackground())
                 .foregroundStyle(theme.palette.primaryText)
                 .styledNavigationTitle("音轨选项")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button { dismiss() } label: {
-                            PageActionSymbol(symbol: "xmark").frame(width: 44, height: 44)
+                            PageActionSymbol(symbol: "xmark")
                         }.accessibilityLabel("关闭音轨选项")
                     }
                 }
@@ -82,12 +87,21 @@ struct WorkTrackOptionsSheet: View {
             .presentationDetents([.height(max(220, contentHeight + 56))])
     }
 
+    private var optionDivider: some View {
+        Rectangle().fill(theme.palette.border).frame(height: 1)
+            .padding(.horizontal, adaptive.visual(12))
+    }
+
     private func option(_ title: String, symbol: String) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: adaptive.visual(12)) {
             Image(systemName: symbol).frame(width: 24).accessibilityHidden(true)
             Text(title).font(.subheadline)
             Spacer(minLength: 0)
-        }.frame(minHeight: 52).contentShape(Rectangle())
+        }
+        .frame(minHeight: AppLayout.interactionHeight)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 
     private func addLater() {

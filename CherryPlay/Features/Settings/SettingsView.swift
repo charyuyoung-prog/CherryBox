@@ -3,10 +3,12 @@ import SwiftData
 import UIKit
 
 struct SettingsView: View {
+    @Environment(\.appLayout) private var adaptive
     private enum Page: String, CaseIterable {
         case appearance = "外观与隐私"
         case playback = "播放与统计"
         case library = "资料管理"
+        case tools = "拓展"
     }
 
     @State private var page: Page = .appearance
@@ -16,6 +18,7 @@ struct SettingsView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.modelContext) private var modelContext
     @Environment(PlaybackStore.self) private var player
+    @AppStorage(PurchaseListeningView.visibilityKey) private var showsPurchaseListening = false
     @AppStorage(ContentView.floatingToolsKey) private var showsFloatingTools = false
     @AppStorage(PlaybackStore.resumePlaybackKey) private var resumePlayback = true
     @AppStorage(PlaybackStore.speakerProtectionKey) private var muteDeviceSpeaker = true
@@ -26,6 +29,7 @@ struct SettingsView: View {
     @State private var expandedPlayerDefault: PlayerDefaultField?
     @AppStorage(BrowsePageSettings.key) private var itemsPerPage = 12
     @AppStorage(PurchaseUnit.storageKey) private var purchaseUnitCode = PurchaseUnit.points.code
+    @AppStorage(ListeningThresholds.workMinutesKey) private var workListeningMinutes = ListeningThresholds.defaultWorkMinutes
     @AppStorage(ReviewExclusions.purchaseKey) private var hiddenPurchases = ""
     @AppStorage(ReviewExclusions.listeningKey) private var hiddenListening = ""
     @FocusState private var editingPurchaseUnit: Bool
@@ -44,7 +48,10 @@ struct SettingsView: View {
     @ScaledMetric(relativeTo: .footnote) private var headingToSectionSpacing = 16.0
     @ScaledMetric(relativeTo: .body) private var settingRowHeight = 52.0
     @ScaledMetric(relativeTo: .body) private var settingIconWidth = 18.0
-    @ScaledMetric(relativeTo: .body) private var appearanceControlWidth = 156.0
+    @ScaledMetric(relativeTo: .body) private var scaledControlWidth: CGFloat = 156
+    private var appearanceControlWidth: CGFloat {
+        max(3 * AppLayout.interactionHeight, adaptive.visual(scaledControlWidth))
+    }
     @ScaledMetric(relativeTo: .footnote) private var cardToCardSpacing = 48.0
     @ScaledMetric(relativeTo: .footnote) private var captionHeight = 16.0
     @ScaledMetric(relativeTo: .footnote) private var captionToCardSpacing = 8.0
@@ -79,8 +86,8 @@ struct SettingsView: View {
                     .scrollIndicators(.hidden)
                 }
             }
-            .padding(.horizontal, AppLayout.pageHorizontalInset)
-            .padding(.top, HomeSectionMetrics.spacing)
+            .padding(.horizontal, adaptive.pageInset)
+            .padding(.top, adaptive.visual(HomeSectionMetrics.spacing))
             .frame(maxWidth: 640, alignment: .leading)
             .frame(maxWidth: .infinity)
 
@@ -97,22 +104,24 @@ struct SettingsView: View {
                         workSettings
                         storageSettings
                         Text(versionLabel)
-                            .font(.system(size: 16))
+                            .appFormFont(.body)
                             .foregroundStyle(theme.palette.secondaryText)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, adaptive.visual(8))
+                    case .tools:
+                        toolboxSettings
                     }
                 }
                 .playbackContentPadding()
-                .padding(.horizontal, AppLayout.pageHorizontalInset)
-                .padding(.top, headingToSectionSpacing)
-                .padding(.bottom, AppLayout.pageHorizontalInset)
+                .padding(.horizontal, adaptive.pageInset)
+                .padding(.top, adaptive.visual(headingToSectionSpacing))
+                .padding(.bottom, adaptive.pageInset)
                 .frame(maxWidth: 640, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             .id(page)
         }
-        .font(.system(size: 16, weight: .regular))
+        .appFormFont(.body)
         .buttonStyle(.plain)
         .foregroundStyle(theme.palette.primaryText)
         .tint(theme.palette.accent)
@@ -129,33 +138,47 @@ struct SettingsView: View {
         }
     }
 
+    private var toolboxSettings: some View {
+        settingsSection("", symbol: "") {
+            Toggle(isOn: $showsPurchaseListening) {
+                settingsLabel("显示 More 页面", symbol: "chart.pie")
+            }
+            .frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(settingRowHeight)))
+            .toggleStyle(SettingsCompactToggleStyle())
+            Divider()
+            NavigationLink(value: LibraryRoute.libraryIndex) {
+                settingsRow("索引与批量管理", symbol: "list.bullet.rectangle")
+            }
+        }
+    }
+
     private var appearanceSettings: some View {
         settingsSection("外观与显示", symbol: "paintpalette") {
-            HStack(spacing: 8) {
+            HStack(spacing: adaptive.visual(8)) {
                 settingsLabel("外观", symbol: "circle.lefthalf.filled").fixedSize()
                 Spacer(minLength: 8)
                 appearancePicker
             }
-            .frame(minHeight: settingRowHeight)
+            .frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(settingRowHeight)))
             Divider()
-            HStack(spacing: 8) {
+            HStack(spacing: adaptive.visual(8)) {
                 settingsLabel("列表数量", symbol: "square.grid.2x2")
                 Spacer(minLength: 8)
                 pageSizePicker
             }
-            .frame(minHeight: settingRowHeight)
+            .frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(settingRowHeight)))
             Divider()
-            HStack(spacing: 8) {
+            HStack(spacing: adaptive.visual(8)) {
                 settingsLabel("作品标题", symbol: "number")
                 Spacer(minLength: 8)
                 workTitlePicker
             }
-            .frame(minHeight: settingRowHeight)
+            .frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(settingRowHeight)))
             .accessibilityHint("没有 RJ 或 BJ 编号的作品继续显示原来的标题。")
             Divider()
             Toggle(isOn: $showsFloatingTools) {
                 settingsLabel("樱桃悬浮球", symbol: "settings.cherries")
-            }.frame(minHeight: settingRowHeight)
+            }.frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(settingRowHeight)))
                 .toggleStyle(SettingsCompactToggleStyle())
             Divider()
             NavigationLink { HomeModuleSettingsView().toolbar(.visible, for: .navigationBar) } label: {
@@ -168,22 +191,22 @@ struct SettingsView: View {
         settingsSection("隐私保护", symbol: "lock.shield") {
             Toggle(isOn: $muteDeviceSpeaker) {
                 settingsLabel("设备扬声器静音保护", symbol: "speaker.slash")
-            }.frame(minHeight: settingRowHeight)
+            }.frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(settingRowHeight)))
             .toggleStyle(SettingsCompactToggleStyle())
             Divider()
             Toggle(isOn: $lockScreenArtworkPrivacy) {
                 settingsLabel("锁屏保护", symbol: "cat")
-            }.frame(minHeight: settingRowHeight)
+            }.frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(settingRowHeight)))
             .toggleStyle(SettingsCompactToggleStyle())
             Divider()
             Toggle(isOn: $hideWorkNames) { settingsLabel("隐藏作品名", symbol: "textformat") }
-                .frame(minHeight: settingRowHeight).toggleStyle(SettingsCompactToggleStyle())
+                .frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(settingRowHeight))).toggleStyle(SettingsCompactToggleStyle())
                 .accessibilityIdentifier("privacy.hideWorkNames")
             Divider()
             Toggle(isOn: $hideShelfArtwork) {
                 settingsLabel("隐藏封面", symbol: "lock")
             }
-            .frame(minHeight: settingRowHeight)
+            .frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(settingRowHeight)))
             .toggleStyle(SettingsCompactToggleStyle())
             .accessibilityHint("开启后按所选模式遮挡书架及播放器等应用内图片。")
             Divider()
@@ -204,22 +227,14 @@ struct SettingsView: View {
         settingsSection("播放与字幕", symbol: "play.circle") {
             Button { player.stopPlayback() } label: {
                 settingsLabel("停止播放", symbol: "stop.circle")
-                    .frame(maxWidth: .infinity, minHeight: settingRowHeight, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: max(AppLayout.interactionHeight, adaptive.visual(settingRowHeight)), alignment: .leading)
                     .contentShape(Rectangle())
             }.disabled(player.currentTrack == nil)
             Divider()
             Toggle(isOn: $resumePlayback) {
                 settingsLabel("默认继续播放", symbol: "play.circle")
-            }.frame(minHeight: settingRowHeight)
+            }.frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(settingRowHeight)))
             .toggleStyle(SettingsCompactToggleStyle())
-            Divider()
-            Toggle(isOn: Binding(
-                get: { player.simplifiesSubtitles },
-                set: { player.setSimplifiesSubtitles($0) }
-            )) {
-                settingsLabel("字幕显示为简体", symbol: "captions.bubble")
-            }.frame(minHeight: settingRowHeight)
-                .toggleStyle(SettingsCompactToggleStyle())
             Divider()
             playerDefaultOptions
         }
@@ -235,6 +250,8 @@ struct SettingsView: View {
             }
             Divider()
             purchaseUnitField
+            Divider()
+            workListeningThreshold
             Divider()
             NavigationLink {
                 ReviewStartDatesSettings().toolbar(.visible, for: .navigationBar)
@@ -262,7 +279,7 @@ struct SettingsView: View {
             })) {
                 settingsLabel("默认过滤纯档案", symbol: "waveform")
             }
-            .frame(minHeight: settingRowHeight)
+            .frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(settingRowHeight)))
             .toggleStyle(SettingsCompactToggleStyle())
             .accessibilityHint("开启后，花名册默认隐藏既没有本地文件、也没有 OpenList 关联的纯档案作品；收藏夹仍正常显示。")
             Divider()
@@ -317,7 +334,7 @@ struct SettingsView: View {
     private func settingsSection<Content: View>(_ title: String, symbol: String, @ViewBuilder content: () -> Content) -> some View {
         SettingsSection(title, symbol: symbol,
                         titleFont: .system(size: 13, weight: .regular), titleSpacing: captionToCardSpacing, contentInset: 20,
-                        showsTitleSymbol: false, contentVerticalInset: 0, titleHorizontalInset: 0, titleMinHeight: captionHeight, radius: 12, content: content)
+                        showsTitleSymbol: false, contentVerticalInset: 0, titleHorizontalInset: 0, titleMinHeight: captionHeight, radius: AppLayout.compactModuleRadius, content: content)
     }
 
     private var heading: some View {
@@ -415,7 +432,7 @@ struct SettingsView: View {
     private func settingsDisclosure(_ title: String, symbol: String, value: String,
                                     expanded: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: adaptive.visual(8)) {
                 settingsLabel(title, symbol: symbol)
                 Spacer(minLength: 8)
                 Text(value).font(.subheadline).foregroundStyle(theme.palette.accent)
@@ -423,7 +440,7 @@ struct SettingsView: View {
                     .font(.caption.weight(.semibold)).foregroundStyle(theme.palette.secondaryText)
                     .accessibilityHidden(true)
             }
-            .frame(minHeight: settingRowHeight)
+            .frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(settingRowHeight)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -441,7 +458,7 @@ struct SettingsView: View {
             .font(.subheadline)
             .foregroundStyle(selected ? theme.palette.accent : theme.palette.primaryText)
             .padding(.leading, settingIconWidth + 12)
-            .padding(.trailing, 4)
+            .padding(.trailing, adaptive.visual(4))
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -449,8 +466,42 @@ struct SettingsView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private var workListeningThreshold: some View {
+        let minutes = ListeningThresholds(workMinutes: workListeningMinutes).workMinutes
+        let range = ListeningThresholds.workMinutesRange
+        return HStack(spacing: 0) {
+            settingsLabel("作品已听门槛", symbol: "headphones")
+            Spacer(minLength: 4)
+            workThresholdButton("minus", label: "减少门槛", value: minutes - 1)
+                .disabled(minutes == range.lowerBound)
+            Text(minutes == 0 ? "关闭" : "\(minutes) 分钟")
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(theme.palette.secondaryText)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("当前门槛")
+                .accessibilityValue(minutes == 0 ? "关闭" : "\(minutes) 分钟")
+            workThresholdButton("plus", label: "增加门槛", value: minutes + 1)
+                .disabled(minutes == range.upperBound)
+        }
+        .frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(settingRowHeight)))
+    }
+
+    private func workThresholdButton(_ symbol: String, label: String, value: Int) -> some View {
+        Button {
+            workListeningMinutes = value
+        } label: {
+            Image(systemName: symbol)
+                .font(.subheadline.weight(.medium))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(label)
+    }
+
     private var purchaseUnitField: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: adaptive.visual(8)) {
             settingsLabel("消费统计单位", symbol: "chart.bar")
                 .accessibilityHidden(true)
             Spacer(minLength: 8)
@@ -464,7 +515,7 @@ struct SettingsView: View {
                 .onSubmit { editingPurchaseUnit = false }
                 .font(.subheadline)
                 .foregroundStyle(theme.palette.secondaryText)
-                .frame(width: 72)
+                .frame(width: adaptive.visual(72))
                 .frame(minHeight: 44)
                 .accessibilityLabel("消费统计单位")
                 .accessibilityHint("留空时使用点数。")
@@ -474,7 +525,7 @@ struct SettingsView: View {
                 .accessibilityHidden(true)
                 .onTapGesture { editingPurchaseUnit = true }
         }
-        .frame(minHeight: settingRowHeight)
+        .frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(settingRowHeight)))
     }
 
     private func reviewExclusionRow(_ title: String, review: String, symbol: String, saved: Binding<String>) -> some View {
@@ -487,14 +538,14 @@ struct SettingsView: View {
     }
 
     private func settingsRow(_ title: String, symbol: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: adaptive.visual(8)) {
             settingsLabel(title, symbol: symbol)
             Spacer(minLength: 8)
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold)).foregroundStyle(theme.palette.secondaryText)
                 .accessibilityHidden(true)
         }
-        .frame(minHeight: settingRowHeight)
+        .frame(minHeight: max(AppLayout.interactionHeight, adaptive.visual(settingRowHeight)))
         .contentShape(Rectangle())
     }
 
@@ -506,6 +557,7 @@ struct SettingsView: View {
 
 /// 设定与帮助共用的分组标题、卡片与行尺寸，不管理偏好数据。
 struct SettingsSection<Content: View>: View {
+    @Environment(\.appLayout) private var adaptive
     let title: String
     let symbol: String
     let content: Content
@@ -536,7 +588,7 @@ struct SettingsSection<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: titleSpacing) {
+        VStack(alignment: .leading, spacing: adaptive.visual(titleSpacing)) {
             if !title.isEmpty {
                 Group {
                     if showsTitleSymbol {
@@ -551,20 +603,20 @@ struct SettingsSection<Content: View>: View {
                     }
                 }
                 .frame(minHeight: titleMinHeight, alignment: .leading)
-                .padding(.horizontal, titleHorizontalInset)
+                .padding(.horizontal, adaptive.visual(titleHorizontalInset))
             }
             VStack(alignment: .leading, spacing: 0) {
                 content
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, contentInset)
-            .padding(.vertical, contentVerticalInset)
+            .padding(.horizontal, adaptive.visual(contentInset))
+            .padding(.vertical, adaptive.visual(contentVerticalInset))
             .background {
                 if solid {
-                    RoundedRectangle(cornerRadius: 16).fill(theme.editorSurface)
+                    RoundedRectangle(cornerRadius: adaptive.visual(16)).fill(theme.editorSurface)
                 }
             }
-            .modifier(SettingsSectionGlass(solid: solid, radius: radius))
+            .modifier(SettingsSectionGlass(solid: solid, radius: adaptive.visual(radius)))
         }
     }
 }
@@ -579,6 +631,7 @@ private struct SettingsSectionGlass: ViewModifier {
 
 /// 固定图标列，让不同 SF Symbol 后的文字保持同一起点。
 struct SettingsIconLabel: View {
+    @Environment(\.appLayout) private var adaptive
     let title: String
     let symbol: String
     let spacing: CGFloat
@@ -599,7 +652,7 @@ struct SettingsIconLabel: View {
     }
 
     var body: some View {
-        HStack(spacing: spacing) {
+        HStack(spacing: adaptive.visual(spacing)) {
             Group {
                 if let iconSize {
                     SettingsSymbol(symbol: symbol, size: iconSize, weight: iconWeight)
@@ -607,7 +660,7 @@ struct SettingsIconLabel: View {
                     Image(systemName: symbol)
                 }
             }
-            .frame(width: columnWidth ?? iconWidth, alignment: iconAlignment)
+            .frame(width: adaptive.visual(columnWidth ?? iconWidth), alignment: iconAlignment)
             .accessibilityHidden(true)
             Text(title).fixedSize(horizontal: false, vertical: true)
         }
@@ -616,6 +669,7 @@ struct SettingsIconLabel: View {
 
 /// 设定相关页面共用图标规范：等比画布、单色及明确字重。
 struct SettingsSymbol: View {
+    @Environment(\.appLayout) private var adaptive
     let symbol: String
     let size: CGFloat
     var weight: Font.Weight = .medium
@@ -625,13 +679,13 @@ struct SettingsSymbol: View {
             if symbol == "settings.cherries" {
                 SettingsCherriesShape()
                     .stroke(style: StrokeStyle(lineWidth: size / 11, lineCap: .round, lineJoin: .round))
-                    .frame(width: size, height: size)
+                    .frame(width: adaptive.symbol(size), height: adaptive.symbol(size))
             } else {
                 Image(systemName: symbol)
                     .resizable().scaledToFit()
-                    .font(.system(size: size, weight: weight))
+                    .font(.system(size: adaptive.symbol(size), weight: weight))
                     .symbolRenderingMode(.monochrome)
-                    .frame(width: size, height: size)
+                    .frame(width: adaptive.symbol(size), height: adaptive.symbol(size))
             }
         }
     }
@@ -639,6 +693,7 @@ struct SettingsSymbol: View {
 
 /// 沿用花名册／收藏夹的主题色胶囊选中样式，保持设定页原有尺寸和字号。
 struct SettingsSegmentedControl<Value: Hashable>: View {
+    @Environment(\.appLayout) private var adaptive
     @Binding var selection: Value
     let values: [Value]
     let title: (Value) -> String
@@ -649,14 +704,14 @@ struct SettingsSegmentedControl<Value: Hashable>: View {
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: adaptive.visual(4)) {
             ForEach(values, id: \.self) { option in
                 Button { selection = option } label: {
                     Group {
                         if let symbol { Image(systemName: symbol(option)) }
                         else { Text(title(option)) }
                     }
-                        .font(.system(size: fontSize, weight: .regular))
+                        .font(.system(size: adaptive.text(fontSize, minimum: 12), weight: .regular))
                         .foregroundStyle(selection == option ? theme.palette.surface : theme.palette.secondaryText)
                         .frame(maxWidth: .infinity, minHeight: 28)
                         .background {
@@ -667,14 +722,15 @@ struct SettingsSegmentedControl<Value: Hashable>: View {
                                     .shadow(color: theme.palette.surface.opacity(0.18), radius: 5, y: 2)
                             }
                         }
-                        .contentShape(Capsule())
+                        .frame(minHeight: adaptive.visualScale < 1 ? AppLayout.interactionHeight : nil)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(label)，\(accessibilityTitle(option))")
                 .accessibilityAddTraits(selection == option ? .isSelected : [])
             }
         }
-        .padding(2)
+        .padding(adaptive.visual(2))
         .background {
             Capsule().fill(Color(uiColor: .tertiarySystemFill))
         }
@@ -810,6 +866,7 @@ private struct ReviewStartDatesSettings: View {
 
 
 struct ToolboxRepoTemplates: View {
+    @Environment(\.appLayout) private var adaptive
     @Environment(\.appTheme) private var theme
     @Environment(\.playbackContentClearance) private var bottomClearance
 
@@ -822,7 +879,7 @@ struct ToolboxRepoTemplates: View {
                         Divider().overlay(theme.palette.border.opacity(0.4))
                     }
                     NavigationLink(value: LibraryRoute.repoEditor(format)) {
-                        HStack(spacing: 12) {
+                        HStack(spacing: adaptive.visual(12)) {
                             Image(systemName: format.icon)
                                 .foregroundStyle(theme.palette.accent)
                                 .frame(width: 24)
@@ -839,10 +896,10 @@ struct ToolboxRepoTemplates: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(HomeSectionMetrics.spacing)
+            .padding(adaptive.visual(HomeSectionMetrics.spacing))
             .homeGlass()
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
+            .padding(.horizontal, adaptive.visual(20))
+            .padding(.top, adaptive.visual(12))
         }
         .safeAreaPadding(.bottom, bottomClearance)
         .background { HomeAtmosphere() }

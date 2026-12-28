@@ -4,12 +4,51 @@ import UIKit
 
 /// 题头价值来自已筛选关注展示值；月度支出独立读取购入档案。
 struct DLsiteWatchConsumptionCard: View {
+    @Environment(\.appLayout) private var adaptive
     @Binding var period: DLsiteWatchView.Period
     @Binding var mode: DLsiteWatchView.OverviewMode
     var totalValue = 0
     var totalCount = 0
     var missingPrices = 0
     var totalChange: Int?
+    @Environment(\.appTheme) private var theme
+    @Environment(\.purchaseUnit) private var unit
+    @State private var showingSettings = false
+    var body: some View {
+        VStack(spacing: adaptive.visual(12)) {
+            VStack(alignment: .leading, spacing: adaptive.visual(8)) {
+                Text("总价值").font(.subheadline).foregroundStyle(theme.palette.secondaryText)
+                    .padding(.trailing, 44)
+                HStack(alignment: .firstTextBaseline, spacing: adaptive.visual(8)) {
+                    Text(totalValue.formatted()).font(.system(size: 34, weight: .semibold, design: .rounded))
+                        .foregroundStyle(theme.palette.accent).lineLimit(1).minimumScaleFactor(0.6)
+                    Text(unit.code).font(.footnote).foregroundStyle(theme.palette.secondaryText)
+                    Spacer(minLength: 0)
+                    Text("\(totalCount) 部").font(.subheadline)
+                }
+                if let totalChange {
+                    Text(totalChange == 0 ? "＝ 较上次刷新持平" : (totalChange > 0 ? "↑ 上升 ¥" : "↓ 下降 ¥") + "\(abs(totalChange)) · 较上次刷新")
+                        .font(.caption).foregroundStyle(theme.palette.secondaryText)
+                }
+                if missingPrices > 0 { Text("\(missingPrices) 部暂无价格").font(.caption2).foregroundStyle(theme.palette.secondaryText) }
+            }.padding(.horizontal, adaptive.visual(20)).padding(.vertical, adaptive.visual(16)).homeGlass(showsFlowers: false)
+                .overlay(alignment: .topTrailing) {
+                    Button { showingSettings = true } label: { RosterToolIcon(symbol: "gearshape", subdued: true) }
+                        .buttonStyle(.plain).accessibilityLabel("题头与预算设置")
+                        .padding(.trailing, adaptive.visual(8)).padding(.top, adaptive.visual(4))
+                }
+            DLsiteMonthlyBudgetRow(showingSettings: $showingSettings)
+        }
+    }
+}
+
+/// The wishlist and purchase ledger share the same monthly budget and spending.
+struct DLsiteMonthlyBudgetRow: View {
+    @Binding var showingSettings: Bool
+    var showsAverage: Binding<Bool>?
+    var showsCompletion: Binding<Bool>?
+    var combinesMetrics = false
+    @Environment(\.appLayout) private var adaptive
     @Query(filter: #Predicate<Work> { !$0.isHidden && $0.trashedAt == nil }, sort: \Work.importedAt) private var works: [Work]
     @AppStorage(ReviewExclusions.purchaseKey) private var excluded = ""
     @AppStorage("dlsiteWatch.showsBudget") private var showsMonthly = true
@@ -29,7 +68,6 @@ struct DLsiteWatchConsumptionCard: View {
     @State private var carriedBudget: Decimal = 0
     @State private var monthlySpending: [String: PurchaseDaySummary] = [:]
     @State private var manualSpending: Decimal?
-    @State private var showingSettings = false
     @State private var showingMonths = false
     @State private var error: String?
     private struct Inputs: Hashable {
@@ -46,31 +84,10 @@ struct DLsiteWatchConsumptionCard: View {
     private var monthTitle: String { selectedDate.formatted(.dateTime.month().locale(Locale(identifier: "zh_CN"))) }
     private var usage: DLsiteWatchBudgetValues.Usage? { DLsiteWatchBudgetValues.usage(spending: spending, budget: budget) }
     var body: some View {
-        VStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("总价值").font(.subheadline).foregroundStyle(theme.palette.secondaryText)
-                    .padding(.trailing, 44)
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(totalValue.formatted()).font(.system(size: 34, weight: .semibold, design: .rounded))
-                        .foregroundStyle(theme.palette.accent).lineLimit(1).minimumScaleFactor(0.6)
-                    Text(unit.code).font(.footnote).foregroundStyle(theme.palette.secondaryText)
-                    Spacer(minLength: 0)
-                    Text("\(totalCount) 部").font(.subheadline)
-                }
-                if let totalChange {
-                    Text(totalChange == 0 ? "＝ 较上次刷新持平" : (totalChange > 0 ? "↑ 上升 ¥" : "↓ 下降 ¥") + "\(abs(totalChange)) · 较上次刷新")
-                        .font(.caption).foregroundStyle(theme.palette.secondaryText)
-                }
-                if missingPrices > 0 { Text("\(missingPrices) 部暂无价格").font(.caption2).foregroundStyle(theme.palette.secondaryText) }
-            }.padding(.horizontal, 20).padding(.vertical, 16).homeGlass(showsFlowers: false)
-                .overlay(alignment: .topTrailing) {
-                    Button { showingSettings = true } label: { RosterToolIcon(symbol: "gearshape", subdued: true) }
-                        .buttonStyle(.plain).accessibilityLabel("题头与预算设置")
-                        .padding(.trailing, 8).padding(.top, 4)
-                }
+        VStack {
             if showsMonthly {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: adaptive.visual(12)) {
+                    HStack(alignment: .center, spacing: combinesMetrics ? 0 : adaptive.visual(12)) {
                         if let budget, budgetEnabled {
                             Button { showingMonths.toggle() } label: {
                                 VStack(spacing: 0) {
@@ -78,23 +95,33 @@ struct DLsiteWatchConsumptionCard: View {
                                         Circle().strokeBorder(theme.palette.accent.opacity(0.12), lineWidth: 8)
                                         Circle().trim(from: 0, to: usage?.fraction ?? 0)
                                             .stroke(theme.palette.accent, style: StrokeStyle(lineWidth: 8, lineCap: .round))
-                                            .rotationEffect(.degrees(-90)).padding(4)
-                                        VStack(spacing: 2) {
+                                            .rotationEffect(.degrees(-90)).padding(adaptive.visual(4))
+                                        VStack(spacing: adaptive.visual(2)) {
                                             Text(monthTitle).font(.system(size: budgetLabelSize)).foregroundStyle(theme.palette.secondaryText)
                                             Text(usage.map { _ in
                                             budget == 0 ? (spending == 0 ? "0%" : "超额") : (NSDecimalNumber(decimal: (spending ?? 0) / budget).doubleValue).formatted(.percent.precision(.fractionLength(0)))
                                             } ?? "—").font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.6)
                                         }
                                     }.frame(width: budgetRowHeight, height: budgetRowHeight)
-                                }.frame(maxWidth: .infinity).padding(.horizontal, 10).padding(.vertical, 16)
-                            }.buttonStyle(.plain).homeGlass(showsFlowers: false)
-                                .popover(isPresented: $showingMonths, attachmentAnchor: .point(.bottom), arrowEdge: .top) { monthOptions }
+                                }.frame(maxWidth: .infinity).padding(.horizontal, adaptive.visual(10)).padding(.vertical, adaptive.visual(16))
+                            }.buttonStyle(.plain)
+                                .background { if !combinesMetrics { Color.clear.homeGlass(showsFlowers: false) } }
+                                .compactOptionPopoverAnchor(isPresented: $showingMonths) { monthOptions }
                                 .accessibilityLabel(monthTitle + "预算使用比例，点击切换月份")
-                            metric("支出", value: spending).homeGlass(showsFlowers: false)
-                            metric((usage?.remaining ?? 0) < 0 ? "超出额度" : "剩余", value: usage.map { abs($0.remaining) }, accent: true).homeGlass(showsFlowers: false)
+                            if combinesMetrics { metricDivider }
+                            metric("支出", value: spending)
+                                .background { if !combinesMetrics { Color.clear.homeGlass(showsFlowers: false) } }
+                            if combinesMetrics { metricDivider }
+                            metric((usage?.remaining ?? 0) < 0 ? "超出额度" : "剩余", value: usage.map { abs($0.remaining) }, accent: true)
+                                .background { if !combinesMetrics { Color.clear.homeGlass(showsFlowers: false) } }
                         } else {
                             Button { showingMonths.toggle() } label: { metric(monthTitle + "支出", value: spending) }.buttonStyle(.plain).homeGlass(showsFlowers: false)
-                                .popover(isPresented: $showingMonths, attachmentAnchor: .point(.bottom), arrowEdge: .top) { monthOptions }
+                                .compactOptionPopoverAnchor(isPresented: $showingMonths) { monthOptions }
+                        }
+                    }
+                    .background {
+                        if combinesMetrics, budgetEnabled, budget != nil {
+                            Color.clear.homeGlass(showsFlowers: false)
                         }
                     }
                     if budgetEnabled && carriedBudget > 0 {
@@ -117,7 +144,7 @@ struct DLsiteWatchConsumptionCard: View {
         .onChange(of: scene) { if scene == .active { clock = Date() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in clock = Date() }
         .sheet(isPresented: $showingSettings, onDismiss: { readBudget() }) {
-            DLsiteWatchBudgetSettings(showsMonthly: $showsMonthly, showsBudget: $budgetEnabled, carrySince: $carrySince, date: selectedDate, currentDate: clock, unit: unit.code)
+            DLsiteWatchBudgetSettings(showsMonthly: $showsMonthly, showsBudget: $budgetEnabled, carrySince: $carrySince, date: selectedDate, currentDate: clock, unit: unit.code, showsAverage: showsAverage, showsCompletion: showsCompletion)
         }
         .alert("预算读取失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) { Button("好", role: .cancel) {} } message: { Text(error ?? "") }
     }
@@ -130,13 +157,20 @@ struct DLsiteWatchConsumptionCard: View {
             }
         }
     }
+    private var metricDivider: some View {
+        Rectangle()
+            .fill(theme.palette.secondaryText.opacity(0.23))
+            .frame(width: 1, height: budgetRowHeight)
+            .accessibilityHidden(true)
+    }
+
     private func metric(_ title: String, value: Decimal?, accent: Bool = false) -> some View {
-        VStack(spacing: 4) {
+        VStack(spacing: adaptive.visual(4)) {
             Text(value.map { unit.money($0) } ?? "—").font(.system(size: budgetValueSize, weight: .medium, design: .rounded))
                 .foregroundStyle(accent ? theme.palette.accent : theme.palette.primaryText)
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
             Text(title).font(.system(size: budgetLabelSize)).foregroundStyle(theme.palette.secondaryText).lineLimit(1)
-        }.frame(maxWidth: .infinity).frame(height: budgetRowHeight).padding(.horizontal, 10).padding(.vertical, 16)
+        }.frame(maxWidth: .infinity).frame(height: budgetRowHeight).padding(.horizontal, adaptive.visual(10)).padding(.vertical, adaptive.visual(16))
     }
     @MainActor private func readBudget() {
         do {
@@ -158,7 +192,9 @@ struct DLsiteWatchConsumptionCard: View {
         let now = clock
         let unitCode = unit.code
         let worker = Task.detached { () -> ([PurchaseDaySummary], Int, [String: PurchaseDaySummary]) in
-            let values = result.sources.map { PurchaseRecord(id: $0.id, overview: $0.overview, customCV: $0.customCV, customCVAliases: $0.customCVAliases, preparedInformation: result.information[$0.id]) }
+            let values = result.sources.map {
+                PurchaseRecord(id: $0.id, overview: $0.overview, source: $0, preparedInformation: result.information[$0.id])
+            }
             let totals = PurchaseStatistics.dailyTotals(values)
             let summaries = (0...2).map { offset in
                 let date = ListeningHistory.calendar.date(byAdding: .month, value: -offset, to: now) ?? now

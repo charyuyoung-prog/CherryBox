@@ -12,6 +12,7 @@ actor HomeGreetingCatalog {
         let cv: String?
         let aliases: Data?
         let roleCVs: Data?
+        let cast: Data?
         @MainActor static func unique(_ works: [Work]) -> [Self] {
             var seen = Set<UUID>()
             return works.filter { seen.insert($0.id).inserted }.map(Self.init)
@@ -20,7 +21,7 @@ actor HomeGreetingCatalog {
             mediaRevision = MediaContentChanges.shared.version(for: work.id).summary
             id = work.id; directory = work.mediaDirectory; archive = work.overviewArchive
             importedAt = work.importedAt; cv = work.customCV
-            aliases = work.customCVAliases; roleCVs = work.customRoleCVs
+            aliases = work.customCVAliases; roleCVs = work.customRoleCVs; cast = work.supportingCast
         }
     }
     nonisolated struct Result: Sendable {
@@ -105,7 +106,7 @@ actor HomeGreetingCatalog {
                existing.snapshot.directory == snapshot.directory,
                existing.snapshot.importedAt == snapshot.importedAt,
                existing.snapshot.cv == snapshot.cv, existing.snapshot.aliases == snapshot.aliases,
-               existing.snapshot.roleCVs == snapshot.roleCVs {
+               existing.snapshot.roleCVs == snapshot.roleCVs, existing.snapshot.cast == snapshot.cast {
                 let source = existing.source
                 next[snapshot.id] = CachedSource(snapshot: snapshot, summary: summary, source: source, unreadable: existing.unreadable, information: existing.information, version: existing.version, lastUsed: clock)
                 sources.append(source); reused += 1
@@ -131,7 +132,7 @@ actor HomeGreetingCatalog {
             }
             if failed { unreadableIDs.insert(snapshot.id) }
             let source = PickSource(id: snapshot.id, overview: overview, importedAt: snapshot.importedAt,
-                                    customCV: snapshot.cv, customCVAliases: snapshot.aliases, customRoleCVs: snapshot.roleCVs)
+                                    customCV: snapshot.cv, customCVAliases: snapshot.aliases, customRoleCVs: snapshot.roleCVs, supportingCast: snapshot.cast)
             sourceVersion &+= 1
             next[snapshot.id] = CachedSource(snapshot: snapshot, summary: summary, source: source, unreadable: failed,
                                             version: sourceVersion, lastUsed: clock)
@@ -160,7 +161,7 @@ actor HomeGreetingCatalog {
                 guard var cached = next[snapshot.id] else { continue }
                 if cached.information == nil {
                     cached.information = LibraryWorkInfo(overview: cached.source.overview,
-                        customCV: cached.source.customCV, customCVAliases: cached.source.customCVAliases)
+                        customCV: cached.source.customCV, customCVAliases: cached.source.customCVAliases, source: cached.source)
                     next[snapshot.id] = cached
                     builtInformation += 1
                 }
@@ -173,7 +174,8 @@ actor HomeGreetingCatalog {
             $0.value.lastUsed == $1.value.lastUsed ? $0.key.uuidString < $1.key.uuidString : $0.value.lastUsed > $1.value.lastUsed
         }
         for (id, entry) in history {
-            let bytes = (entry.snapshot.archive?.count ?? 0) + (entry.snapshot.aliases?.count ?? 0) + (entry.snapshot.roleCVs?.count ?? 0)
+            let castBytes = (entry.snapshot.cast?.count ?? 0) + (entry.snapshot.roleCVs?.count ?? 0)
+            let bytes = (entry.snapshot.archive?.count ?? 0) + (entry.snapshot.aliases?.count ?? 0) + castBytes
             guard retained < Self.historyLimit, bytes <= Self.historyByteLimit - retainedBytes else { continue }
             next[id] = entry; retained += 1; retainedBytes += bytes
         }

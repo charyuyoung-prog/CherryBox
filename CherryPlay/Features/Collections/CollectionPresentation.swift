@@ -4,6 +4,7 @@ import UIKit
 
 /// 收藏夹与播放列表共用的题头，封面和资料明确分区。
 struct CollectionDetailHeader: View {
+    @Environment(\.appLayout) private var adaptive
     let title: String
     let detail: String
     let cover: URL?
@@ -12,32 +13,32 @@ struct CollectionDetailHeader: View {
     @ScaledMetric(relativeTo: .subheadline) private var coverWidth: CGFloat = 120
 
     var body: some View {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: adaptive.visual(10)) {
                 Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(theme.palette.accent)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .padding(.horizontal, adaptive.visual(10)).padding(.vertical, adaptive.visual(5))
                     .background(theme == .day ? Color.white.opacity(0.74) : theme.palette.accent.opacity(0.12), in: Capsule())
-                    .overlay { Capsule().strokeBorder(theme.palette.accent.opacity(0.18), lineWidth: 0.5) }
+                    .overlay { Capsule().strokeBorder(theme.palette.accent.opacity(0.18), lineWidth: adaptive.stroke(0.5)) }
                     .accessibilityAddTraits(.isHeader)
                 WorkDetailTitle(text: detail, fontSize: 15, serif: false, secondary: true,
                                 lineLimit: 3)
                     .frame(height: ceil(UIFont.systemFont(ofSize: descriptionFontSize).lineHeight * 3), alignment: .topLeading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
+                    .padding(adaptive.visual(16))
                     .background {
-                        let shape = RoundedRectangle(cornerRadius: 16)
+                        let shape = RoundedRectangle(cornerRadius: adaptive.visual(16))
                         shape.fill(.ultraThinMaterial)
                         shape.fill(theme == .day ? theme.palette.surface.opacity(0.62)
                                    : Color(red: 0.32, green: 0.31, blue: 0.43).opacity(0.85))
                         shape.fill(LinearGradient(colors: [.white.opacity(theme == .day ? 0.10 : 0.06), .clear],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(16)))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 16).strokeBorder(
+                        RoundedRectangle(cornerRadius: adaptive.visual(16)).strokeBorder(
                             LinearGradient(colors: [.white.opacity(0.25), .white.opacity(0.04)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.5)
+                                           startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: adaptive.stroke(0.5))
                     }
                     .accessibilityHidden(detail.isEmpty)
             }
@@ -46,46 +47,48 @@ struct CollectionDetailHeader: View {
             .background(alignment: .leading) {
                 GeometryReader { geometry in
                     LocalArtwork(url: cover).frame(width: coverWidth, height: geometry.size.height)
-                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(16)))
                         .accessibilityHidden(true)
                 }
             }
-        .padding(12)
+        .padding(adaptive.visual(12))
         .background { CollectionHeaderTint() }
-        .clipShape(RoundedRectangle(cornerRadius: 24))
+        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(24)))
         .shadow(color: .black.opacity(theme == .day ? 0.08 : 0.18), radius: 10, y: 4)
         .overlay {
-            RoundedRectangle(cornerRadius: 24).strokeBorder(theme.palette.accent.opacity(theme == .day ? 0.22 : 0.35), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: adaptive.visual(24)).strokeBorder(theme.palette.accent.opacity(theme == .day ? 0.22 : 0.35), lineWidth: adaptive.stroke(0.5))
         }
     }
 }
 
 struct CollectionPlaybackActions: View {
+    @Environment(\.appLayout) private var adaptive
     let play: () -> Void
     let shuffle: () -> Void
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: adaptive.visual(6)) {
             Button(action: play) {
                 Label("播放", systemImage: "play.fill")
-                    .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 46)
+                    .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: max(AppLayout.interactionHeight, adaptive.visual(46)))
                     .foregroundStyle(theme.palette.surface)
                     .background(LinearGradient(colors: [theme.palette.accent.opacity(0.85), theme.palette.accent],
                                                startPoint: .topLeading, endPoint: .bottomTrailing),
-                                in: RoundedRectangle(cornerRadius: 16))
+                                in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
             }
             Button(action: shuffle) {
                 Label("随机播放", systemImage: "shuffle")
-                    .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 46)
+                    .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: max(AppLayout.interactionHeight, adaptive.visual(46)))
                     .foregroundStyle(theme.palette.primaryText)
-                    .homeGlass(radius: 16, showsFlowers: false)
+                    .homeGlass(radius: adaptive.visual(16), showsFlowers: false)
             }
         }.buttonStyle(.plain)
     }
 }
 
 struct CollectionWorkRow: View {
+    @Environment(\.appLayout) private var adaptive
     @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     let work: Work
     let information: LibraryWorkInfo?
@@ -104,7 +107,7 @@ struct CollectionWorkRow: View {
         CollectionMediaCard(cover: information?.cover, trackID: trackID, play: play,
                             showsPlayButton: showsPlayButton, growsWithContent: !review.isEmpty || sortDetail != nil) {
             if let onOpen, let onPlaybackOptions {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: adaptive.visual(6)) {
                     workHeading
                         .collectionWorkPress(open: onOpen, options: onPlaybackOptions)
                         .accessibilityAddTraits(.isButton)
@@ -125,7 +128,7 @@ struct CollectionWorkRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 NavigationLink(value: LibraryRoute.work(work.id)) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(6)) {
                         workHeading
                         if !review.isEmpty {
                             CollectionReviewText(text: review, expanded: $reviewExpanded, overflows: $reviewOverflows)
@@ -139,7 +142,7 @@ struct CollectionWorkRow: View {
         }
         .overlay(alignment: .leading) {
             if let onOpen, let onPlaybackOptions {
-                Color.clear.frame(width: 88).frame(maxHeight: .infinity)
+                Color.clear.frame(width: adaptive.visual(88)).frame(maxHeight: .infinity)
                     .collectionWorkPress(open: onOpen, options: onPlaybackOptions)
                     .accessibilityHidden(true)
             }
@@ -147,7 +150,7 @@ struct CollectionWorkRow: View {
     }
 
     private var workHeading: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: adaptive.visual(6)) {
             Text(work.presentedTitle(showCode: showWorkCodes)).workNamePrivacy()
                 .font(.system(.caption, design: .serif).weight(.semibold))
                 .foregroundStyle(theme.palette.primaryText).lineLimit(2)
@@ -270,6 +273,7 @@ nonisolated enum CollectionMemberSort: String, Identifiable {
 
 /// 成员排序与正倒序分开，收听统计排序仍只放在总览。
 struct CollectionMemberControls: View {
+    @Environment(\.appLayout) private var adaptive
     let count: String
     let options: [CollectionMemberSort]
     @Binding var sort: CollectionMemberSort
@@ -297,7 +301,7 @@ struct CollectionMemberControls: View {
                     showingSort.toggle()
                 }
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: adaptive.visual(4)) {
                     Text(count + " · " + optionTitle(sort))
                     Image(systemName: "chevron.down").font(.caption2)
                 }.font(.caption).foregroundStyle(theme.palette.secondaryText)
@@ -310,17 +314,17 @@ struct CollectionMemberControls: View {
             }
             .accessibilityLabel("成员排序：\(optionTitle(sort))")
         } tools: {
-            HStack(spacing: 4) {
+            HStack(spacing: adaptive.visual(4)) {
                 if let openDateFilter {
                     Button(action: openDateFilter) {
                         RosterToolIcon(symbol: "calendar", active: dateRange.isActive, subdued: true,
-                                       enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
+                                       enlarged: true, hitWidth: adaptive.browserToolHitWidth)
                     }.buttonStyle(.plain).accessibilityLabel("日期筛选").accessibilityValue(dateRange.title)
                 }
                 if let showReviews {
                     Button { showReviews.wrappedValue.toggle() } label: {
                         RosterToolIcon(symbol: showReviews.wrappedValue ? "quote.bubble.fill" : "quote.bubble",
-                                       active: showReviews.wrappedValue, subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
+                                       active: showReviews.wrappedValue, subdued: true, enlarged: true, hitWidth: adaptive.browserToolHitWidth)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("短评")
@@ -328,20 +332,20 @@ struct CollectionMemberControls: View {
                     .accessibilityHint("轻点切换短评显示")
                 }
                 if let showContentElements {
-                    TrackContentElementsButton(isOn: showContentElements, enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
+                    TrackContentElementsButton(isOn: showContentElements, enlarged: true, hitWidth: adaptive.browserToolHitWidth)
                 }
                 if sort == .random {
-                    Button(action: reshuffle) { RosterToolIcon(symbol: "shuffle", subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth) }
+                    Button(action: reshuffle) { RosterToolIcon(symbol: "shuffle", subdued: true, enlarged: true, hitWidth: adaptive.browserToolHitWidth) }
                         .buttonStyle(.plain).accessibilityLabel("随机换一批")
                 }
                 if let manageMembers {
                     Button(action: manageMembers) {
                         RosterToolIcon(symbol: "checklist", subdued: true, enlarged: true,
-                                       hitWidth: AppLayout.browserToolHitWidth)
+                                       hitWidth: adaptive.browserToolHitWidth)
                     }.buttonStyle(.plain).disabled(!canManageMembers).accessibilityLabel("快速管理")
                 }
                 Button { descending.toggle() } label: {
-                    RosterToolIcon(symbol: descending ? "arrow.down" : "arrow.up", subdued: true, enlarged: true, hitWidth: AppLayout.browserToolHitWidth)
+                    RosterToolIcon(symbol: descending ? "arrow.down" : "arrow.up", subdued: true, enlarged: true, hitWidth: adaptive.browserToolHitWidth)
                 }.buttonStyle(.plain).disabled(sort == .listOrder || sort == .random)
                     .opacity(sort == .random ? 0.4 : 1)
                     .accessibilityLabel(descending ? "切换升序" : "切换降序")
@@ -382,6 +386,7 @@ struct CollectionMemberControls: View {
 
 /// 紧凑作品与音轨卡，封面贴边渐隐，播放和文字操作分开。
 struct CollectionMediaCard<Content: View>: View {
+    @Environment(\.appLayout) private var adaptive
     let cover: URL?
     let trackID: UUID?
     let play: () -> Void
@@ -391,13 +396,13 @@ struct CollectionMediaCard<Content: View>: View {
     @ScaledMetric(relativeTo: .caption) private var cardHeight: CGFloat = 88
 
     var body: some View {
-        HStack(spacing: 6) { content() }
-            .padding(.leading, 100).padding(.trailing, 12).padding(.vertical, 8)
+        HStack(spacing: adaptive.visual(6)) { content() }
+            .padding(.leading, adaptive.visual(100)).padding(.trailing, adaptive.visual(12)).padding(.vertical, adaptive.visual(8))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(minHeight: cardHeight, maxHeight: growsWithContent ? nil : cardHeight)
+            .frame(minHeight: adaptive.visual(cardHeight), maxHeight: growsWithContent || adaptive.visualScale < 1 ? nil : cardHeight)
             .background {
                 GeometryReader { geometry in
-                    LocalArtwork(url: cover).frame(width: 108, height: geometry.size.height)
+                    LocalArtwork(url: cover).frame(width: adaptive.visual(108), height: geometry.size.height)
                         .mask {
                             LinearGradient(stops: [
                                 .init(color: .white, location: 0),
@@ -406,11 +411,11 @@ struct CollectionMediaCard<Content: View>: View {
                                 .init(color: .clear, location: 0.90),
                                 .init(color: .clear, location: 1)
                             ], startPoint: .leading, endPoint: .trailing)
-                        }.offset(x: -4).accessibilityHidden(true)
+                        }.offset(x: -adaptive.visual(4)).accessibilityHidden(true)
                 }
             }
-            .homeGlass(radius: 22, showsFlowers: false)
-            .clipShape(RoundedRectangle(cornerRadius: 22))
+            .homeGlass(radius: adaptive.visual(22), showsFlowers: false)
+            .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(22)))
             .overlay(alignment: .leading) {
                 if showsPlayButton {
                     CollectionPlayButton(trackID: trackID, play: play, expandsHitArea: true)
@@ -421,6 +426,7 @@ struct CollectionMediaCard<Content: View>: View {
 
 /// 各种展示方式共用原有播放按钮，切换布局不减少播放操作。
 struct CollectionPlayButton: View {
+    @Environment(\.appLayout) private var adaptive
     let trackID: UUID?
     let play: () -> Void
     var expandsHitArea = false
@@ -431,9 +437,9 @@ struct CollectionPlayButton: View {
             || (workID != nil && player.currentTrack?.workID == workID))
         Button { if playing && workID == nil { player.pause() } else { play() } } label: {
             Image(systemName: playing ? "pause.fill" : "play.fill")
-                .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 30, height: 30).background(.black.opacity(0.4), in: Circle())
-                .frame(width: expandsHitArea ? 76 : (workID != nil ? 44 : nil), height: workID != nil ? 44 : nil)
+                .font(.system(size: adaptive.symbol(14), weight: .semibold)).foregroundStyle(.white)
+                .frame(width: adaptive.visual(30), height: adaptive.visual(30)).background(.black.opacity(0.4), in: Circle())
+                .frame(width: expandsHitArea ? adaptive.visual(76) : (workID != nil || adaptive.visualScale < 1 ? 44 : nil), height: workID != nil || adaptive.visualScale < 1 ? 44 : nil)
                 .frame(maxHeight: expandsHitArea ? .infinity : nil).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(playing ? "暂停" : "播放")
     }
@@ -451,6 +457,7 @@ struct CollectionHeaderTint: View {
 }
 
 struct CollectionWorkLabel: View {
+    @Environment(\.appLayout) private var adaptive
     let title: String
     let cover: URL?
     var actors = ""
@@ -458,10 +465,10 @@ struct CollectionWorkLabel: View {
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        HStack(spacing: 6) {
-            LocalArtwork(url: cover).frame(width: 56, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: adaptive.visual(6)) {
+            LocalArtwork(url: cover).frame(width: adaptive.visual(56), height: adaptive.visual(56))
+                .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12))).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: adaptive.visual(6)) {
                 Text(title).workNamePrivacy()
                     .font(.system(titleStyle, design: .serif).weight(.semibold))
                     .foregroundStyle(theme.palette.primaryText).lineLimit(2)
@@ -517,7 +524,7 @@ extension Array {
             let archive = WorkMetadataArchive.read(work.overviewArchive)
             let overview = archive?.applying(to: WorkOverview()) ?? WorkOverview()
             let names = WorkIntroduction.characters(from: work.customCharacters ?? overview.characters).map(\.name)
-            let voices = WorkCV.names(overview: overview, customCV: work.customCV, customCVAliases: work.customCVAliases)
+            let voices = WorkSupportingCast.leadingNames(for: WorkRoleCVStore.source(for: work, overview: overview))
             let fields = [work.displayTitle(fallback: archive?.importFallbackTitle ?? ""), LibraryWorkInfo.circleNames(in: overview).joined(separator: "\n")] + names + voices
             let members = wholeWorks.contains(work.id) ? work.tracks : (selectedTracks[work.id] ?? [])
             var trackNames: [String] = []
@@ -538,6 +545,7 @@ extension Array {
 }
 
 struct CollectionSearchField: View {
+    @Environment(\.appLayout) private var adaptive
     let prompt: String
     @Binding var query: String
     var focus: FocusState<Bool>.Binding
@@ -546,10 +554,12 @@ struct CollectionSearchField: View {
         HStack {
             TextField(prompt, text: $query)
                 .focused(focus).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .submitLabel(.done)
+                .onSubmit { focus.wrappedValue = false }
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).accessibilityLabel("清除搜索")
             }
-        }.padding(14).homeGlass(radius: 18, showsFlowers: false)
+        }.padding(adaptive.visual(14)).homeGlass(radius: adaptive.visual(18), showsFlowers: false)
     }
 }

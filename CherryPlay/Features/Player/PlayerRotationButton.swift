@@ -3,6 +3,7 @@ import UIKit
 
 /// 只向按钮所在窗口请求旋转；不修改设备方向或全局方向锁。
 struct PlayerRotationButton: View {
+    @Environment(\.appLayout) private var adaptive
     var windowScene: UIWindowScene? = nil
     var showsTitle = false
     var circular = false
@@ -41,15 +42,15 @@ struct PlayerRotationButton: View {
                       systemImage: verticalSizeClass == .compact ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate")
             } else if circular {
                 Image(systemName: "phone.down.fill")
-                    .font(.system(size: 25, weight: .medium)).foregroundStyle(.white)
-                    .frame(width: 60, height: 60)
+                    .font(.system(size: adaptive.symbol(25), weight: .medium)).foregroundStyle(.white)
+                    .frame(width: max(44, adaptive.visual(60)), height: max(44, adaptive.visual(60)))
                     .background(Color.red, in: Circle())
             } else if usesSubtitleGlass {
                 Image(systemName: "rectangle.portrait.rotate")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: adaptive.symbol(14), weight: .semibold))
                     .foregroundStyle(symbolColor ?? (theme == .day ? DaytimePlayerColors.icon : theme.palette.accent))
-                    .frame(width: 52, height: 52)
-                    .homeGlass(radius: 26, showsFlowers: false)
+                    .frame(width: max(44, adaptive.visual(52)), height: max(44, adaptive.visual(52)))
+                    .homeGlass(radius: max(22, adaptive.visual(26)), showsFlowers: false)
                     .contentShape(Rectangle())
             } else {
                 Image(systemName: verticalSizeClass == .compact ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate")

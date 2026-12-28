@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct OpenListBrowserView: View {
+    @Environment(\.appLayout) private var adaptive
     enum Mode { case associate, download }
     let connection: OpenListConnection
     @State private var path: [String]
@@ -55,10 +56,10 @@ struct OpenListBrowserView: View {
     }
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: adaptive.visual(24)) {
                 if globalAssociation {
                     Button { batchRequest = BatchRequest(scope: nil) } label: {
-                        Text("批量建档与关联").font(.system(size: 16, weight: .regular))
+                        Text("批量建档与关联").appFormFont(.body)
                             .foregroundStyle(theme == .day ? Color.white : theme.palette.backgroundBottom)
                             .frame(maxWidth: .infinity, minHeight: 48)
                             .background(theme.palette.accent, in: Capsule()).contentShape(Capsule())
@@ -68,7 +69,7 @@ struct OpenListBrowserView: View {
                 if globalAssociation, let entries,
                    entries.contains(where: { !$0.isDirectory && (WorkFiles.playableExtensions.contains(($0.name as NSString).pathExtension.lowercased()) || WorkPresentation.isMetadataDocument(URL(fileURLWithPath: $0.name))) }) {
                     Button { selectedFolder = nil; showingLink = true } label: {
-                        Label("建档与关联当前作品", systemImage: "plus").font(.system(size: 16))
+                        Label("建档与关联当前作品", systemImage: "plus").appFormFont(.body)
                             .foregroundStyle(theme == .day ? Color.white : theme.palette.backgroundBottom)
                             .frame(maxWidth: .infinity, minHeight: 48)
                             .background(theme.palette.accent, in: Capsule()).contentShape(Capsule())
@@ -80,42 +81,42 @@ struct OpenListBrowserView: View {
                             selection.toggle(OpenListEntry(name: source.folder.last ?? "全部", path: source.folder, isDirectory: true, size: 0, modified: ""))
                         } label: { Label("整个作品", systemImage: selection.contains(OpenListEntry(name: "", path: source.folder, isDirectory: true, size: 0, modified: "")) ? "checkmark.circle.fill" : "circle") }
                         Spacer(); Button("清空选择") { selection.clear() }
-                    }.font(.system(size: 13)).buttonStyle(.plain)
+                    }.appFormFont(.note).buttonStyle(.plain)
                 }
                 if let linkedWork, targetWork == nil {
                     NavigationLink(value: LibraryRoute.work(linkedWork.id)) {
-                        Text("打开对应作品").font(.system(size: 16)).frame(maxWidth: .infinity, minHeight: 48)
+                        Text("打开对应作品").appFormFont(.body).frame(maxWidth: .infinity, minHeight: 48)
                             .background(theme.palette.accent.opacity(0.10), in: Capsule())
                     }.buttonStyle(.plain).accessibilityIdentifier("openlist.browser.openWork")
                 }
-                if loading { ProgressView("正在读取文件夹…").font(.system(size: 13)) }
+                if loading { ProgressView("正在读取文件夹…").appFormFont(.note) }
                 if let error { caption(error).accessibilityIdentifier("openlist.browser.error") }
                 if let status { caption(status).accessibilityIdentifier("openlist.browser.status") }
                 if let entries {
-                    if entries.isEmpty { Text("文件夹为空").font(.system(size: 16)).frame(maxWidth: .infinity, alignment: .leading).padding(20).background { HomeSettingsCardSurface(radius: 12) } }
+                    if entries.isEmpty { Text("文件夹为空").appFormFont(.body).frame(maxWidth: .infinity, alignment: .leading).padding(adaptive.visual(20)).background { HomeSettingsCardSurface(radius: 12) } }
                     else {
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                             HStack {
                                 caption("文件夹与文件 · \(entries.count) 项"); Spacer()
-                                if mode == .download { Button("全选本层") { selection.select(entries) }.font(.system(size: 13)) }
+                                if mode == .download { Button("全选本层") { selection.select(entries) }.appFormFont(.note) }
                                 else if targetWork == nil {
                                     Button(selection.count == 0 ? "全选目录" : "清空选择") {
                                         if selection.count == 0 { selection.select(entries.filter(\.isDirectory)) }
                                         else { selection.clear() }
-                                    }.font(.system(size: 13)).accessibilityIdentifier("openlist.browser.selectAll")
+                                    }.appFormFont(.note).accessibilityIdentifier("openlist.browser.selectAll")
                                 }
                             }
                             LazyVStack(spacing: 0) {
                                 ForEach(entries) { entry in
                                     entryRow(entry).disabled(downloading)
-                                    if entry.id != entries.last?.id { Divider().padding(.leading, 48).padding(.trailing, 10) }
+                                    if entry.id != entries.last?.id { Divider().padding(.leading, 48).padding(.trailing, adaptive.visual(10)) }
                                 }
-                            }.background(theme.editorSurface, in: RoundedRectangle(cornerRadius: 16))
-                                .clipShape(RoundedRectangle(cornerRadius: 16))
+                            }.background(theme.editorSurface, in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
+                                .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(16)))
                         }
                     }
                 }
-            }.padding(20).frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity).playbackContentPadding()
+            }.padding(adaptive.visual(20)).frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity).playbackContentPadding()
         }.background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
             .styledNavigationTitle(mode == .download ? "下载文件" : targetWork == nil ? "OpenList" : "在线目录").navigationBarBackButtonHidden()
             .toolbar {
@@ -146,7 +147,7 @@ struct OpenListBrowserView: View {
     }
     private var leadingActions: some View {
         let canGoToParent = opensAtSavedParent && !path.isEmpty
-        return HStack(spacing: 8) {
+        return HStack(spacing: adaptive.visual(8)) {
             Button {
                 task?.cancel()
                 if canGoToParent {
@@ -169,7 +170,7 @@ struct OpenListBrowserView: View {
         }.buttonStyle(.plain)
     }
     private var trailingActions: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: adaptive.visual(8)) {
             Button {
                 if mode == .download {
                     if downloading { downloadTask?.cancel() }
@@ -186,7 +187,7 @@ struct OpenListBrowserView: View {
         }.buttonStyle(.plain)
     }
     private func caption(_ text: String) -> some View {
-        Text(text).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText).fixedSize(horizontal: false, vertical: true)
+        Text(text).appFormFont(.note).foregroundStyle(theme.palette.secondaryText).fixedSize(horizontal: false, vertical: true)
     }
     @ViewBuilder private func entryRow(_ entry: OpenListEntry) -> some View {
         HStack(spacing: 0) {
@@ -195,6 +196,10 @@ struct OpenListBrowserView: View {
                     OpenListBrowserView(connection: connection, path: path, targetWork: work, mode: mode,
                         onAssociated: onAssociated, onImportFinished: onImportFinished, selection: selection)
                 } label: { row(entry) }.buttonStyle(.plain).accessibilityIdentifier("openlist.folder." + entry.id)
+            } else if (entry.name as NSString).pathExtension.lowercased() == "zip" {
+                NavigationLink {
+                    OpenListZIPView(client: OpenListClient(connection: connection), archive: entry)
+                } label: { row(entry) }.buttonStyle(.plain).accessibilityIdentifier("openlist.zip." + entry.id)
             } else if mode == .download, source != nil, WorkFiles.playableExtensions.contains((entry.name as NSString).pathExtension.lowercased()) {
                 Button { listen(entry) } label: { row(entry) }.buttonStyle(.plain).accessibilityIdentifier("openlist.play." + entry.id)
             } else { row(entry) }
@@ -211,7 +216,7 @@ struct OpenListBrowserView: View {
                     .accessibilityValue(selected ? "已选" : "未选")
                     .accessibilityIdentifier((mode == .download ? "openlist.select." : "openlist.choose.") + entry.id)
             }
-        }.padding(.horizontal, 10).padding(.vertical, 8)
+        }.padding(.horizontal, adaptive.visual(10)).padding(.vertical, adaptive.visual(8))
     }
     private func row(_ entry: OpenListEntry) -> some View {
         WorkMediaFileRowContent(name: entry.name,

@@ -9,6 +9,7 @@ enum DLsiteCollectionKind: String, Identifiable {
 }
 
 struct DLsiteDescriptionSheet: View {
+    @Environment(\.appLayout) private var adaptive
     var kind: DLsiteCollectionKind = .introduction
     let metadata: DLsiteMetadataDraft
     var existingRoleNames: [String] = []
@@ -43,24 +44,27 @@ struct DLsiteDescriptionSheet: View {
     @Environment(\.appTheme) private var theme
     private var translating: Bool { translatingSection != nil }
 
+    @ScaledMetric(relativeTo: .callout) private var bodyScale: CGFloat = 1
+    @ScaledMetric(relativeTo: .footnote) private var footnoteScale: CGFloat = 1
+
     var body: some View {
         LibraryNavigationStack {
             ScrollViewReader { scroll in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(24)) {
                         if let error, description == nil {
-                            Text(error).font(.system(size: 13)).foregroundStyle(.red)
+                            Text(error).font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: footnoteScale))).foregroundStyle(.red)
                             Button("重新获取", action: fetch).buttonStyle(.bordered).buttonBorderShape(.capsule)
                         }
                         if stopped {
                             Text(description == nil ? "已停止获取" : "已停止获取，已取得的内容保留")
-                                .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+                                .font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: footnoteScale))).foregroundStyle(theme.palette.secondaryText)
                             if description == nil { Button("重新获取", action: fetch).buttonStyle(.bordered).buttonBorderShape(.capsule) }
                         }
                         if description != nil {
                             if let code = description?.sharedIntroductionCode {
                                 Text("图文来自译版共用的商品页 \(code)")
-                                    .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+                                    .font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: footnoteScale))).foregroundStyle(theme.palette.secondaryText)
                             }
                             if kind == .introduction {
                                 DLsiteIntroductionCollector(description: Binding(get: { description! }, set: { description = $0 }),
@@ -71,11 +75,11 @@ struct DLsiteDescriptionSheet: View {
                             } else { imageFiles }
                             if kind == .introduction {
                                 Text("已选 \(projects.count) 项")
-                                    .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+                                    .font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: footnoteScale))).foregroundStyle(theme.palette.secondaryText)
                                     .accessibilityIdentifier("dlsite.collection.count")
                             }
                         }
-                    }.font(.system(size: 16)).padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity)
+                    }.font(.system(size: adaptive.text(16, minimum: 15, dynamicScale: bodyScale))).padding(adaptive.visual(20)).frame(maxWidth: 640).frame(maxWidth: .infinity)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                     viewportHeight = height
@@ -107,7 +111,7 @@ struct DLsiteDescriptionSheet: View {
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if worker != nil || translating || translationNotice != nil || (error != nil && description != nil) {
-                        statusBar.padding(.horizontal, 20).padding(.vertical, 8)
+                        statusBar.padding(.horizontal, 20).padding(.vertical, adaptive.visual(8))
                     }
                 }
                 .background {
@@ -124,21 +128,21 @@ struct DLsiteDescriptionSheet: View {
     }
 
     private var statusBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let error, description != nil { Text(error).font(.system(size: 13)).foregroundStyle(.red) }
+        VStack(alignment: .leading, spacing: adaptive.visual(8)) {
+            if let error, description != nil { Text(error).font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: footnoteScale))).foregroundStyle(.red) }
             if worker != nil || translating {
-                HStack(spacing: 12) {
+                HStack(spacing: adaptive.visual(12)) {
                     ProgressView()
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(4)) {
                         Text(translating ? (translationMessage ?? "正在翻译…") : message)
-                    }.font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText).frame(maxWidth: .infinity, alignment: .leading)
+                    }.font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: footnoteScale))).foregroundStyle(theme.palette.secondaryText).frame(maxWidth: .infinity, alignment: .leading)
                     Button(translating ? "取消翻译" : "停止获取") { if translating { cancelTranslation() } else { cancel() } }
-                        .font(.system(size: 16)).buttonStyle(.bordered).buttonBorderShape(.capsule)
+                        .font(.system(size: adaptive.text(16, minimum: 15, dynamicScale: bodyScale))).buttonStyle(.bordered).buttonBorderShape(.capsule)
                         .accessibilityIdentifier("dlsite.collection.stop")
                 }
             }
-            if let translationNotice { Text(translationNotice).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText) }
-        }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+            if let translationNotice { Text(translationNotice).font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: footnoteScale))).foregroundStyle(theme.palette.secondaryText) }
+        }.padding(adaptive.visual(20)).frame(maxWidth: .infinity, alignment: .leading)
             .background { statusSurface }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
     }
@@ -229,10 +233,10 @@ struct DLsiteDescriptionSheet: View {
     }
 
     private var imageFiles: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: adaptive.visual(24)) {
             Button { choosingImages.toggle() } label: {
                 Text(choosingImages ? "已选 \(selectedImageIDs.count) 张·结束选择" : "已选 \(selectedImageIDs.count) 张·开始选择")
-                    .font(.system(size: 16))
+                    .font(.system(size: adaptive.text(16, minimum: 15, dynamicScale: bodyScale)))
                     .foregroundStyle(theme == .day ? Color.white : theme.palette.backgroundBottom)
                     .frame(maxWidth: .infinity).frame(height: 48)
                     .background(theme.palette.accent, in: Capsule())
@@ -241,7 +245,7 @@ struct DLsiteDescriptionSheet: View {
                 .accessibilityHint("长按全选或取消全选")
                 .highPriorityGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in toggleAllImages() })
                 .accessibilityAction(named: Text("全选或取消全选")) { toggleAllImages() }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: adaptive.visual(12)), count: 3), spacing: adaptive.visual(12)) {
                 ForEach(imageCandidates.prefix(8)) { element in
                     if let image = images[element.id] {
                         Button {
@@ -249,9 +253,9 @@ struct DLsiteDescriptionSheet: View {
                             if choosingImages { toggleImage(element.id) }
                         } label: {
                             LocalArtwork(url: image.file, fit: false, maximumPixels: 600)
-                                .frame(height: 100).clipShape(RoundedRectangle(cornerRadius: 12))
+                                .frame(height: adaptive.visual(100)).clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12)))
                                 .overlay {
-                                    RoundedRectangle(cornerRadius: 12)
+                                    RoundedRectangle(cornerRadius: adaptive.visual(12))
                                         .fill(theme.palette.accent.opacity(choosingImages && selectedImageIDs.contains(element.id) ? 0.50 : 0))
                                         .allowsHitTesting(false)
                                 }
@@ -260,22 +264,22 @@ struct DLsiteDescriptionSheet: View {
                             .accessibilityIdentifier("dlsite.image.thumbnail." + element.id)
                     } else {
                         Text(worker == nil ? "图片未取得" : "获取中…")
-                            .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
-                            .frame(maxWidth: .infinity).frame(height: 100)
+                            .font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: footnoteScale))).foregroundStyle(theme.palette.secondaryText)
+                            .frame(maxWidth: .infinity).frame(height: adaptive.visual(100))
                     }
                 }
             }
             if let id = displayedImageID, let image = images[id] {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("图片预览").font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
-                        .frame(height: 16, alignment: .leading)
-                    DLsiteDescriptionImage(url: image.file, cornerRadius: 12)
+                VStack(alignment: .leading, spacing: adaptive.visual(8)) {
+                    Text("图片预览").font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: footnoteScale))).foregroundStyle(theme.palette.secondaryText)
+                        .frame(minHeight: 16, alignment: .leading)
+                    DLsiteDescriptionImage(url: image.file, cornerRadius: adaptive.visual(12))
                         .frame(maxWidth: .infinity, maxHeight: 360)
-                        .padding(20).background { HomeSettingsCardSurface(radius: 12) }
+                        .padding(adaptive.visual(20)).background { HomeSettingsCardSurface(radius: adaptive.visual(12)) }
                         .accessibilityIdentifier("dlsite.image.large-preview." + id)
                 }
             }
-            if imageCandidates.isEmpty { Text("未找到可采集的图片").font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText) }
+            if imageCandidates.isEmpty { Text("未找到可采集的图片").font(.system(size: adaptive.text(13, minimum: 12, dynamicScale: footnoteScale))).foregroundStyle(theme.palette.secondaryText) }
         }
     }
     private var displayedImageID: String? {

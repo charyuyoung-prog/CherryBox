@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 作品和人物详情共用，只显示已有每日收听记录，不补造历史日期。
 struct ListeningCheckInCalendar: View {
+    @Environment(\.appLayout) private var adaptive
     let works: [Work]
     @Environment(\.appTheme) private var theme
     @State private var month = Date()
@@ -14,20 +15,20 @@ struct ListeningCheckInCalendar: View {
     var body: some View {
         let totals = preparedTotals.value
         let days = ListeningHistory.calendarDays(in: month)
-        VStack(spacing: 12) {
-            HStack(spacing: 6) {
+        VStack(spacing: adaptive.visual(12)) {
+            HStack(spacing: adaptive.visual(6)) {
                 Button { shift(-1) } label: {
-                    Image(systemName: "chevron.left").frame(width: 32, height: 44)
+                    Image(systemName: "chevron.left").frame(width: adaptive.controlWidth(32), height: AppLayout.interactionHeight)
                 }.accessibilityLabel("上个月")
                 Text(monthTitle)
                     .font(.caption.weight(.medium)).foregroundStyle(theme.palette.secondaryText)
                     .frame(maxWidth: .infinity)
                 Button { shift(1) } label: {
-                    Image(systemName: "chevron.right").frame(width: 32, height: 44)
+                    Image(systemName: "chevron.right").frame(width: adaptive.controlWidth(32), height: AppLayout.interactionHeight)
                 }.disabled(calendar.isDate(month, equalTo: Date(), toGranularity: .month))
                     .accessibilityLabel("下个月")
             }.buttonStyle(.plain).foregroundStyle(theme.palette.accent)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 6) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: adaptive.visual(6)), count: 7), spacing: adaptive.visual(6)) {
                 ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) { day in
                     Text(day).font(.caption2).foregroundStyle(theme.palette.secondaryText)
                         .frame(maxWidth: .infinity).accessibilityHidden(true)
@@ -40,7 +41,7 @@ struct ListeningCheckInCalendar: View {
                     }
                 }
             }
-        }.padding(16).appGlass()
+        }.padding(adaptive.visual(16)).appGlass()
             .prepareObserved(preparedTotals, input: works.map(\.id)) { [works] in
                 ListeningStatistics.dailyTotals(works)
             }
@@ -49,7 +50,7 @@ struct ListeningCheckInCalendar: View {
     private func dayCell(_ date: Date, seconds: Double) -> some View {
         let duration = ListeningHistory.checkInDuration(seconds)
         let heard = duration != nil
-        return VStack(spacing: 3) {
+        return VStack(spacing: adaptive.visual(3)) {
             Text("\(calendar.component(.day, from: date))").font(.caption.monospacedDigit())
             Text(verbatim: duration ?? " ")
                 .font(.caption2.weight(.semibold).monospacedDigit())
@@ -57,11 +58,11 @@ struct ListeningCheckInCalendar: View {
                 .accessibilityHidden(true)
         }.foregroundStyle(heard ? theme.palette.accent : theme.palette.secondaryText)
             .frame(maxWidth: .infinity, minHeight: 44)
-            .background(theme.palette.accent.opacity(heard ? 0.14 : 0.025), in: RoundedRectangle(cornerRadius: 10))
+            .background(theme.palette.accent.opacity(heard ? 0.14 : 0.025), in: RoundedRectangle(cornerRadius: adaptive.visual(10)))
             .overlay {
                 if calendar.isDateInToday(date) {
-                    RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(theme.palette.accent.opacity(0.35), lineWidth: 0.5)
+                    RoundedRectangle(cornerRadius: adaptive.visual(10))
+                        .strokeBorder(theme.palette.accent.opacity(0.35), lineWidth: adaptive.stroke(0.5))
                 }
             }
             .accessibilityElement(children: .ignore)

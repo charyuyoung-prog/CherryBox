@@ -42,6 +42,7 @@ import SwiftData
                         .task { await openLibrary() }
                 }
             }
+            .appLayoutScope()
             // 进入资料库后由 ThemeWindowBackground 同步窗口外观，避免两条外观切换路径叠加。
             .preferredColorScheme(container == nil ? appearance.colorScheme : nil)
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in

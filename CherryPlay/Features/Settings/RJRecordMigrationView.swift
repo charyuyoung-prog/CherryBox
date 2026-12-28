@@ -3,12 +3,13 @@ import SwiftData
 import SwiftUI
 
 struct RJRecordMigrationView: View {
+    @Environment(\.appLayout) private var adaptive
     @Bindable var session: RJRecordMigrationSession
     let onApply: () -> Void
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: adaptive.visual(12)) {
             if session.busy {
                 ProgressView("正在核对记录…")
             }
@@ -32,7 +33,7 @@ struct RJRecordMigrationView: View {
             if let result = session.result { Text(result) }
         }
         .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
-        .padding(20).homeGlass(radius: 12, showsFlowers: false)
+        .padding(adaptive.visual(20)).homeGlass(radius: adaptive.visual(12), showsFlowers: false)
     }
 }
 

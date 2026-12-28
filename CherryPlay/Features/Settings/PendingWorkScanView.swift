@@ -3,6 +3,7 @@ import SwiftData
 import UniformTypeIdentifiers
 
 struct PendingWorkScanView: View {
+    @Environment(\.appLayout) private var adaptive
     var archiveOnly = false
     var recoveryWorkIDs: Set<UUID>? = nil
     var onRecovered: (UUID) -> Void = { _ in }
@@ -27,6 +28,7 @@ struct PendingWorkScanView: View {
     @State private var archivePending: Set<String> = []
     @State private var status = ""
     @State private var error: String?
+    @State private var metadataReport: String?
     @State private var conflicts: Set<String> = []
     @State private var confirmationPending: Set<String> = []
     @State private var linkedFolderCount = 0
@@ -37,27 +39,27 @@ struct PendingWorkScanView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: adaptive.visual(24)) {
                 sourceSection
                 if scanning {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(12)) {
                         ProgressView {
-                            Text(status).font(.system(size: 13))
+                            Text(status).appFormFont(.note)
                                 .fixedSize(horizontal: false, vertical: true)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         secondaryButton("取消扫描") { operation?.cancel(); worker?.cancel() }
-                    }.padding(20).background { HomeSettingsCardSurface(radius: 12) }
+                    }.padding(adaptive.visual(20)).background { HomeSettingsCardSurface(radius: 12) }
                 }
                 if let error {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                         heading("未能完成")
-                        Text(error).font(.system(size: 13)).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                        Text(error).appFormFont(.note).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(adaptive.visual(20))
                             .background { HomeSettingsCardSurface(radius: 12) }
                     }
                 }
                 if let result {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                         if linkedFolderCount > 0 { note("已关联来源 · \(linkedFolderCount) 项，本次保留原档案与音轨整理") }
                         heading("识别作品 · \(result.entries.count) 部")
                         let batch = result.entries.filter { entry in
@@ -69,35 +71,35 @@ struct PendingWorkScanView: View {
                                 .accessibilityIdentifier("pending.associateBatch")
                         }
                         if result.entries.isEmpty {
-                            Text("暂无可识别作品").font(.system(size: 16))
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                            Text("暂无可识别作品").appFormFont(.body)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(adaptive.visual(20))
                                 .background { HomeSettingsCardSurface(radius: 12) }
                         }
-                        LazyVStack(spacing: 12) {
+                        LazyVStack(spacing: adaptive.visual(12)) {
                             ForEach(result.entries) { entry in entryCard(entry) }
                         }
                     }
                     if !result.issues.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                             heading("待处理 · \(result.issues.count) 项")
-                            LazyVStack(spacing: 12) {
+                            LazyVStack(spacing: adaptive.visual(12)) {
                                 ForEach(Array(result.issues.enumerated()), id: \.offset) { _, issue in
-                                    VStack(alignment: .leading, spacing: 8) {
+                                    VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                                         Text(issue.id.isEmpty ? "资料库根目录" : issue.id)
-                                            .font(.system(size: 16)).textSelection(.enabled)
+                                            .appFormFont(.body).textSelection(.enabled)
                                         note(issue.message)
-                                    }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                                    }.frame(maxWidth: .infinity, alignment: .leading).padding(adaptive.visual(20))
                                         .background { HomeSettingsCardSurface(radius: 12) }
                                 }
                             }
                         }
                     }
                 } else if !scanning {
-                    Text("尚未扫描").font(.system(size: 13))
+                    Text("尚未扫描").appFormFont(.note)
                         .foregroundStyle(theme.palette.secondaryText)
-                        .frame(maxWidth: .infinity).padding(.vertical, 20)
+                        .frame(maxWidth: .infinity).padding(.vertical, adaptive.visual(20))
                 }
-            }.playbackContentPadding().padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity)
+            }.playbackContentPadding().padding(adaptive.visual(20)).frame(maxWidth: 640).frame(maxWidth: .infinity)
         }
         .background { HomeAtmosphere() }
         .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
@@ -118,6 +120,7 @@ struct PendingWorkScanView: View {
                     .accessibilityIdentifier("pending.scan")
             }
         }
+        .importMetadataAlert($metadataReport)
         .task {
             if singleWork {
                 preparingFolder = false
@@ -144,16 +147,16 @@ struct PendingWorkScanView: View {
     }
 
     private var sourceSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: adaptive.visual(8)) {
             heading("扫描位置")
             Text(folderReady ? selectedFolder.name : (singleWork ? "请选择作品文件夹" : "扫描位置暂不可用"))
-                .font(.system(size: 16)).foregroundStyle(theme.palette.primaryText)
+                .appFormFont(.body).foregroundStyle(theme.palette.primaryText)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 20).padding(.vertical, 12)
+                .padding(.horizontal, adaptive.visual(20)).padding(.vertical, adaptive.visual(12))
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                 .background {
                     if theme == .day {
-                        RoundedRectangle(cornerRadius: 14).fill(.white)
+                        RoundedRectangle(cornerRadius: adaptive.visual(14)).fill(.white)
                     } else {
                         HomeSettingsCardSurface(radius: 14)
                     }
@@ -177,17 +180,17 @@ struct PendingWorkScanView: View {
     }
 
     private func entryCard(_ entry: PendingWorkScan.Entry) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(entry.title).font(.system(size: 16))
+        VStack(alignment: .leading, spacing: adaptive.visual(12)) {
+            VStack(alignment: .leading, spacing: adaptive.visual(8)) {
+                Text(entry.title).appFormFont(.body)
                     .fixedSize(horizontal: false, vertical: true)
                 if imported.contains(entry.id) {
                     Text(associated.contains(entry.id) ? "已关联" : (archiveOnly || savedArchives.contains(entry.id) ? "档案已建立" : "已入库"))
-                        .font(.system(size: 13)).foregroundStyle(theme.palette.accent)
+                        .appFormFont(.note).foregroundStyle(theme.palette.accent)
                 }
                 note(entry.identity.map { "DLsite · " + $0.code } ?? (entry.code.isEmpty ? "尚未填写车牌" : entry.code))
                 Text(entry.id.isEmpty ? "资料库根目录" : entry.id)
-                    .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+                    .appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 if entry.overview?.importFallbackTitle != nil { note("临时名称，资料可稍后补充") }
                 if entry.overview?.codeFromFilename == true { note(entry.isZIP ? "车牌来自 ZIP 文件名或包内目录" : "车牌来自文件夹名称") }
@@ -197,10 +200,10 @@ struct PendingWorkScanView: View {
                 }
                 if let identity = entry.identity, let existing = matches[identity], !existing.isEmpty {
                     DisclosureGroup {
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                             ForEach(Array(existing.enumerated()), id: \.offset) { _, title in note(title) }
-                        }.padding(.top, 8)
-                    } label: { Text("已有档案 · \(existing.count) 份").font(.system(size: 13)) }
+                        }.padding(.top, adaptive.visual(8))
+                    } label: { Text("已有档案 · \(existing.count) 份").appFormFont(.note) }
                 }
             }
             if groupingPending.contains(entry.id), !imported.contains(entry.id) {
@@ -231,23 +234,23 @@ struct PendingWorkScanView: View {
                     .disabled(scanning || preparingFolder)
             }
 
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(adaptive.visual(20))
             .background { HomeSettingsCardSurface(radius: 12) }
     }
 
     private func heading(_ title: String) -> some View {
-        Text(title).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+        Text(title).appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
             .frame(minHeight: 16, alignment: .leading)
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+        Text(text).appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private func secondaryButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.system(size: 13)).frame(maxWidth: .infinity, minHeight: 40)
+            Text(title).appFormFont(.note).frame(maxWidth: .infinity, minHeight: 40)
                 .background(theme.palette.accent.opacity(0.10), in: Capsule())
         }.buttonStyle(.plain)
     }
@@ -286,15 +289,19 @@ struct PendingWorkScanView: View {
     @MainActor private func createSeparate(_ entry: PendingWorkScan.Entry, asArchiveOnly: Bool = false) async {
         guard !scanning, !preparingFolder, folderReady else { return }
         scanning = true; error = nil; status = "正在建档：" + entry.title
-        defer { scanning = false }
+        let summary = ImportMetadataSummary()
+        defer {
+            scanning = false
+            if !Task.isCancelled { metadataReport = summary.message }
+        }
         do {
             if entry.isZIP {
-                try await importZIP(entry, asArchiveOnly: archiveOnly || asArchiveOnly, allowDuplicate: true)
+                try await importZIP(entry, asArchiveOnly: archiveOnly || asArchiveOnly, summary: summary, allowDuplicate: true)
                 if archiveOnly || asArchiveOnly { savedArchives.insert(entry.id) }
             } else if archiveOnly || asArchiveOnly || entry.metadataURL != nil {
-                try await PendingWorkImport.archive(entry, context: context, allowDuplicate: true, inPlace: true)
+                try await PendingWorkImport.archive(entry, context: context, allowDuplicate: true, inPlace: true, summary: summary)
                 savedArchives.insert(entry.id)
-            } else { try await PendingWorkImport.run(entry, context: context, allowDuplicate: true, inPlace: true) }
+            } else { try await PendingWorkImport.run(entry, context: context, allowDuplicate: true, inPlace: true, summary: summary) }
             groupingPending.remove(entry.id)
             imported.insert(entry.id); conflicts.remove(entry.id); confirmationPending.remove(entry.id); archivePending.remove(entry.id)
             result?.issues.removeAll { $0.id == entry.id }
@@ -332,9 +339,10 @@ struct PendingWorkScanView: View {
         if !failures.isEmpty { error = failures.joined(separator: "\n") }
     }
 
-    @MainActor private func importZIP(_ entry: PendingWorkScan.Entry, asArchiveOnly: Bool, allowDuplicate: Bool = false) async throws {
+    @MainActor private func importZIP(_ entry: PendingWorkScan.Entry, asArchiveOnly: Bool, summary: ImportMetadataSummary, allowDuplicate: Bool = false) async throws {
         let url = try LibraryFolderScan.sourceURL(entry)
         let importer = ImportCoordinator()
+        importer.metadataSummary = summary
         _ = try await importer.importScannedZIP(url, context: context, archiveOnly: asArchiveOnly,
                                                 allowDuplicate: allowDuplicate, scanPath: entry.boundPath)
     }
@@ -344,7 +352,12 @@ struct PendingWorkScanView: View {
         scanning = true; error = nil; result = nil; matches = [:]; imported = []; associated = []; savedArchives = []; archivePending = []; groupingPending = []; conflicts = []; confirmationPending = []; status = "正在扫描资料库…"
         recoveryCandidates = [:]
         recoveryBatch = [:]
-        defer { scanning = false; worker = nil }
+        let summary = ImportMetadataSummary()
+        defer {
+            scanning = false
+            worker = nil
+            if !Task.isCancelled { metadataReport = summary.message }
+        }
         do {
             let selected = selectedFolder
             let inbox = try ScanFolderStore.shared.requireLocation(selected)
@@ -437,13 +450,13 @@ struct PendingWorkScanView: View {
                 status = "正在入库 \(offset + 1)/\(scanned.entries.count)：" + entry.title
                 do {
                     if entry.isZIP {
-                        try await importZIP(entry, asArchiveOnly: archiveOnly)
+                        try await importZIP(entry, asArchiveOnly: archiveOnly, summary: summary)
                         if archiveOnly { savedArchives.insert(entry.id) }
                     } else if archiveOnly || entry.metadataURL != nil {
-                        try await PendingWorkImport.archive(entry, context: context, inPlace: true)
+                        try await PendingWorkImport.archive(entry, context: context, inPlace: true, summary: summary)
                         savedArchives.insert(entry.id)
                     }
-                    else { try await PendingWorkImport.run(entry, context: context, inPlace: true) }
+                    else { try await PendingWorkImport.run(entry, context: context, inPlace: true, summary: summary) }
                     imported.insert(entry.id)
                 } catch is CancellationError { throw CancellationError() }
                 catch {
@@ -559,5 +572,18 @@ struct PendingWorkScanView: View {
             }
         }
         result?.issues.append(contentsOf: issues)
+    }
+}
+
+extension View {
+    func importMetadataAlert(_ report: Binding<String?>) -> some View {
+        alert("DLsite 自动采集结果", isPresented: Binding(
+            get: { report.wrappedValue != nil },
+            set: { if !$0 { report.wrappedValue = nil } }
+        )) {
+            Button("确认") { report.wrappedValue = nil }
+        } message: {
+            Text(report.wrappedValue ?? "")
+        }
     }
 }

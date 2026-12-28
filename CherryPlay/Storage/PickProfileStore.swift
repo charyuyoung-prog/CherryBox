@@ -74,42 +74,6 @@ enum PickProfileStore {
         }
     }
 
-    /// 写入收藏及来源锚点；沿用人物 catalogID，不影响作品收藏或用户整理资料。
-    static func setFavorite(_ favorite: Bool, for entries: [PickEntry], in context: ModelContext) throws {
-        var changes: [(profile: PickProfile, previous: Bool, name: String?, works: [Work], inserted: Bool)] = []
-        do {
-            for entry in entries {
-                let key = entry.id
-                let existing = try context.fetch(FetchDescriptor<PickProfile>(predicate: #Predicate { $0.catalogID == key })).first
-                guard existing != nil || !key.hasPrefix("manual:") else { throw PickProfileError.unavailable }
-                if existing == nil && !favorite { continue }
-                let profile = existing ?? PickProfile(catalogID: key)
-                changes.append((profile, profile.isFavorite, profile.automaticIdentityName, profile.linkedWorks, existing == nil))
-                if existing == nil { context.insert(profile) }
-                profile.isFavorite = favorite
-                if !profile.isManual {
-                    if profile.automaticIdentityName == nil { profile.automaticIdentityName = PickCatalog.normalized(entry.usingSource(nil).name) }
-                    let ids = Set(entry.workIDs)
-                    let related = try context.fetch(FetchDescriptor<Work>()).filter { ids.contains($0.id) }
-                    // 收藏操作不移除已隐藏的关联或原资料来源。
-                    let existingIDs = Set(profile.linkedWorks.map(\.id))
-                    profile.linkedWorks += related.filter { !existingIDs.contains($0.id) }
-                }
-            }
-            try context.save()
-        } catch {
-            for change in changes {
-                if change.inserted { context.delete(change.profile) }
-                else {
-                    change.profile.isFavorite = change.previous
-                    change.profile.automaticIdentityName = change.name
-                    change.profile.linkedWorks = change.works
-                }
-            }
-            throw error
-        }
-    }
-
     static func savePhoto(_ photo: PickPhoto?, silhouette: String?, builtinAdjustment: ArtworkAdjustment? = nil, for entry: PickEntry, in context: ModelContext) throws {
         guard silhouette.map({ PickSilhouette(rawValue: $0) != nil }) ?? true,
               photo == nil || silhouette == nil else { throw PickProfileError.invalidPortrait }
@@ -172,7 +136,8 @@ enum PickProfileStore {
         }
     }
 
-    static func entries(automatic: [PickEntry], sources: [PickSource], profiles: [PickProfile], forManagement: Bool = false) -> [PickEntry] {
+    static func entries(automatic: [PickEntry], sources: [PickSource], profiles: [PickProfile],
+                        forManagement: Bool = false, includesSupportingAppearances: Bool = false) -> [PickEntry] {
         let profilesByID = Dictionary(profiles.map { ($0.catalogID, $0) }, uniquingKeysWith: { first, _ in first })
         let profilesByCatalogID = Dictionary(grouping: profiles, by: \.catalogID)
         let automaticIDs = Set(automatic.map(\.id))
@@ -218,7 +183,8 @@ enum PickProfileStore {
                 return PickCharacterSource(id: source.id, name: match?.name ?? sourceName,
                     actor: assignment.map { WorkRoleCV.actor($0, overview: source.overview, customCV: source.customCV, aliases: source.customCVAliases) }
                         ?? match?.actor ?? WorkCV.roleActor("", overview: source.overview, customCV: source.customCV, singleRole: true, customCVAliases: source.customCVAliases),
-                    cover: match != nil ? match?.cover : source.overview.cover, fields: match?.fields ?? [], introduction: match?.introduction ?? "")
+                    cover: match != nil ? match?.cover : source.overview.cover, fields: match?.fields ?? [],
+                    introduction: match?.introduction ?? "", appearanceRoleID: profile.catalogID)
             }
             return PickEntry(id: profile.catalogID, name: name, actor: "", circle: "",
                 cover: nil, workIDs: related.map(\.id), sources: details)
@@ -268,11 +234,17 @@ enum PickProfileStore {
                 let match = characters(in: source).first {
                     PickCatalog.matchesSourceName($0, anchor: anchor, overview: source.overview)
                 }
+                let assignment = assignments(in: source)[profile.catalogID]
+                let actor = assignment.map {
+                    WorkRoleCV.actor($0, overview: source.overview, customCV: source.customCV, aliases: source.customCVAliases)
+                } ?? match?.actor ?? WorkCV.roleActor("", overview: source.overview, customCV: source.customCV,
+                                                      singleRole: true, customCVAliases: source.customCVAliases)
                 return PickCharacterSource(
                     id: source.id, name: match?.name ?? entry.usingSource(nil).name,
-                    actor: match?.actor ?? WorkCV.roleActor("", overview: source.overview, customCV: source.customCV, singleRole: true, customCVAliases: source.customCVAliases),
+                    actor: actor,
                     cover: match != nil ? match?.cover : PickCatalog.portrait(for: anchor, overview: source.overview),
-                    fields: match?.fields ?? entry.fields, introduction: match?.introduction ?? entry.introduction)
+                    fields: match?.fields ?? entry.fields, introduction: match?.introduction ?? entry.introduction,
+                    appearanceRoleID: assignment == nil ? (match?.id ?? profile.catalogID) : profile.catalogID)
             }
             // 真正脱离作品的独立摘录仍是人物档案；关联作品只是隐藏时沿用原筛选。
             let detached = entry.workIDs.isEmpty && profile.linkedWorks.isEmpty && DetachedPickArchive.read(profile.archivedEntryData) != nil
@@ -282,11 +254,22 @@ enum PickProfileStore {
         let visible = (automaticEntries + manual.map { entry in entry.applying(profilesByID[entry.id]) })
             .filter { entry in !profiles.contains { PickTrashStore.blocks(entry, profile: $0) } }
         let merged = PickMergeStore.applying(to: visible, profiles: profiles, sources: sources, forManagement: forManagement)
-        let foundations = PickStoryFoundation.visibleIDs(automatic: automatic, sources: sources, profiles: profiles)
-        return merged.filter { entry in
-            profilesByID[entry.id] == nil || foundations.contains(entry.id)
+        let foundations = PickStoryFoundation.visibleIDs(automatic: automatic, sources: sources, profiles: profiles,
+                                                       appearances: merged, includesSupporting: forManagement || includesSupportingAppearances)
+        let casts = sources.reduce(into: [UUID: WorkSupportingCast]()) { result, source in
+            result[source.id] = WorkSupportingCast.read(source.supportingCast)
         }
-
+        return merged.filter { entry in
+            foundations.contains(entry.id)
+        }.map { entry in
+            var result = entry
+            for index in result.sources.indices {
+                let workID = result.sources[index].id
+                let cast = casts[workID]
+                result.sources[index].supporting = cast?.includes(entry, workID: workID) == true
+            }
+            return result
+        }
     }
 
     private static func archivedEntry(for profile: PickProfile) -> PickEntry? {
@@ -319,7 +302,9 @@ enum PickProfileStore {
     }
 
     /// 只改变当前作品的关联；保留名片、最爱、标签、照片与其他作品关系。
-    static func setLinked(_ linked: Bool, work: Work, entry: PickEntry, in context: ModelContext) async throws {
+    static func setLinked(_ linked: Bool, work: Work, entry: PickEntry,
+                          leadCredit: (assignment: WorkRoleCV.Assignment, overview: WorkOverview)? = nil,
+                          in context: ModelContext) async throws {
         guard !work.isDeleted else { throw PickProfileError.unavailable }
         let key = entry.id
         let existing = try context.fetch(FetchDescriptor<PickProfile>(predicate: #Predicate { $0.catalogID == key })).first
@@ -330,6 +315,19 @@ enum PickProfileStore {
         var saved = false
         defer { if !saved { pending.prepared.discard() } }
         try pending.validate(id: key, in: context)
+        let priorRoles = work.customRoleCVs
+        var nextRoles = priorRoles
+        if let leadCredit {
+            let actor = WorkRoleCV.actor(leadCredit.assignment, overview: leadCredit.overview,
+                                         customCV: work.customCV, aliases: work.customCVAliases)
+            let names = WorkSupportingCast.credits(for: work, overview: leadCredit.overview)
+            guard linked, !actor.isEmpty, names.contains(where: { $0.name == actor && !$0.supporting }),
+                  priorRoles.map(WorkRoleCV.valid) != false else { throw WorkRoleCVError.invalid }
+            var assignments = WorkRoleCV.read(priorRoles)
+            let roleID = entry.sources.first(where: { $0.id == work.id })?.appearanceRoleID ?? key
+            assignments[roleID] = leadCredit.assignment
+            nextRoles = try JSONEncoder().encode(assignments)
+        }
         let profile = existing ?? PickProfile(catalogID: key)
         let previous = (profile.linkedWorks, profile.excludedWorkIDs, profile.automaticIdentityName, profile.archivedEntryData, profile.sourceWorkID)
         do {
@@ -353,8 +351,10 @@ enum PickProfileStore {
             profile.excludedWorkIDs = excluded.isEmpty ? nil : try JSONEncoder().encode(excluded.sorted { $0.uuidString < $1.uuidString })
             profile.archivedEntryData = pending.prepared.data
             if !linked, profile.sourceWorkID == work.id { profile.sourceWorkID = nil }
+            work.customRoleCVs = nextRoles
             try context.save(); saved = true
         } catch {
+            work.customRoleCVs = priorRoles
             if existing == nil { context.delete(profile) }
             else { (profile.linkedWorks, profile.excludedWorkIDs, profile.automaticIdentityName, profile.archivedEntryData, profile.sourceWorkID) = previous }
             throw error

@@ -3,9 +3,12 @@ import Observation
 
 /// 将音轨观察限制在统计卡片内，播放记录变化不重建整页筛选、排序和加载签名。
 struct LibraryAuthorStatistics: View {
+    @Environment(\.appLayout) private var adaptive
     let works: [Work]
     let information: [UUID: LibraryWorkInfo]
+    let category: LibraryCategory
     @Environment(\.appTheme) private var theme
+    @AppStorage(ListeningThresholds.workMinutesKey) private var workListeningMinutes = ListeningThresholds.defaultWorkMinutes
     @Binding var showingAuthorStatistics: Bool
     @Binding var showingAuthorSpending: Bool
 
@@ -16,6 +19,7 @@ struct LibraryAuthorStatistics: View {
     private struct ListeningRequest: Equatable {
         let ids: [UUID]
         let revision: Int
+        let thresholds: ListeningThresholds
     }
 
     private var purchaseSummary: PurchaseDaySummary {
@@ -25,7 +29,7 @@ struct LibraryAuthorStatistics: View {
         for work in works where seen.insert(work.id).inserted {
             guard let info = information[work.id], info.purchased != nil || info.price != nil else { continue }
             summary.count += 1
-            if let price = info.price {
+            if let price = info.attributedPrice(for: category) {
                 summary.pricedCount += 1
                 summary.spending += price
             }
@@ -35,8 +39,9 @@ struct LibraryAuthorStatistics: View {
 
     var body: some View {
         let request = showingAuthorStatistics && !showingAuthorSpending
-            ? ListeningRequest(ids: works.map(\.id), revision: totals.revision) : nil
-        VStack(alignment: .leading, spacing: 10) {
+            ? ListeningRequest(ids: works.map(\.id), revision: totals.revision,
+                               thresholds: ListeningThresholds(workMinutes: workListeningMinutes)) : nil
+        VStack(alignment: .leading, spacing: adaptive.visual(10)) {
             Button { showingAuthorStatistics.toggle() } label: {
                 HStack {
                     Text(showingAuthorSpending ? "消费统计" : "收听统计").font(.subheadline.weight(.semibold))
@@ -44,7 +49,7 @@ struct LibraryAuthorStatistics: View {
                     Image(systemName: showingAuthorStatistics ? "chevron.up" : "chevron.down")
                         .font(.caption)
                 }.foregroundStyle(theme.palette.primaryText).frame(minHeight: 44)
-                    .contentShape(Rectangle()).padding(.vertical, -10)
+                    .contentShape(Rectangle()).padding(.vertical, adaptive.visual(-10))
             }.buttonStyle(.plain)
                 .accessibilityLabel(showingAuthorStatistics ? "收起作者统计" : "展开作者统计")
             if showingAuthorStatistics {
@@ -54,14 +59,15 @@ struct LibraryAuthorStatistics: View {
                 }.pickerStyle(.segmented)
                 if showingAuthorSpending {
                     PurchaseSummaryCards(summary: purchaseSummary, usesGlass: false)
-                } else if let listeningSummary, completedRequest?.ids == request?.ids {
+                } else if let listeningSummary, let request,
+                          completedRequest?.ids == request.ids, completedRequest?.thresholds == request.thresholds {
                     ListeningSummaryCards(summary: listeningSummary, usesGlass: false)
                 } else {
                     ProgressView("汇总收听记录…").frame(maxWidth: .infinity)
                 }
             }
-        }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .homeGlass(radius: 20, showsFlowers: false)
+        }.padding(adaptive.visual(14)).frame(maxWidth: .infinity, alignment: .leading)
+            .homeGlass(radius: adaptive.visual(20), showsFlowers: false)
             // 顶层卡片保留收听结果，切换统计类型时不会销毁摘要或重读音轨。
             .task(id: request) {
                 guard let request, request != completedRequest else { return }
@@ -78,7 +84,7 @@ struct LibraryAuthorStatistics: View {
         var seconds = 0.0, workCount = 0, trackCount = 0, recordedWorks = 0, recordedTracks = 0
         for work in works where seen.insert(work.id).inserted {
             guard !Task.isCancelled else { return }
-            let part = totals.summary(for: work)
+            let part = totals.summary(for: work, thresholds: request.thresholds)
             seconds += part.seconds; workCount += part.workCount; trackCount += part.trackCount
             recordedWorks += part.recordedWorks; recordedTracks += part.recordedTracks
             await Task.yield()
@@ -93,24 +99,25 @@ struct LibraryAuthorStatistics: View {
 /// 每部作品保留一份统计和一次观察；未失效的作品复用结果，失效后仍分批重读。
 @MainActor @Observable private final class AuthorListeningTotals {
     private(set) var revision = 0
-    @ObservationIgnored private var parts: [UUID: ListeningSummary] = [:]
+    @ObservationIgnored private var parts: [UUID: (thresholds: ListeningThresholds, summary: ListeningSummary)] = [:]
 
     func retain(_ ids: Set<UUID>) {
         parts = parts.filter { ids.contains($0.key) }
     }
 
-    func summary(for work: Work) -> ListeningSummary {
+    func summary(for work: Work, thresholds: ListeningThresholds) -> ListeningSummary {
         let id = work.id
-        if let cached = parts[id] { return cached }
+        if let cached = parts[id], cached.thresholds == thresholds { return cached.summary }
         let result = withObservationTracking {
-            ListeningStatistics.summary([work])
+            ListeningStatistics.summary([work], thresholds: thresholds)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, self.parts.removeValue(forKey: id) != nil else { return }
+                guard let self, self.parts[id]?.thresholds == thresholds else { return }
+                self.parts[id] = nil
                 self.revision += 1
             }
         }
-        parts[id] = result
+        parts[id] = (thresholds, result)
         return result
     }
 }

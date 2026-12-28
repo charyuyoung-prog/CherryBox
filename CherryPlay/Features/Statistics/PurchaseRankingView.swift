@@ -3,11 +3,8 @@ import SwiftData
 
 /// 本地消费排行榜，榜单与购买日历均引用原作品。
 struct PurchaseRankingView: View {
-    struct PreparedRecords {
-        let sources: [HomeGreetingCatalog.Snapshot]
-        let records: [PurchaseRecord]
-        let failedIDs: Set<UUID>
-    }
+    @Environment(\.appLayout) private var adaptive
+    typealias PreparedRecords = PreparedPurchaseRecords
 
     @AppStorage(ReviewExclusions.purchaseKey) private var hiddenPurchases = ""
     @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
@@ -27,6 +24,12 @@ struct PurchaseRankingView: View {
     @State private var selectedDate = Date()
     @State private var showingTrendDatePicker = false
     @State private var section: ReviewSection
+    @State private var editingPurchaseListeningGoals = false
+    @State private var showsLedgerSearch = false
+    @State private var ledgerSort = PurchaseListeningSort()
+    @State private var showsLedgerSettings = false
+    @AppStorage(PurchaseListeningView.visibilityKey) private var showsPurchaseListening = false
+    @AppStorage("purchaseListening.collapsed") private var ledgerCollapsed = false
     @State private var statisticsPeriod: ReviewPeriod
     @State private var calendarSelection = ListeningCalendarSelection()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -69,22 +72,29 @@ struct PurchaseRankingView: View {
         let failedCount = prepared?.failedIDs.intersection(ids).count ?? 0
         let totals = PurchaseStatistics.dailyTotals(visible)
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: HomeSectionMetrics.spacing) {
+            VStack(alignment: .leading, spacing: adaptive.visual(HomeSectionMetrics.spacing)) {
                 if let boxPageSelection {
                     BoxPageHeading(selection: boxPageSelection) {
-                        TrailSummaryButton()
+                        if section == .purchaseListening {
+                            PurchaseListeningTools(isEditing: $editingPurchaseListeningGoals, showsSearch: $showsLedgerSearch, showsSettings: $showsLedgerSettings)
+                        } else {
+                            TrailSummaryButton()
+                        }
                     }
                 }
-                ReviewSectionControls(options: ReviewSection.allCases, section: section, select: selectSection)
+                ReviewSectionControls(options: ReviewSection.allCases.filter { showsPurchaseListening || $0 != .purchaseListening }, section: section, select: selectSection)
             }
-            .padding(.horizontal, 20).padding(.top, HomeSectionMetrics.spacing)
+            .padding(.horizontal, adaptive.visual(20)).padding(.top, adaptive.visual(HomeSectionMetrics.spacing))
             .frame(maxWidth: 760).frame(maxWidth: .infinity)
             GeometryReader { viewport in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: HomeSectionMetrics.spacing) {
+                ReviewScrollView(section: section) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(HomeSectionMetrics.spacing)) {
                         ZStack(alignment: .topLeading) {
-                            VStack(alignment: .leading, spacing: HomeSectionMetrics.spacing) {
-                                if prepared == nil {
+                            VStack(alignment: .leading, spacing: adaptive.visual(HomeSectionMetrics.spacing)) {
+                                if section == .purchaseListening {
+                                    PurchaseListeningView(works: works, isEditingGoals: editingPurchaseListeningGoals, showsSearch: showsLedgerSearch, sort: $ledgerSort, collapsed: $ledgerCollapsed, showsSettings: $showsLedgerSettings, receivesPreparedPurchases: true,
+                                                          preparedPurchases: prepared)
+                                } else if prepared == nil {
                                     ProgressView("读取购买资料…").frame(maxWidth: .infinity)
                                 } else if section == .calendar {
                                     PurchaseReviewCalendar(selection: calendarSelection, totals: totals, records: visible, works: works)
@@ -96,12 +106,12 @@ struct PurchaseRankingView: View {
                             .id(section)
                             .transition(reduceMotion ? .identity : .opacity)
                         }
-                        if failedCount > 0 {
+                        if section != .purchaseListening, failedCount > 0 {
                             Text("\(failedCount) 部作品的本地资料读取失败，本次未计入。退出后重新打开可重试。")
                                 .font(.footnote).foregroundStyle(theme.palette.secondaryText)
                         }
                     }
-                    .padding(.horizontal, 20).padding(.vertical, HomeSectionMetrics.spacing)
+                    .padding(.horizontal, adaptive.visual(20)).padding(.vertical, adaptive.visual(HomeSectionMetrics.spacing))
                     .frame(maxWidth: 760).frame(maxWidth: .infinity).playbackContentPadding()
                     .frame(minHeight: max(viewport.size.height, calendarSelection.minimumContentHeight), alignment: .top)
                     .onGeometryChange(for: CGFloat.self) { geometry in
@@ -124,8 +134,24 @@ struct PurchaseRankingView: View {
             }
         }
         .background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText)
+        .onChange(of: showsPurchaseListening, initial: true) { _, enabled in
+            if !enabled, section == .purchaseListening {
+                showsLedgerSettings = false
+                selectSection(.calendar)
+            }
+        }
         .styledNavigationTitle(boxPageSelection == nil ? "消费回顾" : "")
         .toolbar(boxPageSelection == nil ? .visible : .hidden, for: .navigationBar)
+        .toolbar {
+            if boxPageSelection == nil, section == .purchaseListening {
+                if #available(iOS 26.0, *) {
+                    ToolbarItem(placement: .topBarTrailing) { ledgerToolbarTools }
+                        .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) { ledgerToolbarTools }
+                }
+            }
+        }
         .sheet(item: $selectedChampion) { entry in
             LibraryNavigationStack {
                 LibraryView(importedWork: .constant(nil), categoryFilter: LibraryCategoryFilter(category: .actors, name: entry.name))
@@ -143,41 +169,27 @@ struct PurchaseRankingView: View {
         }
         .task(id: sources) {
             if let prepared, prepared.sources == sources, prepared.failedIDs.isEmpty { return }
-            let catalog = await HomeGreetingCatalog.shared.load(sources, includingPeople: false, includingInformation: true)
-            guard !Task.isCancelled else { return }
-            let worker = Task.detached {
-                var records = catalog.sources.filter { !catalog.unreadableIDs.contains($0.id) }.map { source in
-                    PurchaseRecord(id: source.id, overview: source.overview,
-                                   customCV: source.customCV, customCVAliases: source.customCVAliases,
-                                   preparedInformation: catalog.information[source.id])
-                }
-                var failed = Set<UUID>()
-                // 共享资料缓存中的读取失败项仍允许重新进入时重试。
-                for source in sources where catalog.unreadableIDs.contains(source.id) {
-                    if Task.isCancelled { break }
-                    do {
-                        let overview = try WorkPresentation.overview(relativePath: source.directory, archivedData: source.archive)
-                        records.append(PurchaseRecord(id: source.id, overview: overview, customCV: source.cv, customCVAliases: source.aliases))
-                    } catch {
-                        failed.insert(source.id)
-                    }
-                }
-                return (records, failed)
-            }
-            let loaded = await withTaskCancellationHandler {
-                await worker.value
-            } onCancel: { worker.cancel() }
-            guard !Task.isCancelled else { return }
-            let result = PreparedRecords(sources: sources, records: loaded.0, failedIDs: loaded.1)
+            guard let result = await PreparedRecords.load(sources), !Task.isCancelled else { return }
             self.prepared = result
             Self.cachedRecords = result
         }
     }
 
+    private var ledgerToolbarTools: some View {
+        PurchaseListeningTools(
+            isEditing: $editingPurchaseListeningGoals,
+            showsSearch: $showsLedgerSearch,
+            showsSettings: $showsLedgerSettings
+        )
+        .environment(\.compactRosterHeadingTools, true)
+    }
+
     private func selectSection(_ option: ReviewSection) {
         guard section != option else { return }
+        editingPurchaseListeningGoals = false
+        showsLedgerSearch = false
         withTransaction(reduceMotion ? reviewCalendarSelectionTransaction() : reviewSectionTransitionTransaction()) {
-            calendarSelection.reserveCurrentScrollOffset()
+            calendarSelection.prepareForSectionChange(from: section)
             if section == .statistics { statisticsPeriod = period }
             section = option
             if option == .statistics { period = statisticsPeriod }
@@ -237,21 +249,22 @@ struct PurchaseRankingView: View {
                     ContentUnavailableView("暂无购买排行", systemImage: "chart.bar", description: Text("试试切换统计周期。"))
                 } else {
                     ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                        HStack(spacing: 12) {
+                        HStack(spacing: adaptive.visual(12)) {
                             HomeRankNumber(position: index + 1)
-                            LocalArtwork(url: entry.cover, maximumPixels: 192).frame(width: 64, height: 48).clipShape(RoundedRectangle(cornerRadius: 8))
-                            VStack(alignment: .leading, spacing: 4) {
+                            LocalArtwork(url: entry.cover, maximumPixels: 192).frame(width: adaptive.visual(64), height: adaptive.visual(48)).clipShape(RoundedRectangle(cornerRadius: adaptive.visual(8)))
+                            VStack(alignment: .leading, spacing: adaptive.visual(4)) {
                                 Text(entry.name).font(.subheadline.weight(.semibold)).lineLimit(2)
                                     .foregroundStyle(theme.palette.primaryText)
                                 if category == .works {
                                     purchaseUnit.amountLine(entry.pricedCount > 0 ? entry.total : nil, prefix: "购入价 ", missing: "未填写")
                                 } else {
                                     purchaseUnit.amountLine(entry.pricedCount > 0 ? entry.total : nil, prefix: "\(entry.records.count) 部 · 花费 ", missing: "未填写")
-                                    purchaseUnit.amountLine(entry.average, prefix: "均价 ", missing: "未填写")
+                                    let average = PurchaseStatistics.roundedAverage(entry.average).map { purchaseUnit.money($0) } ?? "未填写"
+                                    SingleLineNumber(full: "均价 " + average, compact: "均价 " + average)
                                 }
                             }.font(.caption).foregroundStyle(theme.palette.secondaryText)
                             Spacer(minLength: 0)
-                        }.padding(.vertical, 5)
+                        }.padding(.vertical, adaptive.visual(5))
                         .accessibilityElement(children: .combine)
                         if index < lastIndex { Divider().opacity(0.4) }
                     }
@@ -268,10 +281,10 @@ struct PurchaseRankingView: View {
                     LinearGradient(colors: [.black.opacity(0.08), .clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
                     Image(systemName: "crown.fill").font(.system(size: 23, weight: .medium))
                         .foregroundStyle(Color(red: 1, green: 0.86, blue: 0.55))
-                        .padding(12).background(.ultraThinMaterial.opacity(0.8), in: Circle()).padding(16)
+                        .padding(adaptive.visual(12)).background(.ultraThinMaterial.opacity(0.8), in: Circle()).padding(adaptive.visual(16))
                 }.frame(height: ReviewChampionCardLayout.height(for: typeSize)).frame(maxWidth: .infinity)
                     .overlay(alignment: .bottomLeading) {
-                        VStack(alignment: .leading, spacing: 5) {
+                        VStack(alignment: .leading, spacing: adaptive.visual(5)) {
                             Text("\(period.title)销冠 CV").font(.caption).foregroundStyle(theme.palette.secondaryText.opacity(0.8))
                             Text(champion.name).font(.system(.title2, design: .serif).weight(.semibold)).lineLimit(2)
                             purchaseUnit.amountLine(champion.total, suffix: " · \(champion.records.count) 部")
@@ -280,13 +293,13 @@ struct PurchaseRankingView: View {
                                 Text("\(champion.records.count - champion.pricedCount) 部未填购入价").font(.caption2)
                             }
                         }.foregroundStyle(theme.palette.primaryText.opacity(0.8))
-                            .padding(.horizontal, 14).padding(.vertical, 11)
+                            .padding(.horizontal, adaptive.visual(14)).padding(.vertical, adaptive.visual(11))
                             .background((theme == .day ? theme.palette.backgroundTop : theme.palette.surface)
-                                .opacity(reduceTransparency ? 1 : 0.62), in: RoundedRectangle(cornerRadius: 14))
-                            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(theme.palette.border.opacity(0.4), lineWidth: 0.5) }
-                            .padding(16)
-                    }.homeGlass(artwork: true).clipShape(RoundedRectangle(cornerRadius: 22))
-                    .contentShape(RoundedRectangle(cornerRadius: 22))
+                                .opacity(reduceTransparency ? 1 : 0.62), in: RoundedRectangle(cornerRadius: adaptive.visual(14)))
+                            .overlay { RoundedRectangle(cornerRadius: adaptive.visual(14)).strokeBorder(theme.palette.border.opacity(0.4), lineWidth: adaptive.stroke(0.5)) }
+                            .padding(adaptive.visual(16))
+                    }.homeGlass(artwork: true).clipShape(RoundedRectangle(cornerRadius: adaptive.visual(22)))
+                    .contentShape(RoundedRectangle(cornerRadius: adaptive.visual(22)))
             }.buttonStyle(.plain)
                 .accessibilityLabel("\(period.title)消费最多的CV，\(champion.name)，\(purchaseUnit.money(champion.total))，查看CV作品")
         } else {
@@ -328,14 +341,14 @@ struct PurchaseRankingView: View {
             return "比\(comparisonTitle)" + (difference > 0 ? "多 " : "少 ") + purchaseUnit.money(abs(difference))
         }
         let purchaseDays = ReviewDetailMetricCard("购入天数", value: "\(days.count) 天", detail: "单日最多购入 \(days.values.map(\.count).max() ?? 0) 部")
-        return VStack(alignment: .leading, spacing: 10) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 2), spacing: 10) {
+        return VStack(alignment: .leading, spacing: adaptive.visual(10)) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: adaptive.visual(10)), count: 2), spacing: adaptive.visual(10)) {
                 ReviewDetailMetricCard(isOverview ? "累计花费" : "总花费", value: purchaseUnit.money(current.amount),
                     detail: isOverview ? (elapsed.map { "距首次购入已 \($0) 天" } ?? "暂无首次购入日期") : comparison(current.amount, previous.amount))
                 if !isOverview { purchaseDays }
                 ReviewDetailMetricCard("作品", value: "\(current.count) 部", detail: "\(cvCount) 位 CV")
-                ReviewDetailMetricCard("平均购入价", value: current.average.map { purchaseUnit.money($0) } ?? "—",
-                    detail: isOverview ? (highest.map { "最高购入价 " + purchaseUnit.money($0) } ?? "暂无购入价") : comparison(current.average, previous.average))
+                ReviewDetailMetricCard("平均购入价", value: PurchaseStatistics.roundedAverage(current.average).map { purchaseUnit.money($0) } ?? "—",
+                    detail: isOverview ? (highest.map { "最高购入价 " + purchaseUnit.money($0) } ?? "暂无购入价") : comparison(PurchaseStatistics.roundedAverage(current.average), PurchaseStatistics.roundedAverage(previous.average)))
                 if isOverview { purchaseDays }
             }
             if current.missingPrices > 0 {

@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct TrackCollectionTrackPicker: View {
+    @Environment(\.appLayout) private var adaptive
     let list: TrackCollection
     @Query(filter: #Predicate<Work> { !$0.isHidden && $0.trashedAt == nil }, sort: \Work.importedAt, order: .reverse) private var works: [Work]
     @Query(sort: \Track.lastListenedAt, order: .reverse) private var tracks: [Track]
@@ -56,15 +57,15 @@ struct TrackCollectionTrackPicker: View {
                             NavigationLink { [work, existing, selection = $selected] in
                                 CollectionWorkTracksPicker(work: work, existing: existing, selected: selection)
                             } label: {
-                                HStack(spacing: 12) {
+                                HStack(spacing: adaptive.visual(12)) {
                                     LocalArtwork(url: row.cover).frame(width: 72, height: 54)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    VStack(alignment: .leading, spacing: 6) {
+                                        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(8)))
+                                    VStack(alignment: .leading, spacing: adaptive.visual(6)) {
                                         Text(row.title).foregroundStyle(theme.palette.primaryText)
                                         Text(row.actors.isEmpty ? "CV 未填写" : row.actors)
                                             .font(.caption2).foregroundStyle(theme.palette.secondaryText).lineLimit(1)
                                     }.frame(maxWidth: .infinity, alignment: .leading)
-                                }.padding(.vertical, 4)
+                                }.padding(.vertical, adaptive.visual(4))
                             }
                         }
                     }
@@ -92,7 +93,7 @@ struct TrackCollectionTrackPicker: View {
             // 作品页中也能确认整个草稿，不需要返回顶部才保存。
             .safeAreaInset(edge: .bottom) {
                 if !selected.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                         if let error { Text(error).font(.caption).foregroundStyle(.red) }
                         HStack { Text("已选择 \(selected.count) 轨"); Spacer(); addButton }
                     }.padding().background(.regularMaterial)

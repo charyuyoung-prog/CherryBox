@@ -10,6 +10,7 @@ struct ContentView: View {
     @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     @AppStorage(AppTheme.storageKey) private var appearance: AppAppearance = .day
     @AppStorage(PurchaseUnit.storageKey) private var purchaseUnitCode = PurchaseUnit.points.code
+    @Environment(\.appLayout) private var layout
     @Environment(\.colorScheme) private var systemScheme
     private var theme: AppTheme { appearance.resolvedTheme(for: systemScheme) }
     @Query private var visibilityWorks: [Work]
@@ -28,6 +29,7 @@ struct ContentView: View {
     }
     @State private var selectedTab = Self.homePage
     @State private var dinderVisible = false
+    @State private var libraryIndexVisible = false
     @State private var floatingSubtitles = FloatingSubtitleController()
     @State private var openRosterRequest = 0
     @State private var openRosterCategory: LibraryTab = .characters
@@ -41,6 +43,7 @@ struct ContentView: View {
     @State private var importedWork: Work?
     @State private var libraryNavigation = LibraryNavigation()
     @State private var player = PlaybackStore()
+    @State private var recommendationIndex = PlayerRecommendationIndex()
     @State private var windowScene: UIWindowScene?
     @State private var changingPlayerOrientation = false
     @Environment(\.modelContext) private var modelContext
@@ -52,7 +55,7 @@ struct ContentView: View {
     private var showsPlayer: Bool { selectedTab == Self.playerPage }
     private var underlyingTab: Int { showsPlayer ? previousTab : selectedTab }
     private var compactBottomBar: Bool { bottomBarCollapsed && hasMiniPlayer }
-    private var bottomBarClearance: CGFloat { hasMiniPlayer ? 124 : 68 }
+    private var bottomBarClearance: CGFloat { layout.bottomBarClearance(hasMiniPlayer: hasMiniPlayer) }
     @State private var tabReselectionRequest = 0
 
     @ViewBuilder private var bottomBar: some View {
@@ -73,8 +76,8 @@ struct ContentView: View {
                 ExpandedPlaybackCard(track: track, openPlayer: { changeTab(to: Self.playerPage) },
                                      collapse: { setPlaybackCardExpanded(false) })
                     .frame(maxWidth: 720)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 74)
+                    .padding(.horizontal, layout.pageInset)
+                    .padding(.bottom, layout.miniPlayerOffset + layout.bottomBarPadding)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                         expandedPlaybackClearance = $0
                     }
@@ -210,20 +213,22 @@ struct ContentView: View {
     private var styledTabs: some View {
         let tags = tagCache.read(definitions: tagLibraries.first?.definitions, order: tagLibraries.first?.tagOrder,
                                  deleted: tagLibraries.first?.deletedTagIDs, categories: tagLibraries.first?.categoryTexts)
+        let hidesPlaybackControls = dinderVisible || (selectedTab == 4 && libraryIndexVisible)
         return tabs
         .toolbar(.hidden, for: .tabBar)
         .onPreferenceChange(BoxPickDinderVisible.self) { dinderVisible = $0 }
+        .onPreferenceChange(LibraryIndexVisible.self) { libraryIndexVisible = $0 }
         .overlay(alignment: .bottom) {
             bottomBar
-                .opacity(dinderVisible ? 0 : 1)
-                .allowsHitTesting(!dinderVisible)
-                .accessibilityHidden(dinderVisible)
+                .opacity(hidesPlaybackControls ? 0 : 1)
+                .allowsHitTesting(!hidesPlaybackControls)
+                .accessibilityHidden(hidesPlaybackControls)
         }
         .overlay(alignment: .bottom) {
-            if !dinderVisible { playbackCard }
+            if !hidesPlaybackControls { playbackCard }
         }
         .overlay(alignment: .bottomTrailing) {
-            if showsFloatingTools, !keyboardVisible, !playbackInputActive, !dinderVisible {
+            if showsFloatingTools, !keyboardVisible, !playbackInputActive, !hidesPlaybackControls {
                 FloatingDisplayTools(appearance: appearanceSelection,
                                      bottomClearance: bottomBarClearance + 8,
                                      playbackCardClearance: playbackCardExpanded && hasMiniPlayer ? expandedPlaybackClearance : 0)
@@ -259,6 +264,7 @@ struct ContentView: View {
         .environment(\.deletedPickTags, tags.deleted)
         .environment(\.pickTagLibrary, tags.definitions)
         .environment(player)
+        .environment(recommendationIndex)
         .task(id: player.currentTrack?.coverURL) {
             guard let url = player.currentTrack?.coverURL else { return }
             let version = MediaContentChanges.shared.artworkVersion(for: url)
@@ -269,7 +275,7 @@ struct ContentView: View {
             _ = await ArtworkThumbnailCache.load(request)
         }
         .environment(\.showPlayer, { changeTab(to: Self.playerPage) })
-        .environment(\.showFloatingSubtitles, { floatingSubtitles.toggle() })
+        .environment(\.setFloatingSubtitleStyle, { floatingSubtitles.setStyle($0) })
         .environment(\.floatingSubtitlesEnabled, floatingSubtitles.enabled)
         .overlay(alignment: .topLeading) {
             FloatingSubtitleView(controller: floatingSubtitles) { changeTab(to: Self.playerPage) }
@@ -419,7 +425,6 @@ private struct FloatingDisplayTools: View {
                 queueStoryID = id
                 showingQueue = false
             }, usesPlayerSheetStyle: true)
-            .modifier(PlayerSheetBackground())
         }
         .coordinateSpace(name: "floatingDisplayTools")
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: playbackCardClearance)
@@ -510,17 +515,17 @@ private struct FloatingSubtitlesEnabledKey: EnvironmentKey {
     static let defaultValue = false
 }
 
-private struct ShowFloatingSubtitlesKey: EnvironmentKey {
-    static let defaultValue: () -> Void = {}
+private struct FloatingSubtitleStyleKey: EnvironmentKey {
+    static let defaultValue: (FloatingSubtitleStyle?) -> Void = { _ in }
 }
 extension EnvironmentValues {
     var floatingSubtitlesEnabled: Bool {
         get { self[FloatingSubtitlesEnabledKey.self] }
         set { self[FloatingSubtitlesEnabledKey.self] = newValue }
     }
-    var showFloatingSubtitles: () -> Void {
-        get { self[ShowFloatingSubtitlesKey.self] }
-        set { self[ShowFloatingSubtitlesKey.self] = newValue }
+    var setFloatingSubtitleStyle: (FloatingSubtitleStyle?) -> Void {
+        get { self[FloatingSubtitleStyleKey.self] }
+        set { self[FloatingSubtitleStyleKey.self] = newValue }
     }
 }
 

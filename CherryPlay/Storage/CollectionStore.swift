@@ -4,7 +4,7 @@ import SwiftData
 nonisolated enum CollectionKind: String, CaseIterable, Identifiable {
     case works, tracks
     var id: Self { self }
-    var title: String { self == .works ? "收藏夹" : "播放列表" }
+    var title: String { self == .works ? "收藏夹" : "音轨收藏夹" }
     var symbol: String { self == .works ? "folder" : "music.note.list" }
 }
 
@@ -74,29 +74,40 @@ nonisolated enum CollectionSaveError: LocalizedError {
 
     /// 同一收藏夹中每部作品只添加一次；可以同时属于不同收藏夹。
     static func addWorks(_ works: [Work], to list: WorkList, context: ModelContext) throws {
-        var existing = Set(list.items.compactMap { $0.work?.id })
-        var position = (list.items.map(\.position).max() ?? -1) + 1
+        try addWorks(works, to: [list], context: context)
+    }
+
+    static func addWorks(_ works: [Work], to lists: [WorkList], context: ModelContext) throws {
         var inserted: [WorkListItem] = []
-        let previousUpdate = list.updatedAt
-        for work in works where existing.insert(work.id).inserted {
-            let item = WorkListItem(list: list, work: work, position: position)
-            context.insert(item)
-            inserted.append(item)
-            position += 1
+        var updated: [(WorkList, Date)] = []
+        let now = Date()
+        for list in lists {
+            var existing = Set(list.items.compactMap { $0.work?.id })
+            var position = (list.items.map(\.position).max() ?? -1) + 1
+            let start = inserted.count
+            for work in works where existing.insert(work.id).inserted {
+                let item = WorkListItem(list: list, work: work, position: position)
+                context.insert(item)
+                inserted.append(item)
+                position += 1
+            }
+            if inserted.count > start {
+                updated.append((list, list.updatedAt))
+                list.updatedAt = now
+            }
         }
         guard !inserted.isEmpty else { return }
-        list.updatedAt = Date()
         do { try context.save() }
         catch {
             for item in inserted {
-                list.items.removeAll { $0.id == item.id }
+                item.list = nil
+                item.work = nil
                 context.delete(item)
             }
-            list.updatedAt = previousUpdate
+            for (list, previousUpdate) in updated { list.updatedAt = previousUpdate }
             throw error
         }
     }
-
 
     static func editTrackCollection(_ list: TrackCollection, name: String, detail: String, coverWorkID: UUID?, context: ModelContext) throws {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -113,25 +124,37 @@ nonisolated enum CollectionSaveError: LocalizedError {
 
     /// 每个列表去重；不同列表可以引用同一音轨。输入顺序就是本次追加顺序。
     static func addTracks(_ tracks: [Track], to list: TrackCollection, context: ModelContext) throws {
-        var existing = Set(list.items.compactMap { $0.track?.id })
-        var position = (list.items.map(\.position).max() ?? -1) + 1
+        try addTracks(tracks, to: [list], context: context)
+    }
+
+    static func addTracks(_ tracks: [Track], to lists: [TrackCollection], context: ModelContext) throws {
         var inserted: [TrackCollectionItem] = []
-        let previousUpdate = list.updatedAt
-        for track in tracks where track.work != nil && existing.insert(track.id).inserted {
-            let item = TrackCollectionItem(collection: list, track: track, position: position)
-            context.insert(item)
-            inserted.append(item)
-            position += 1
+        var updated: [(TrackCollection, Date)] = []
+        let now = Date()
+        for list in lists {
+            var existing = Set(list.items.compactMap { $0.track?.id })
+            var position = (list.items.map(\.position).max() ?? -1) + 1
+            let start = inserted.count
+            for track in tracks where track.work != nil && existing.insert(track.id).inserted {
+                let item = TrackCollectionItem(collection: list, track: track, position: position)
+                context.insert(item)
+                inserted.append(item)
+                position += 1
+            }
+            if inserted.count > start {
+                updated.append((list, list.updatedAt))
+                list.updatedAt = now
+            }
         }
         guard !inserted.isEmpty else { return }
-        list.updatedAt = Date()
         do { try context.save() }
         catch {
             for item in inserted {
-                list.items.removeAll { $0.id == item.id }
+                item.collection = nil
+                item.track = nil
                 context.delete(item)
             }
-            list.updatedAt = previousUpdate
+            for (list, previousUpdate) in updated { list.updatedAt = previousUpdate }
             throw error
         }
     }

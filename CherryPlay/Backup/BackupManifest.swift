@@ -68,12 +68,21 @@ nonisolated struct BackupWork: Codable, Sendable {
     var customCVAliases: Data? = nil
     var customRoleCVs: Data? = nil
     var customRoleAppearances: Data? = nil
+    var supportingCast: Data? = nil
+    var guestCVNames: String? = nil
+    /// 系列人物选择时带入的本作署名。手动补录的署名单独保留。
+    var seriesGuestCVNames: String? = nil
+    var seriesID: UUID? = nil
+    var seriesName: String? = nil
+    var otherSeriesData: Data? = nil
+    var seriesGuestIDs: Data? = nil
     var openListSource: Data? = nil
     var usesOpenList: Bool? = nil
     var openListExcludedPaths: Data? = nil
     var openListFolderOverrides: Data? = nil
     var overviewArchive: Data? = nil
     var importedAt: Date
+    var favoriteResolved: Bool? = nil
     var favorite: Bool
     var isHidden: Bool
     var trashedAt: Date? = nil
@@ -140,7 +149,10 @@ nonisolated struct BackupPreferences: Codable, Sendable {
         "playback.resumeByDefault": true,
         "playback.muteDeviceSpeaker": true, "privacy.lockScreenArtwork": true, "privacy.blurArtwork": false, "privacy.hideWorkNames": false,
         PlaybackDefaultPreferences.subtitlesKey: true,
+        PlaybackDefaultPreferences.subtitleHighlightFollowsCoverKey: false,
         PlaybackDefaultPreferences.faceTimeHeaderFollowsControlsKey: false,
+        ArtworkPrivacy.playerKey: false,
+        PlaybackDefaultPreferences.hidePortraitTitleKey: false,
         PlaybackDefaultPreferences.portraitTitleFollowsControlsKey: true,
         PlaybackDefaultPreferences.faceTimeButtonsFollowControlsKey: true,
         "library.descending": true, "collections.descending": true,
@@ -192,12 +204,19 @@ nonisolated struct BackupPreferences: Codable, Sendable {
         strings[HomeFrequentWorksPreferences.key] = HomeFrequentWorksPreferences.validEncoded(frequent) ? frequent : ""
         let covers = defaults.string(forKey: CategoryCoverPreferences.key) ?? ""
         strings[CategoryCoverPreferences.key] = CategoryCoverPreferences.valid(covers) ? covers : ""
+        for style in PlayerStyle.allCases {
+            let key = style.subtitleAppearanceKey
+            if let value = defaults.string(forKey: key), PlayerSubtitleAppearance(rawValue: value) != nil {
+                strings[key] = value
+            }
+        }
         return Self(booleans: Dictionary(uniqueKeysWithValues: booleanDefaults.map { key, value in
             (key, defaults.object(forKey: key) as? Bool ?? value)
         }), strings: strings, integers: [
             PlaybackSeekPreferences.backwardKey: PlaybackSeekPreferences.seconds(for: PlaybackSeekPreferences.backwardKey, defaults: defaults),
             PlaybackSeekPreferences.forwardKey: PlaybackSeekPreferences.seconds(for: PlaybackSeekPreferences.forwardKey, defaults: defaults),
             PlaybackDefaultPreferences.rateKey: PlaybackDefaultPreferences.ratePercent(in: defaults),
+            PlaybackDefaultPreferences.subtitleLineSpacingKey: PlaybackDefaultPreferences.normalizedSubtitleLineSpacing(defaults.integer(forKey: PlaybackDefaultPreferences.subtitleLineSpacingKey)),
             BrowsePageSettings.key: BrowsePageSettings.normalized(defaults.object(forKey: BrowsePageSettings.key) as? Int ?? 12)
         ].merging(Dictionary(uniqueKeysWithValues: PlayerStyle.allCases.map { style in
             (style.subtitleFontSizeKey, PlaybackDefaultPreferences.normalizedSubtitleFontSize(defaults.integer(forKey: style.subtitleFontSizeKey)))
@@ -209,11 +228,13 @@ nonisolated struct BackupPreferences: Codable, Sendable {
             (($0.key == PlaybackSeekPreferences.backwardKey || $0.key == PlaybackSeekPreferences.forwardKey)
                 && PlaybackSeekPreferences.options.contains($0.value))
                 || ($0.key == PlaybackDefaultPreferences.rateKey && PlaybackDefaultPreferences.rateOptions.contains($0.value))
-                || ($0.key == PlaybackDefaultPreferences.subtitleFontSizeKey && PlaybackDefaultPreferences.subtitleFontSizeOptions.contains($0.value))
-                || (PlayerStyle.allCases.map(\.subtitleFontSizeKey).contains($0.key) && PlaybackDefaultPreferences.subtitleFontSizeOptions.contains($0.value))
+                || ($0.key == PlaybackDefaultPreferences.subtitleFontSizeKey && PlaybackDefaultPreferences.normalizedSubtitleFontSize($0.value) == $0.value)
+                || (PlayerStyle.allCases.map(\.subtitleFontSizeKey).contains($0.key) && PlaybackDefaultPreferences.normalizedSubtitleFontSize($0.value) == $0.value)
+                || ($0.key == PlaybackDefaultPreferences.subtitleLineSpacingKey && (0...PlaybackDefaultPreferences.subtitleLineSpacingRange.upperBound).contains($0.value))
                 || ($0.key == BrowsePageSettings.key && BrowsePageSettings.options.contains($0.value))
         }), booleans.keys.allSatisfy({ Self.booleanDefaults[$0] != nil }),
               strings.filter({ $0.key != "playback.equalizer" && $0.key != "playback.defaultQueueOrder" }).allSatisfy({ Self.stringOptions[$0.key]?.contains($0.value) == true
+                  || (PlayerStyle.allCases.map(\.subtitleAppearanceKey).contains($0.key) && PlayerSubtitleAppearance(rawValue: $0.value) != nil)
                   || HomeHeaderPreferences.valid($0.value, for: $0.key)
                   || ($0.key == HomeGreetingPreferences.key || $0.key == HomeGreetingPreferences.landscapeKey) && HomeGreetingPreferences.validEncoded($0.value)
                   || $0.key == HomeModulePreferences.hiddenKey && HomeModulePreferences.validEncoded($0.value)
@@ -459,6 +480,7 @@ nonisolated struct BackupManifest: Codable, Sendable {
         }
         for work in works {
             if let data = work.customRoleCVs, !WorkRoleCV.valid(data) { throw BackupError.invalid }
+            if WorkSupportingCast.read(work.supportingCast) == nil { throw BackupError.invalid }
             if let data = work.documentOrganization {
                 guard let organization = try? JSONDecoder().decode(WorkDocumentOrganization.self, from: data), organization.valid else { throw BackupError.invalid }
             }

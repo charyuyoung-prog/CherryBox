@@ -15,12 +15,14 @@ struct WorkCircleEditor: View {
 }
 
 private struct WorkContributorEditor: View {
+    @Environment(\.appLayout) private var adaptive
     let work: Work
     let overview: WorkOverview
     let kind: ContributorRenameStore.Kind
     var onSaved: () -> Void = {}
     private let expected: ContributorRenameStore.Input
     private let initial: WorkCV.EditingDraft
+    private let guestKeys: Set<String>
     private struct Contributor: Identifiable, Equatable {
         let id = UUID()
         let source: String?
@@ -52,13 +54,19 @@ private struct WorkContributorEditor: View {
         let initial = kind == .cv ? WorkCV.editingDraft(overview: overview, customCV: work.customCV, customCVAliases: work.customCVAliases)
             : WorkCV.EditingDraft(rows: WorkCV.split(overview.effectiveFields["社团"] ?? "").map { .init(original: $0, name: $0) }, additions: "")
         self.initial = initial
+        guestKeys = kind == .cv ? Set(WorkSupportingCast.storyCredits(for: work, overview: overview)
+            .filter(\.supporting).map { PickCatalog.normalized($0.name) }) : []
         _contributors = State(initialValue: initial.rows.map { .init(source: $0.original, isOriginal: true, name: $0.name) }
             + WorkCV.split(initial.additions).map { .init(source: $0, isOriginal: false, name: $0) })
     }
 
     private var label: String { kind == .cv ? "CV" : "社团" }
+    private var visibleContributors: [Contributor] {
+        contributors.filter { !$0.name.isEmpty && !guestKeys.contains(PickCatalog.normalized($0.name)) }
+    }
+
     private var canSync: Bool {
-        !restoring && contributors.contains { row in
+        !restoring && visibleContributors.contains { row in
             guard let source = row.source, !row.name.isEmpty else { return false }
             let old = row.isOriginal ? initial.rows.first { $0.original == source }?.name : source
             return old?.isEmpty == false && old != row.name
@@ -73,8 +81,8 @@ private struct WorkContributorEditor: View {
                         let names = kind == .cv ? WorkCV.names(overview: overview, customCV: nil) : WorkCV.split(overview.fields["社团"] ?? "")
                         Text(names.isEmpty ? "未填写" : names.joined(separator: "、"))
                     } else {
-                        if contributors.allSatisfy({ $0.name.isEmpty }) { Text("未填写").foregroundStyle(theme.palette.secondaryText) }
-                        ForEach(contributors.filter { !$0.name.isEmpty }) { row in
+                        if visibleContributors.isEmpty { Text("未填写").foregroundStyle(theme.palette.secondaryText) }
+                        ForEach(visibleContributors) { row in
                             HStack {
                                 Text(row.name)
                                 Spacer()
@@ -95,7 +103,7 @@ private struct WorkContributorEditor: View {
                     }
                 }
                 Section {
-                    VStack(spacing: 8) {
+                    VStack(spacing: adaptive.visual(8)) {
                         if !restoring {
                             Menu {
                                 Button("填写名称", systemImage: "pencil") { operation = Editor(id: UUID(), choosesExisting: false) }
@@ -104,12 +112,14 @@ private struct WorkContributorEditor: View {
                                 WorkEditorSecondaryLabel("补充" + label, symbol: "plus.circle")
                             }
                         }
-                        Button {
-                            restoring.toggle()
-                            allWorks = false
-                        } label: {
-                            WorkEditorSecondaryLabel(restoring ? "取消恢复原始" + label : "恢复原始" + label,
-                                                     symbol: "arrow.counterclockwise.circle")
+                        if guestKeys.isEmpty {
+                            Button {
+                                restoring.toggle()
+                                allWorks = false
+                            } label: {
+                                WorkEditorSecondaryLabel(restoring ? "取消恢复原始" + label : "恢复原始" + label,
+                                                         symbol: "arrow.counterclockwise.circle")
+                            }
                         }
                     }.buttonStyle(.plain)
                     .listRowBackground(Color.clear)
@@ -152,6 +162,10 @@ private struct WorkContributorEditor: View {
     }
 
     private func change(_ id: UUID, to name: String) {
+        guard !guestKeys.contains(PickCatalog.normalized(name)) else {
+            error = "这位 CV 已登记为本作助演。"
+            return
+        }
         if let index = contributors.firstIndex(where: { $0.id == id }) {
             contributors[index].name = name
         } else if !contributors.contains(where: { $0.name == name }) {
@@ -197,6 +211,7 @@ struct ContributorNamePicker: View {
     let label: String
     let name: String
     let choosesExisting: Bool
+    var includesGuestCVs = false
     let onSelect: (String) -> Void
     @State private var input = ""
     @State private var names: [String] = []
@@ -247,7 +262,9 @@ struct ContributorNamePicker: View {
                     let result = await HomeGreetingCatalog.shared.load(snapshots, includingPeople: false, includingInformation: true)
                     guard !Task.isCancelled else { return }
                     let values = result.information.values.flatMap { $0.names(for: kind == .cv ? .actors : .circles) }
-                    names = Set(values).subtracting([name]).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+                    let guests = includesGuestCVs ? works.flatMap { WorkSupportingCast.guestNames(manual: $0.guestCVNames, automatic: $0.seriesGuestCVNames, excluding: []) }
+                        + result.information.values.flatMap { $0.supportingActors } : []
+                    names = Set(values + guests).subtracting([name]).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
                 } catch { loadError = error.localizedDescription }
                 loading = false
             }

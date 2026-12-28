@@ -3,8 +3,10 @@ import SwiftData
 
 /// 只读取现有收听记录；CV冠军、榜单与趋势共享同一批可见作品。
 struct ListeningStatisticsView: View {
+    @Environment(\.appLayout) private var adaptive
     @AppStorage(ReviewExclusions.listeningKey) private var hiddenListening = ""
     @AppStorage(ReviewExclusions.firstListeningDateKey) private var firstListeningDate = ""
+    @AppStorage(ListeningThresholds.workMinutesKey) private var workListeningMinutes = ListeningThresholds.defaultWorkMinutes
     @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     @Environment(\.appTheme) private var theme
     @Environment(\.boxPageSelection) private var boxPageSelection
@@ -22,6 +24,12 @@ struct ListeningStatisticsView: View {
     @State private var selectedDate = Date()
     @State private var showingTrendDatePicker = false
     @State private var section: ReviewSection = .calendar
+    @State private var editingPurchaseListeningGoals = false
+    @State private var showsLedgerSearch = false
+    @State private var ledgerSort = PurchaseListeningSort()
+    @State private var showsLedgerSettings = false
+    @AppStorage(PurchaseListeningView.visibilityKey) private var showsPurchaseListening = false
+    @AppStorage("purchaseListening.collapsed") private var ledgerCollapsed = false
     @State private var calendarSelection = ListeningCalendarSelection()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var statisticsPeriod: ReviewPeriod = .week
@@ -53,23 +61,29 @@ struct ListeningStatisticsView: View {
         let request = ReviewRequest(sources: .init(ids: visibleWorks.map(\.id), revision: sources.revision),
                                     exclusions: hiddenListening)
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: HomeSectionMetrics.spacing) {
+            VStack(alignment: .leading, spacing: adaptive.visual(HomeSectionMetrics.spacing)) {
                 if let boxPageSelection {
                     BoxPageHeading(selection: boxPageSelection) {
-                        TrailSummaryButton()
+                        if section == .purchaseListening {
+                            PurchaseListeningTools(isEditing: $editingPurchaseListeningGoals, showsSearch: $showsLedgerSearch, showsSettings: $showsLedgerSettings)
+                        } else {
+                            TrailSummaryButton()
+                        }
                     }
                 }
-                ReviewSectionControls(options: ReviewSection.allCases, section: section, select: selectSection)
+                ReviewSectionControls(options: ReviewSection.allCases.filter { showsPurchaseListening || $0 != .purchaseListening }, section: section, select: selectSection)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, HomeSectionMetrics.spacing)
+            .padding(.horizontal, adaptive.visual(20))
+            .padding(.top, adaptive.visual(HomeSectionMetrics.spacing))
             .frame(maxWidth: 760).frame(maxWidth: .infinity)
             GeometryReader { viewport in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: HomeSectionMetrics.spacing) {
+                ReviewScrollView(section: section) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(HomeSectionMetrics.spacing)) {
                         ZStack(alignment: .topLeading) {
-                            VStack(alignment: .leading, spacing: HomeSectionMetrics.spacing) {
-                                if section == .calendar {
+                            VStack(alignment: .leading, spacing: adaptive.visual(HomeSectionMetrics.spacing)) {
+                                if section == .purchaseListening {
+                                    PurchaseListeningView(works: visibleWorks, isEditingGoals: editingPurchaseListeningGoals, showsSearch: showsLedgerSearch, sort: $ledgerSort, collapsed: $ledgerCollapsed, showsSettings: $showsLedgerSettings)
+                                } else if section == .calendar {
                                     ListeningReviewCalendar(selection: calendarSelection, review: reviewData,
                                                             calendarRanks: displayedReview?.exclusions == hiddenListening ? displayedReview?.calendarRanks : nil,
                                                             works: visibleWorks, information: information)
@@ -82,7 +96,7 @@ struct ListeningStatisticsView: View {
                             .transition(reduceMotion ? .identity : .opacity)
                         }
                     }
-                    .padding(.horizontal, 20).padding(.vertical, HomeSectionMetrics.spacing)
+                    .padding(.horizontal, adaptive.visual(20)).padding(.vertical, adaptive.visual(HomeSectionMetrics.spacing))
                     .frame(maxWidth: 760).frame(maxWidth: .infinity).playbackContentPadding()
                     .frame(minHeight: max(viewport.size.height, calendarSelection.minimumContentHeight), alignment: .top)
                     .onGeometryChange(for: CGFloat.self) { geometry in
@@ -105,8 +119,21 @@ struct ListeningStatisticsView: View {
             }
         }
         .background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText)
+        .onChange(of: showsPurchaseListening, initial: true) { _, enabled in
+            if !enabled, section == .purchaseListening {
+                showsLedgerSettings = false
+                selectSection(.calendar)
+            }
+        }
         .styledNavigationTitle(boxPageSelection == nil ? "收听回顾" : "")
         .toolbar(boxPageSelection == nil ? .visible : .hidden, for: .navigationBar)
+        .toolbar {
+            if boxPageSelection == nil, section == .purchaseListening {
+                ToolbarItem(placement: .topBarTrailing) {
+                    PurchaseListeningTools(isEditing: $editingPurchaseListeningGoals, showsSearch: $showsLedgerSearch, showsSettings: $showsLedgerSettings)
+                }
+            }
+        }
         .sheet(item: $selectedChampion) { entry in
             LibraryNavigationStack {
                 LibraryView(importedWork: .constant(nil), categoryFilter: LibraryCategoryFilter(category: .actors, name: entry.name))
@@ -140,8 +167,10 @@ struct ListeningStatisticsView: View {
 
     private func selectSection(_ option: ReviewSection) {
         guard section != option else { return }
+        editingPurchaseListeningGoals = false
+        showsLedgerSearch = false
         withTransaction(reduceMotion ? reviewCalendarSelectionTransaction() : reviewSectionTransitionTransaction()) {
-            calendarSelection.reserveCurrentScrollOffset()
+            calendarSelection.prepareForSectionChange(from: section)
             if section == .statistics { statisticsPeriod = period }
             section = option
             if option == .statistics { period = statisticsPeriod }
@@ -152,6 +181,10 @@ struct ListeningStatisticsView: View {
     @ViewBuilder private var statisticsContent: some View {
         let totals = reviewData?.dailyTotals ?? [:]
         let values = reviewData?.secondsByWork(during: interval) ?? [:]
+        let thresholds = ListeningThresholds(workMinutes: workListeningMinutes)
+        let listened = Set(values.compactMap { id, seconds in
+            thresholds.hasListenedToWork(seconds: seconds) ? id : nil
+        })
         let usesTreemap = section == .overview && kind != .works
         let ranks = ListeningStatistics.ranking(visibleWorks, information: information, kind: kind, during: interval,
                                                 descending: usesTreemap || rankingDescending, secondsByWork: values)
@@ -161,7 +194,7 @@ struct ListeningStatisticsView: View {
         if reviewData == nil {
             ProgressView("汇总收听记录…").frame(maxWidth: .infinity)
         } else {
-            if section == .statistics { championCard(champion) }
+            if section == .statistics { championCard(champion, listened: listened) }
             if section == .statistics {
                 ListeningReviewChart(dates: reviewTrendDates(period, at: selectedDate), totals: totals, monthly: period == .year,
                                      selectedDate: $selectedDate, selectedPeriod: $period, showingDate: $showingTrendDatePicker)
@@ -169,15 +202,15 @@ struct ListeningStatisticsView: View {
                 ListeningReviewHeatmap(startingAt: $heatmapStart, endingAt: $heatmapEnd, totals: totals)
             }
             if section == .overview {
-                overviewMetrics(totals: totals, values: values)
+                overviewMetrics(totals: totals, values: values, listened: listened)
             } else {
-                reviewMetrics(totals: totals, values: values)
+                reviewMetrics(totals: totals, values: values, listened: listened)
             }
             rankingCard(ranks)
         }
     }
 
-    @ViewBuilder private func championCard(_ champion: ListeningRank?) -> some View {
+    @ViewBuilder private func championCard(_ champion: ListeningRank?, listened: Set<UUID>) -> some View {
         if let champion {
             Button { selectedChampion = champion } label: {
                 ZStack(alignment: .topTrailing) {
@@ -185,22 +218,22 @@ struct ListeningStatisticsView: View {
                     LinearGradient(colors: [.black.opacity(0.08), .clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
                     Image(systemName: "crown.fill").font(.system(size: 23, weight: .medium))
                         .foregroundStyle(Color(red: 1, green: 0.86, blue: 0.55))
-                        .padding(12).background(.ultraThinMaterial.opacity(0.8), in: Circle()).padding(16)
+                        .padding(adaptive.visual(12)).background(.ultraThinMaterial.opacity(0.8), in: Circle()).padding(adaptive.visual(16))
                 }.frame(height: ReviewChampionCardLayout.height(for: typeSize)).frame(maxWidth: .infinity)
                     .overlay(alignment: .bottomLeading) {
-                        VStack(alignment: .leading, spacing: 5) {
+                        VStack(alignment: .leading, spacing: adaptive.visual(5)) {
                             Text("\(period.title)收冠 CV").font(.caption).foregroundStyle(theme.palette.secondaryText.opacity(0.8))
                             Text(champion.name).font(.system(.title2, design: .serif).weight(.semibold)).lineLimit(2)
-                            Text("\(ListeningHistory.reviewDuration(champion.seconds, compact: true)) · \(champion.workIDs.count) 部")
+                            Text("\(ListeningHistory.reviewDuration(champion.seconds, compact: true)) · \(champion.workIDs.count(where: listened.contains)) 部")
                                 .font(.subheadline).monospacedDigit()
                         }.foregroundStyle(theme.palette.primaryText.opacity(0.8))
-                            .padding(.horizontal, 14).padding(.vertical, 11)
+                            .padding(.horizontal, adaptive.visual(14)).padding(.vertical, adaptive.visual(11))
                             .background((theme == .day ? theme.palette.backgroundTop : theme.palette.surface)
-                                .opacity(reduceTransparency ? 1 : 0.62), in: RoundedRectangle(cornerRadius: 14))
-                            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(theme.palette.border.opacity(0.4), lineWidth: 0.5) }
-                            .padding(16)
-                    }.homeGlass(artwork: true).clipShape(RoundedRectangle(cornerRadius: 22))
-                    .contentShape(RoundedRectangle(cornerRadius: 22))
+                                .opacity(reduceTransparency ? 1 : 0.62), in: RoundedRectangle(cornerRadius: adaptive.visual(14)))
+                            .overlay { RoundedRectangle(cornerRadius: adaptive.visual(14)).strokeBorder(theme.palette.border.opacity(0.4), lineWidth: adaptive.stroke(0.5)) }
+                            .padding(adaptive.visual(16))
+                    }.homeGlass(artwork: true).clipShape(RoundedRectangle(cornerRadius: adaptive.visual(22)))
+                    .contentShape(RoundedRectangle(cornerRadius: adaptive.visual(22)))
             }.buttonStyle(.plain)
                 .accessibilityLabel("\(period.title)收听最多的CV，\(champion.name)，\(ListeningHistory.reviewDuration(champion.seconds))，查看CV作品")
         } else {
@@ -208,15 +241,14 @@ struct ListeningStatisticsView: View {
         }
     }
 
-    private func overviewMetrics(totals: [String: Double], values: [UUID: Double]) -> some View {
+    private func overviewMetrics(totals: [String: Double], values: [UUID: Double], listened: Set<UUID>) -> some View {
         let calendar = ListeningHistory.calendar
         let today = calendar.startOfDay(for: Date())
         let days = totals.filter { $0.value > 0 }.compactMap { ListeningHistory.date($0.key) }
             .filter { $0 <= today }.sorted()
         let first = ListeningHistory.date(firstListeningDate) ?? days.first
         let elapsed = first.map { max(0, calendar.dateComponents([.day], from: $0, to: today).day ?? 0) }
-        let listened = values.filter { $0.value > 0 }
-        let cv = Set(listened.keys.flatMap { information[$0]?.names(for: .actors) ?? [] })
+        let cv = Set(listened.flatMap { information[$0]?.names(for: .actors) ?? [] })
         let datedTotal = totals.values.reduce(0, +)
         let average = days.isEmpty ? 0 : datedTotal / Double(days.count)
         let todaySeconds = totals[ListeningHistory.key(today), default: 0]
@@ -233,7 +265,7 @@ struct ListeningStatisticsView: View {
             longest = max(longest, streak)
             previous = day
         }
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 2), spacing: 10) {
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: adaptive.visual(10)), count: 2), spacing: adaptive.visual(10)) {
             ReviewDetailMetricCard("听歌时长", value: ListeningHistory.reviewDuration(values.values.reduce(0, +), compact: true),
                            detail: elapsed.map { "距首次收听已\($0)天" } ?? "暂无首次收听日期")
             ReviewDetailMetricCard("作品", value: "\(listened.count) 部", detail: "\(cv.count) 位CV")
@@ -242,7 +274,7 @@ struct ListeningStatisticsView: View {
         }
     }
 
-    private func reviewMetrics(totals: [String: Double], values: [UUID: Double]) -> some View {
+    private func reviewMetrics(totals: [String: Double], values: [UUID: Double], listened: Set<UUID>) -> some View {
         let calendar = ListeningHistory.calendar
         let previous = ListeningHistory.interval(period, at: ListeningHistory.shifted(selectedDate, period: period, by: -1))
         let previousTotal = ListeningStatistics.total(totals, during: previous)
@@ -256,8 +288,7 @@ struct ListeningStatisticsView: View {
         let previousElapsed = previous.map { ListeningHistory.elapsedDays($0) } ?? 0
         let average = elapsed > 0 ? total / Double(elapsed) : 0
         let previousAverage = previousElapsed > 0 ? previousTotal / Double(previousElapsed) : 0
-        let listened = values.filter { $0.value > 0 }
-        let cv = Set(listened.keys.flatMap { information[$0]?.names(for: .actors) ?? [] })
+        let cv = Set(listened.flatMap { information[$0]?.names(for: .actors) ?? [] })
         var longest = 0
         var streak = 0
         var previousDay: Date?
@@ -271,7 +302,7 @@ struct ListeningStatisticsView: View {
             if difference == 0 { return "比\(previousTitle)持平" }
             return "比\(previousTitle)" + (difference > 0 ? "多" : "少") + ListeningHistory.reviewDuration(abs(difference), compact: true)
         }
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 2), spacing: 10) {
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: adaptive.visual(10)), count: 2), spacing: adaptive.visual(10)) {
             ReviewDetailMetricCard("听歌时长", value: ListeningHistory.reviewDuration(total, compact: true), detail: comparison(total - previousTotal))
             ReviewDetailMetricCard("收听天数", value: "\(days.count) 天", detail: "最长连续收听\(longest)天")
             ReviewDetailMetricCard("作品", value: "\(listened.count) 部", detail: "\(cv.count) 位CV")
@@ -292,17 +323,17 @@ struct ListeningStatisticsView: View {
         return HomeSection(title: "收听排行", showsFlowers: false, titleStyle: .headline, compactHeading: true, accessory: {
             if !usesTreemap { rankingOrderButton }
         }) {
-            VStack(spacing: HomeSectionMetrics.spacing) {
+            VStack(spacing: adaptive.visual(HomeSectionMetrics.spacing)) {
                 Picker("榜单分类", selection: $kind) {
                     Text("CV").tag(RankingKind.actors)
                     Text("社团").tag(RankingKind.circles)
                     Text("作品").tag(RankingKind.works)
                 }.pickerStyle(.segmented)
-                VStack(spacing: 12) {
+                VStack(spacing: adaptive.visual(12)) {
                     if entries.isEmpty {
                         Text(kind == .works ? "暂无作品收听排行" : "暂无\(kind == .actors ? "CV" : "社团")收听排行")
                             .font(.subheadline).foregroundStyle(theme.palette.secondaryText)
-                            .frame(maxWidth: .infinity).padding(.vertical, 24)
+                            .frame(maxWidth: .infinity).padding(.vertical, adaptive.visual(24))
                     } else if usesTreemap {
                         ReviewContributorTreemap(entries: entries.map { entry in
                             .init(id: entry.id, name: entry.name, cover: entry.cover, value: entry.seconds,
@@ -313,16 +344,16 @@ struct ListeningStatisticsView: View {
                         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                             let code = entry.workIDs.first.flatMap { workCodes[$0] }
                             let name = showWorkCodes && kind == .works ? code ?? entry.name : entry.name
-                            HStack(spacing: 12) {
+                            HStack(spacing: adaptive.visual(12)) {
                                 HomeRankNumber(position: index + 1)
-                                LocalArtwork(url: entry.cover, maximumPixels: 192).frame(width: 64, height: 48)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                VStack(alignment: .leading, spacing: 5) {
+                                LocalArtwork(url: entry.cover, maximumPixels: 192).frame(width: adaptive.visual(64), height: adaptive.visual(48))
+                                    .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(8)))
+                                VStack(alignment: .leading, spacing: adaptive.visual(5)) {
                                     Text(name).font(.subheadline.weight(.semibold)).lineLimit(2)
                                     Text(ListeningHistory.reviewDuration(entry.seconds)).font(.caption).foregroundStyle(theme.palette.secondaryText)
                                 }
                                 Spacer(minLength: 0)
-                            }.padding(.vertical, 5)
+                            }.padding(.vertical, adaptive.visual(5))
                             .accessibilityElement(children: .combine)
                             if index < lastIndex { Divider().opacity(0.4) }
                         }

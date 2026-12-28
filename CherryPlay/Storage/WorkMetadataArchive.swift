@@ -15,6 +15,7 @@ nonisolated struct WorkMetadataArchive: Codable, Sendable {
     var singleMediaFile: String? = nil
     var fields: [String: String]
     var userFields: [String: String]? = nil
+    var purchaseListeningGoal: PurchaseListeningGoal? = nil
     var synopsis: String
     var characters: String
     var appreciation: String? = nil
@@ -83,6 +84,7 @@ nonisolated struct WorkMetadataArchive: Codable, Sendable {
         trackEdits = overview.trackEdits.isEmpty ? nil : overview.trackEdits
         fields = overview.fields
         userFields = overview.userFields
+        purchaseListeningGoal = overview.purchaseListeningGoal
         synopsis = overview.synopsis
         characters = overview.characters
         appreciation = overview.appreciation
@@ -116,7 +118,7 @@ nonisolated struct WorkMetadataArchive: Codable, Sendable {
     }
 
     var hasContent: Bool {
-        !fields.isEmpty || userFields?.isEmpty == false || !synopsis.isEmpty || !characters.isEmpty || appreciation != nil || dlsiteDescription != nil || importFallbackTitle != nil || trackEdits?.isEmpty == false || trackTags?.isEmpty == false || coverImage != nil || roleImages?.isEmpty == false || documentImages?.isEmpty == false
+        !fields.isEmpty || userFields?.isEmpty == false || purchaseListeningGoal != nil || !synopsis.isEmpty || !characters.isEmpty || appreciation != nil || dlsiteDescription != nil || importFallbackTitle != nil || trackEdits?.isEmpty == false || trackTags?.isEmpty == false || coverImage != nil || roleImages?.isEmpty == false || documentImages?.isEmpty == false
     }
 
     func applying(to live: WorkOverview, mediaRoot: URL? = nil) -> WorkOverview {
@@ -130,6 +132,7 @@ nonisolated struct WorkMetadataArchive: Codable, Sendable {
         result.subtitleOriginalPaths = subtitleOriginalPaths ?? [:]
         result.importFallbackTitle = importFallbackTitle
         result.userFields = userFields
+        result.purchaseListeningGoal = purchaseListeningGoal
         result.characterIntroductionOrigins = characterIntroductionOrigins ?? [:]
         result.dlsiteDescription = dlsiteDescription?.valid == true ? dlsiteDescription : nil
         result.trackEdits = trackEdits ?? [:]

@@ -3,6 +3,7 @@ import SwiftData
 
 /// 仅编辑作品封面；预览与保存使用同一旋转、缩放和位置规则。
 struct WorkArtworkUpdateSheet: View {
+    @Environment(\.appLayout) private var adaptive
     let work: Work
     let overview: WorkOverview
     @Environment(\.modelContext) private var context
@@ -27,27 +28,27 @@ struct WorkArtworkUpdateSheet: View {
     var body: some View {
         LibraryNavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: adaptive.visual(20)) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(12)) {
                         ArtworkGestureEditor(url: prepared?.file ?? overview.cover, turns: turns, zoom: zoom,
                                              horizontal: horizontal, vertical: vertical, adjustment: $adjustment,
                                              preparedThumbnail: preparedThumbnail, onBaseChange: { controlBase = $0 })
                             .aspectRatio(4.0 / 3.0, contentMode: .fit)
-                            .clipShape(RoundedRectangle(cornerRadius: 16)).disabled(saving || prepared == nil)
+                            .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(16))).disabled(saving || prepared == nil)
                         ArtworkAdjustmentControls(adjustment: $adjustment, base: controlBase)
                             .disabled(saving || prepared == nil)
-                    }.padding(16).appGlass()
-                    VStack(alignment: .leading, spacing: 12) {
+                    }.padding(adaptive.visual(16)).appGlass()
+                    VStack(alignment: .leading, spacing: adaptive.visual(12)) {
                         Text("默认照片").font(.headline)
                         ScrollView(.horizontal) {
-                            HStack(alignment: .top, spacing: 12) {
+                            HStack(alignment: .top, spacing: adaptive.visual(12)) {
                                 if let cover = overview.cover {
                                     Button { read(cover) } label: {
                                         PickPortrait(cover: cover, silhouette: nil)
-                                            .frame(width: 76, height: 76)
-                                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                                            .frame(width: adaptive.visual(76), height: adaptive.visual(76))
+                                            .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12)))
                                             .overlay {
-                                                RoundedRectangle(cornerRadius: 12)
+                                                RoundedRectangle(cornerRadius: adaptive.visual(12))
                                                     .strokeBorder(selectedURL == cover ? theme.palette.accent : .clear, lineWidth: 3)
                                             }
                                     }.buttonStyle(.plain).disabled(saving).accessibilityLabel("当前封面")
@@ -57,20 +58,20 @@ struct WorkArtworkUpdateSheet: View {
                                         if let url = item.url { read(url) }
                                     } label: {
                                         PickPortrait(cover: item.url, silhouette: nil)
-                                            .frame(width: 76, height: 76)
-                                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                                            .frame(width: adaptive.visual(76), height: adaptive.visual(76))
+                                            .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12)))
                                             .overlay {
-                                                RoundedRectangle(cornerRadius: 12)
+                                                RoundedRectangle(cornerRadius: adaptive.visual(12))
                                                     .strokeBorder(item.url != nil && selectedURL == item.url ? theme.palette.accent : .clear, lineWidth: 3)
                                             }
                                     }.buttonStyle(.plain).disabled(saving || item.url == nil)
                                         .accessibilityLabel("选择猫猫封面：\(item.title)")
                                 }
-                            }.padding(3)
+                            }.padding(adaptive.visual(3))
                         }.scrollIndicators(.hidden)
                     }
                     if !localImages.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: adaptive.visual(12)) {
                             Text("本地图片").font(.headline)
                             WorkArtworkChoices(images: localImages, selected: selectedURL) { url in
                                 read(url)
@@ -79,7 +80,7 @@ struct WorkArtworkUpdateSheet: View {
                     }
                     if localImages.isEmpty { Text("本作暂无本地图片。").font(.subheadline) }
                     if let error { Text(error).foregroundStyle(.red) }
-                }.padding(20).frame(maxWidth: 700).frame(maxWidth: .infinity)
+                }.padding(adaptive.visual(20)).frame(maxWidth: 700).frame(maxWidth: .infinity)
             }
             .background { AppAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
             .styledNavigationTitle("更换作品封面")
@@ -162,21 +163,22 @@ struct WorkArtworkUpdateSheet: View {
 
 /// 封面与人物头像共用的文件夹缩略图和选中样式。
 struct WorkArtworkChoices: View {
+    @Environment(\.appLayout) private var adaptive
     let images: [URL]
     let selected: URL?
     let onSelect: (URL) -> Void
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 12)], spacing: 12) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: adaptive.visual(100)), spacing: adaptive.visual(12))], spacing: adaptive.visual(12)) {
             ForEach(images, id: \.self) { url in
                 Button { onSelect(url) } label: {
-                    VStack(spacing: 5) {
+                    VStack(spacing: adaptive.visual(5)) {
                         LocalArtwork(url: url, fit: true, maximumPixels: 320)
                             .aspectRatio(1, contentMode: .fit)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12)))
                             .overlay {
-                                RoundedRectangle(cornerRadius: 12)
+                                RoundedRectangle(cornerRadius: adaptive.visual(12))
                                     .strokeBorder(selected == url ? theme.palette.accent : .clear, lineWidth: 3)
                             }
                         Text(url.lastPathComponent).font(.caption2).lineLimit(2)

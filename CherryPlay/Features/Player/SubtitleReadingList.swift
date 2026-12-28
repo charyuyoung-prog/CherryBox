@@ -2,6 +2,11 @@ import SwiftUI
 import UIKit
 import CoreText
 
+extension EnvironmentValues {
+    @Entry var subtitleHighlightColor: Color? = nil
+    @Entry var subtitleLineSpacing: CGFloat? = nil
+}
+
 struct SubtitleLineLayout {
     let text: String
     var kerning: CGFloat = 0
@@ -101,12 +106,14 @@ struct SubtitleReadingList: UIViewRepresentable {
     var usesThemeColorsForSubtitleGlow = false
     var subtitleGlowScale: Float = 1
     var usesLightInk = false
+    var highlightColor: Color? = nil
+    var lineSpacing: CGFloat? = nil
     var extendsSingleWindowPastBottom = false
     var singleCaptionBottomY: CGFloat? = nil
     var singleCaptionPadding: CGFloat = 30
     private var singleWindowHeight: CGFloat { min(size.height, max(72, fontSize * 4)) }
     private var trailingInset: CGFloat { inline || tracksBrowseFocus ? leadingInset : 8 }
-    private var cueSpacing: CGFloat { singleCaption ? 0 : (inline ? 24 : 28) }
+    private var cueSpacing: CGFloat { singleCaption ? 0 : (lineSpacing ?? (inline ? 24 : 28)) }
     let followsPlayback: Bool
     let reduceMotion: Bool
     let theme: AppTheme
@@ -286,6 +293,7 @@ struct SubtitleReadingList: UIViewRepresentable {
             let documentChanged = !positioned || input.cues != next.cues
             let metricsChanged = documentChanged || previousSize.width != next.size.width
                 || previousFont != next.fontSize || previousInset != next.leadingInset
+                || input.lineSpacing != next.lineSpacing
                 || input.inline != next.inline || input.alignment != next.alignment
                 || input.singleCaption != next.singleCaption
                 || input.singleCaptionPadding != next.singleCaptionPadding
@@ -299,7 +307,7 @@ struct SubtitleReadingList: UIViewRepresentable {
             let resumed = next.followsPlayback && !wasFollowing
             let targetChanged = lastReadingIndex != next.readingIndex
             let previousHighlight = highlightedID
-            let stylingChanged = input.theme != next.theme || input.usesSoftSubtitleGlow != next.usesSoftSubtitleGlow
+            let stylingChanged = input.highlightColor != next.highlightColor || input.theme != next.theme || input.usesSoftSubtitleGlow != next.usesSoftSubtitleGlow
                 || input.subtitleGlowScale != next.subtitleGlowScale || input.usesLightInk != next.usesLightInk
             if next.singleCaption && next.followsPlayback && positioned && !geometryChanged && !next.reduceMotion,
                (!browsing || resumed || forced), (input.activeID != next.activeID || resumed) {
@@ -325,8 +333,7 @@ struct SubtitleReadingList: UIViewRepresentable {
                 let startedFont = UIFont.systemFont(ofSize: next.fontSize, weight: next.singleCaption ? .medium : .semibold)
                 let paragraph = NSMutableParagraphStyle()
                 // 字幕文件内的换行仍属同一句；相邻时间段的留白由 cueSpacing 负责。
-                paragraph.lineSpacing = 4
-                paragraph.paragraphSpacing = 4
+                paragraph.lineHeightMultiple = 1.1
                 paragraph.alignment = next.alignment
                 let measure = UILabel(); measure.numberOfLines = 0
                 let width = max(1, next.size.width - next.leadingInset - next.trailingInset)
@@ -338,7 +345,7 @@ struct SubtitleReadingList: UIViewRepresentable {
                 }
                 textHeights = captions.map { text in
                     measure.attributedText = text
-                    let minimumHeight: CGFloat = next.singleCaptionBottomY == nil && next.singleCaptionPadding == 30 ? 44 : 1
+                    let minimumHeight: CGFloat = (next.singleCaption || next.lineSpacing == nil) && next.singleCaptionBottomY == nil && next.singleCaptionPadding == 30 ? 44 : 1
                     return max(minimumHeight, ceil(measure.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height))
                 }
                 heights = textHeights.enumerated().map { index, height in
@@ -490,9 +497,11 @@ struct SubtitleReadingList: UIViewRepresentable {
         }
 
         private func updateGlow(_ cell: SubtitleReadingCell, highlighted: Bool, animated: Bool) {
+            let defaultInk = input.usesLightInk ? DaytimePlayerColors.primary : input.theme.subtitleForeground
+            cell.caption.textColor = UIColor(highlighted ? input.highlightColor ?? defaultInk : defaultInk)
             let theme = input.theme
             let layer = cell.caption.layer
-            let dayGlowStrength: Float = input.usesThemeColorsForSubtitleGlow ? 0.62 : 0.775
+            let dayGlowStrength: Float = input.usesThemeColorsForSubtitleGlow ? 0.50 : 0.62
             let bloomOpacity: Float = theme == .day && highlighted ? dayGlowStrength : 0
             if animated && cell.bloom.layer.opacity != bloomOpacity {
                 let fade = CABasicAnimation(keyPath: "opacity")

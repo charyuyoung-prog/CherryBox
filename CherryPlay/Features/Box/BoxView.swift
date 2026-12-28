@@ -80,10 +80,13 @@ private struct PickView: View {
     @State private var repairError: String?
     @State private var selection: BoxPage = .pickedForYou
     @State private var filter = PickedFilter.all
+    @AppStorage(ListeningThresholds.workMinutesKey) private var workListeningMinutes = ListeningThresholds.defaultWorkMinutes
+    @State private var preparedListening = PreparedListening()
     @Query(filter: #Predicate<Work> { !$0.isHidden && $0.trashedAt == nil },
            sort: \Work.importedAt, order: .reverse) private var works: [Work]
     @Query private var profiles: [PickProfile]
     @State private var preparedPeople = PreparedPeople()
+    @State private var leadPeople = ObservedPreparation([PickEntry]())
     @State private var automatic: [PickEntry] = []
     @State private var sources: [PickSource] = []
     @State private var classified = ObservedPreparation(PickListeningClassification())
@@ -103,25 +106,33 @@ private struct PickView: View {
         let input = PreparationInput(request: completedRequest, works: workIDs, profiles: profiles.map(\.persistentModelID))
         let ready = request != nil && completedRequest == request && preparedInput == input && preparedPeople.ready
         let canClassify = ready && classified.value.repairedWorks.isEmpty && classified.value.repairedPeople.isEmpty
+        let thresholds = ListeningThresholds(workMinutes: workListeningMinutes)
+        let heardWorkIDs = filter == .unheard ? preparedHeardWorkIDs(using: thresholds) : nil
         ZStack {
             Group {
                 if selection == .pick2 {
-                    BoxPick2View(filter: $filter, people: preparedPeople.entries, works: works, sources: sources,
-                                 loading: !canClassify,
+                    BoxPick2View(filter: $filter, people: leadPeople.value, sources: sources,
+                                 loading: !canClassify, heardWorkIDs: heardWorkIDs,
                                  classification: classified.value, saveCategory: savePerson)
                 } else {
-                    BoxPickedForYouView(filter: $filter, classification: classified.value, works: works, classificationReady: canClassify, saveCategory: saveWork)
+                    BoxPickedForYouView(filter: $filter, classification: classified.value, works: works,
+                                         heardWorkIDs: heardWorkIDs, classificationReady: canClassify, saveCategory: saveWork)
                 }
             }
             .id(selection).transition(.opacity)
         }
         .environment(\.boxPageSelection, $selection)
+        .prepareListening(preparedListening, works: filter == .unheard ? works : [],
+                          includesHiddenTracks: !thresholds.isWorkThresholdEnabled)
         .prepareObserved(catalogRequest, input: workIDs) { [works] in
             HomeGreetingCatalog.Snapshot.unique(works)
         }
         .task(id: input) {
             guard input.request != nil else { return }
             preparedPeople.connect(automatic: automatic, sources: sources, profiles: profiles)
+            leadPeople.connect { [preparedPeople] in
+                preparedPeople.entries.compactMap { $0.leadingAppearances() }
+            }
             classified.connect { [works, profiles, preparedPeople] in
                 Self.snapshot(works: works, profiles: profiles, entries: preparedPeople.entries)
             }
@@ -129,6 +140,7 @@ private struct PickView: View {
         }
         .onDisappear {
             preparedPeople.disconnect()
+            leadPeople.disconnect()
             classified.disconnect()
             preparedInput = nil
         }
@@ -153,6 +165,16 @@ private struct PickView: View {
             completedRequest = request
         }
     }
+    private func preparedHeardWorkIDs(using thresholds: ListeningThresholds) -> Set<UUID>? {
+        let values = preparedListening.values
+        let visibleIDs = works.lazy.filter { !$0.isDeleted }.map(\.id)
+        guard visibleIDs.allSatisfy({ values[$0] != nil }) else { return nil }
+        return Set(visibleIDs.filter { id in
+            guard let value = values[id] else { return false }
+            return thresholds.hasListenedToWork(seconds: value.seconds, lastListened: value.lastListened)
+        })
+    }
+
     private static func snapshot(works: [Work], profiles: [PickProfile], entries: [PickEntry]) -> PickListeningClassification {
         let workChoices = Dictionary(uniqueKeysWithValues: works.map { ($0.id, $0.pickedListeningCategory ?? "") })
         let personChoices = Dictionary(profiles.lazy.filter {
@@ -190,19 +212,18 @@ private struct BoxPick2View: View {
     @State private var categoryError: String?
     @Binding var filter: PickedFilter
     let people: [PickEntry]
-    let works: [Work]
     let sources: [PickSource]
     let loading: Bool
+    let heardWorkIDs: Set<UUID>?
     let classification: PickListeningClassification
     let saveCategory: (PickedCategory?, PickEntry) throws -> () throws -> Void
     @State private var selectedID: String?
     @AppStorage("pick.people.shuffleSeed") private var shuffleSeed = 0
 
     var body: some View {
-        let worksByID = Dictionary(uniqueKeysWithValues: works.map { ($0.id, $0) })
         let matching = people.filter { person in
             filter.includes(category: classification.people[person.id],
-                            unheard: person.workIDs.compactMap { worksByID[$0] }.allSatisfy(PickedFilter.isUnheard))
+                            unheard: heardWorkIDs?.isDisjoint(with: person.workIDs) == true)
         }
         let shown = matching.sorted {
             boxPickRank($0.id, seed: UInt64(shuffleSeed)) < boxPickRank($1.id, seed: UInt64(shuffleSeed))
@@ -229,7 +250,7 @@ private struct BoxPick2View: View {
             BoxPickFilters(selection: $filter)
                 .onChange(of: filter) { selectedID = nil }
         } empty: {
-            if loading {
+            if loading || (filter == .unheard && heardWorkIDs == nil) {
                 ProgressView("正在读取人物…")
             } else {
                 ContentUnavailableView(filter == .all ? "还没有人物" : "没有符合筛选的人物",
@@ -266,7 +287,7 @@ private struct BoxPick2View: View {
         .task(id: quickPlayback.choices.map(\.id)) {
             let ids = Set(quickPlayback.choices.map(\.id))
             playbackInformation = Dictionary(sources.lazy.filter { ids.contains($0.id) }.map {
-                ($0.id, LibraryWorkInfo(overview: $0.overview))
+                ($0.id, LibraryWorkInfo(overview: $0.overview, source: $0))
             }, uniquingKeysWith: { first, _ in first })
         }
         .onDisappear { quickPlayback.cancelQuickPlayback() }
@@ -309,6 +330,7 @@ private struct BoxPickPersonDinder: View {
 }
 
 private struct BoxPickPersonInformation: View {
+    @Environment(\.appLayout) private var adaptive
     let person: PickEntry
     let close: () -> Void
     @Environment(\.appTheme) private var theme
@@ -331,14 +353,14 @@ private struct BoxPickPersonInformation: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("关闭人物资料")
             }
-            .padding(.leading, 20).padding(.trailing, 8)
+            .padding(.leading, adaptive.visual(20)).padding(.trailing, adaptive.visual(8))
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: adaptive.visual(16)) {
                     Text(person.name).font(.title2.weight(.semibold))
                         .workNamePrivacy()
                         .accessibilityAddTraits(.isHeader)
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                         if !person.creditedActors.isEmpty {
                             LabeledContent("CV", value: person.creditedActors.joined(separator: "、"))
                         }
@@ -346,14 +368,14 @@ private struct BoxPickPersonInformation: View {
                             LabeledContent(fact.label, value: fact.value)
                         }
                     }
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                         Text("人物简介").font(.headline).accessibilityAddTraits(.isHeader)
                         Text(introduction.isEmpty ? "暂无人物简介" : introduction)
                             .foregroundStyle(theme.palette.secondaryText)
                             .textSelection(.enabled)
                     }
                     if !person.tags.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                             Text("标签").font(.headline).accessibilityAddTraits(.isHeader)
                             PickTagLayout {
                                 ForEach(person.tags) { tag in
@@ -364,7 +386,7 @@ private struct BoxPickPersonInformation: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
+                .padding(adaptive.visual(20))
             }
         }
         .foregroundStyle(theme.palette.primaryText)
@@ -372,6 +394,7 @@ private struct BoxPickPersonInformation: View {
 }
 
 private struct BoxPickPersonCard: View {
+    @Environment(\.appLayout) private var adaptive
     private static let factColors: [PickTagColor] = [.lavender, .rose, .blue, .mint, .gold]
 
     let person: PickEntry
@@ -410,7 +433,7 @@ private struct BoxPickPersonCard: View {
         let facts = person.detailLayout.displayFields(person.fields).filter {
             !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: adaptive.visual(10)) {
             GeometryReader { geometry in
                 PickPortrait(cover: person.cover, silhouette: person.silhouette, photo: person.photo,
                              photoURL: person.photoURL, builtinAdjustment: person.builtinAdjustment,
@@ -421,12 +444,12 @@ private struct BoxPickPersonCard: View {
             .artworkPrivacy()
             .accessibilityHidden(true)
             .frame(height: min(height, width * (compact ? 1.55 : 1.62)) * (compact ? 0.45 : 0.40))
-            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(16)))
             .overlay(alignment: .topLeading) {
                 if let category { BoxPickCategoryBadge(category: category, compact: compact, ink: cardInk) }
             }
 
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: adaptive.visual(7)) {
                 Text(person.name)
                     .font(.system(.headline, design: .serif).weight(.semibold))
                     .lineLimit(2)
@@ -442,7 +465,7 @@ private struct BoxPickPersonCard: View {
             }
 
             if !facts.isEmpty {
-                PickTagLayout(spacing: 6, rowSpacing: 5, maxRows: 2) {
+                PickTagLayout(spacing: adaptive.visual(6), rowSpacing: 5, maxRows: 2) {
                     ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
                         let color = Self.factColors[index % Self.factColors.count]
                         WorkDetailMetadataChip(title: fact.label, value: fact.value,
@@ -456,14 +479,14 @@ private struct BoxPickPersonCard: View {
 
             if !compact { actions }
         }
-        .padding(12)
+        .padding(adaptive.visual(12))
         .frame(width: width, height: height, alignment: .topLeading)
         .foregroundStyle(cardInk)
         .background {
             BoxPickCardBackplate(width: width, height: height, compact: compact,
                                  tintColor: artworkGlass?.tint, frostedCover: artworkGlass?.cover)
         }
-        .contentShape(RoundedRectangle(cornerRadius: 26))
+        .contentShape(RoundedRectangle(cornerRadius: adaptive.visual(26)))
         .onChange(of: isArtworkReady, initial: true) { _, ready in
             artworkReady?(ready)
         }
@@ -481,7 +504,7 @@ private struct BoxPickPersonCard: View {
     }
 
     private var actions: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: adaptive.visual(8)) {
             if let play {
                 Button(action: play) {
                     Label(playing ? "暂停收听" : "快速收听", systemImage: playing ? "pause.fill" : "play.fill")
@@ -533,6 +556,7 @@ private extension EnvironmentValues {
 }
 
 struct BoxPageHeading<Tools: View>: View {
+    @Environment(\.appLayout) private var adaptive
     @Binding var selection: BoxPage
     @ViewBuilder let tools: () -> Tools
 
@@ -564,12 +588,12 @@ struct BoxPageHeading<Tools: View>: View {
         return Button {
             withAnimation(.easeInOut(duration: 0.22)) { selection = nextPage }
         } label: {
-            HStack(alignment: .bottom, spacing: 4) {
+            HStack(alignment: .bottom, spacing: adaptive.visual(4)) {
                 RosterPageTitle(title: selection.title, ink: pickOnPink ? DaytimePlayerColors.primary : nil)
                 Image(systemName: "arrow.left.arrow.right")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(pickOnPink ? DaytimePlayerColors.secondary : theme.palette.secondaryText)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, adaptive.visual(8))
                     .accessibilityHidden(true)
             }
             .contentShape(Rectangle())

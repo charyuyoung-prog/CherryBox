@@ -3,20 +3,21 @@ import SwiftData
 import Darwin
 
 struct AppStorageUsageView: View {
+    @Environment(\.appLayout) private var adaptive
     @Environment(\.appTheme) private var theme
     @State private var usage: AppStorageUsage?
     @State private var refreshID = 0
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: adaptive.visual(24)) {
                 if let usage {
                     section("合计") {
                         Text(formatted(usage.total))
                             .font(.system(size: 32, weight: .semibold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(theme.palette.accent)
-                            .padding(.vertical, 16)
+                            .padding(.vertical, adaptive.visual(16))
                     }
                     section("储存构成") {
                         ForEach(AppStorageUsage.Category.allCases, id: \.self) { category in
@@ -37,14 +38,14 @@ struct AppStorageUsageView: View {
                     ProgressView()
                         .accessibilityLabel("正在统计储存空间")
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 24)
+                        .padding(.vertical, adaptive.visual(24))
                 }
             }
             .buttonStyle(.plain)
             .foregroundStyle(theme.palette.primaryText)
             .playbackContentPadding()
             .frame(maxWidth: 640)
-            .padding(AppLayout.pageHorizontalInset)
+            .padding(adaptive.pageInset)
             .frame(maxWidth: .infinity)
         }
         .background { HomeAtmosphere() }
@@ -76,7 +77,7 @@ struct AppStorageUsageView: View {
     }
 
     private func storageRow(_ title: String, symbol: String, value: String? = nil, opensDetail: Bool = false) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: adaptive.visual(8)) {
             SettingsIconLabel(title, symbol: symbol, columnWidth: 18, iconSize: 18)
             Spacer(minLength: 0)
             if let value { Text(value).monospacedDigit().foregroundStyle(theme.palette.secondaryText) }
@@ -240,6 +241,7 @@ private nonisolated struct AppStorageUsage: Sendable {
             return "图片处理暂存"
         }
         if folder.hasPrefix("CherryPlayRelinking-") || folder.hasPrefix("CherryPlayRelinkZIP-") { return "文件重新关联暂存" }
+        if folder.hasPrefix("OpenListZIPPreview-") { return "OpenList ZIP 试听暂存" }
         return "其他临时文件"
     }
 
@@ -510,6 +512,7 @@ private nonisolated struct UnlinkedWorkFolder: Identifiable, Sendable {
 }
 
 private struct SourceArtworkCleanupPreview: View {
+    @Environment(\.appLayout) private var adaptive
     @Environment(\.modelContext) private var context
     @Environment(\.appTheme) private var theme
     @State private var results: [SourceArtworkCopyCheck.Result]?
@@ -545,7 +548,7 @@ private struct SourceArtworkCleanupPreview: View {
         .task { await load() }
         .disabled(shrinking)
         .overlay {
-            if shrinking { ProgressView("正在缩小副本…").padding(16).homeGlass() }
+            if shrinking { ProgressView("正在缩小副本…").padding(adaptive.visual(16)).homeGlass() }
         }
         .confirmationDialog("清理已匹配的高清副本？", isPresented: $confirming, titleVisibility: .visible) {
             Button("替换为小预览", role: .destructive) { Task { await shrink() } }

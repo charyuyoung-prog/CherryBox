@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct WorkIntroductionEditor: View {
+    @Environment(\.appLayout) private var adaptive
     let work: Work
     let overview: WorkOverview
     enum Kind {
@@ -91,12 +92,12 @@ struct WorkIntroductionEditor: View {
     var body: some View {
         LibraryNavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 24) {
+                LazyVStack(alignment: .leading, spacing: adaptive.visual(24)) {
                     if characters {
                         Text("此处仅修改故事详情页，不改变已关联的人物名片")
-                            .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+                            .appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
                         ForEach($people) { $person in
-                            VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                                 CompactEditorGroup {
                                     TextField("人物姓名", text: $person.name)
                                         .multilineTextAlignment(.leading)
@@ -105,7 +106,7 @@ struct WorkIntroductionEditor: View {
                                     TextField("人物介绍", text: $person.body, axis: .vertical)
                                         .lineLimit(4...).accessibilityLabel("角色介绍正文")
                                 }
-                                HStack(spacing: 12) {
+                                HStack(spacing: adaptive.visual(12)) {
                                     Button(role: .destructive) {
                                         people.removeAll { $0.id == person.id }
                                     } label: {
@@ -130,9 +131,9 @@ struct WorkIntroductionEditor: View {
                         if kind == .synopsis { WorkEditorAction("恢复原始介绍") { text = original } }
                     }
                     if let error { Text(error).foregroundStyle(.red) }
-                }.padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity)
+                }.padding(adaptive.visual(20)).frame(maxWidth: 640).frame(maxWidth: .infinity)
             }
-            .font(.system(size: 16))
+            .appFormFont(.body)
             .scrollDismissesKeyboard(.interactively)
             .background { HomeAtmosphere() }
             .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)

@@ -1,22 +1,43 @@
 import Foundation
 
+/// 每次导入单独汇总，只计实际请求的文字资料。封面获取和本地入库另行处理。
+@MainActor final class ImportMetadataSummary {
+    private var succeeded = 0
+    private var failed = 0
+
+    func record(success: Bool) {
+        if success { succeeded += 1 } else { failed += 1 }
+    }
+
+    var message: String? {
+        guard succeeded + failed > 0 else { return nil }
+        return "成功 \(succeeded) 部，失败 \(failed) 部。"
+    }
+}
+
 extension DLsiteMetadataClient {
     /// 仅在用户发起的新建档案流程使用。采集失败时保留本地导入资料。
-    static func enrichImport(_ original: WorkOverview, code: String?) async throws -> (WorkOverview, PreparedWorkArtwork?) {
+    static func enrichImport(_ original: WorkOverview, code: String?,
+                             summary: ImportMetadataSummary? = nil) async throws -> (WorkOverview, PreparedWorkArtwork?) {
         guard let code, !original.hasSourceMetadataDocument else { return (original, nil) }
         let client = Self()
         let draft: DLsiteMetadataDraft
         do { draft = try await client.fetch(code) }
         catch {
             try Task.checkCancellation()
+            summary?.record(success: false)
             return (original, nil)
         }
+        summary?.record(success: true)
         var overview = original
         var fields = ["车牌": draft.code, "销售平台": "DLsite", "资料来源": draft.productURL.absoluteString]
         fields["标题"] = draft.title
         fields["社团"] = draft.circle
         if !draft.voiceActors.isEmpty { fields["声优"] = draft.voiceActors.joined(separator: "、") }
         fields["发售日"] = draft.releaseDate
+        fields["翻译"] = draft.translator
+        if !draft.scenarioWriters.isEmpty { fields["编剧"] = draft.scenarioWriters.joined(separator: "、") }
+        if !draft.illustrators.isEmpty { fields["插画"] = draft.illustrators.joined(separator: "、") }
         fields[DLsiteMetadataDraft.officialPriceField] = draft.officialPriceJPY.map { String($0) }
         overview.fields.merge(fields) { existing, _ in existing }
         if let title = overview.fields["标题"], !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

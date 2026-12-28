@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 只检索已有内存索引，不读取作品目录；空查询不创建人物卡片。
 struct HomeGreetingPersonPicker: View {
+    @Environment(\.appLayout) private var adaptive
     let people: [PickEntry]
     var workTitles: [UUID: String] = [:]
     @Binding var selection: String
@@ -16,8 +17,8 @@ struct HomeGreetingPersonPicker: View {
 
     var body: some View {
         LibraryNavigationStack {
-            VStack(spacing: 20) {
-                HStack(spacing: 8) {
+            VStack(spacing: adaptive.visual(20)) {
+                HStack(spacing: adaptive.visual(8)) {
                     Image(systemName: "magnifyingglass").foregroundStyle(theme.palette.secondaryText)
                     TextField("搜索作品、CV或人物名", text: $query)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -25,34 +26,34 @@ struct HomeGreetingPersonPicker: View {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
                             .accessibilityLabel("清空搜索")
                     }
-                }.font(.system(size: 16)).padding(.horizontal, 20).frame(minHeight: 52)
+                }.appFormFont(.body).padding(.horizontal, adaptive.visual(20)).frame(minHeight: 52)
                     .background {
-                        if theme == .day { RoundedRectangle(cornerRadius: 12).fill(.white) }
+                        if theme == .day { RoundedRectangle(cornerRadius: adaptive.visual(12)).fill(.white) }
                         else { HomeSettingsCardSurface(radius: 12) }
                     }
                 ScrollView {
                     if searchText.isEmpty {
                         Text("输入作品、CV或人物名后显示结果")
-                            .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
-                            .frame(maxWidth: .infinity).padding(.top, 20)
+                            .appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
+                            .frame(maxWidth: .infinity).padding(.top, adaptive.visual(20))
                     } else if searching {
-                        ProgressView().frame(maxWidth: .infinity).padding(.top, 20)
+                        ProgressView().frame(maxWidth: .infinity).padding(.top, adaptive.visual(20))
                     } else if results.isEmpty {
-                        Text("没有找到人物").font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+                        Text("没有找到人物").appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
                     } else {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), alignment: .leading, spacing: 20) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: adaptive.visual(12)), count: 3), alignment: .leading, spacing: adaptive.visual(20)) {
                             ForEach(results) { person in
-                                Button { selection = person.id; dismiss() } label: { PickCard(entry: person) }
+                                Button { selection = person.id; dismiss() } label: { PickCard(entry: person, actor: person.leadingActor) }
                                     .buttonStyle(.plain)
                             }
                         }
                         if hasMore {
                             Text("仅显示前60项，请补充关键词缩小范围")
-                                .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText).padding(.top, 12)
+                                .appFormFont(.note).foregroundStyle(theme.palette.secondaryText).padding(.top, adaptive.visual(12))
                         }
                     }
                 }.scrollDismissesKeyboard(.interactively)
-            }.padding(20)
+            }.padding(adaptive.visual(20))
                 .frame(maxWidth: 640).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background { HomeAtmosphere() }
                 .foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
@@ -95,7 +96,7 @@ nonisolated enum HomeGreetingSearch {
     }
     static func index(_ people: [PickEntry], workTitles: [UUID: String]) -> [Record] {
         people.map { person in
-            Record(person: person, fields: [person.name, person.actor] + person.creditedActors + person.workIDs.compactMap { workTitles[$0] })
+            Record(person: person, fields: [person.name] + person.leadingActors + person.workIDs.compactMap { workTitles[$0] })
         }
     }
     static func matches(_ records: [Record], query: String) -> [PickEntry] {

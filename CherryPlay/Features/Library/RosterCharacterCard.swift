@@ -2,15 +2,27 @@ import SwiftUI
 
 /// 花名册的人物名牌：连贯的肖像与玻璃底部，列表文字与照片顶端对齐。
 struct RosterCharacterCard: View {
+    @Environment(\.appLayout) private var adaptive
     let entry: PickEntry
     let mode: LibraryDisplayMode
     var reservesFavoriteSpace = false
+    var creditTint: Color? = nil
+    var showsCV = true
     @Environment(\.appTheme) private var theme
     @Environment(\.pickTagCategoryTexts) private var categoryTexts
     @Environment(\.pickTagLibrary) private var tagLibrary
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .caption2) private var metadataSize = 10.0
     @ScaledMetric(relativeTo: .caption2) private var tagTextHeight = 14.0
+
+    @ScaledMetric(relativeTo: .headline) private var nameScale: CGFloat = 1
+    @ScaledMetric(relativeTo: .subheadline) private var subtitleScale: CGFloat = 1
+
+    private var nameFont: Font {
+        if adaptive.visualScale == 1 { return .system(.headline, design: .serif).weight(.bold) }
+        return .system(size: adaptive.text(17, minimum: 15, dynamicScale: nameScale),
+                       weight: adaptive.prefersLighterInk ? .semibold : .bold, design: .serif)
+    }
 
     private var actor: String {
         entry.actor.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未知" : entry.actor
@@ -24,12 +36,12 @@ struct RosterCharacterCard: View {
             } else if compact {
                 compactCard
             } else if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: adaptive.visual(6)) {
                     portrait.aspectRatio(1, contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 18))
-                    details.padding(.horizontal, 6).padding(.bottom, 6)
+                        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(18)))
+                    details.padding(.horizontal, 6).padding(.bottom, adaptive.visual(6))
                 }
-                .padding(6).homeGlass(radius: 24, artwork: true, showsFlowers: false)
+                .padding(adaptive.visual(6)).homeGlass(radius: adaptive.visual(24), artwork: true, showsFlowers: false)
             } else {
                 comparisonPortraitCard
             }
@@ -39,11 +51,11 @@ struct RosterCharacterCard: View {
     }
 
     private var compactCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: adaptive.visual(8)) {
             portrait.aspectRatio(0.9, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 18))
-            VStack(alignment: .leading, spacing: 5) {
-                Text(entry.name).font(.system(.caption, design: .serif).weight(.semibold))
+                .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(18)))
+            VStack(alignment: .leading, spacing: adaptive.visual(5)) {
+                Text(entry.name).font(.system(.caption, design: .serif).weight(adaptive.prefersLighterInk ? .medium : .semibold))
                     .foregroundStyle(theme.palette.primaryText)
                     .lineLimit(1).truncationMode(.tail)
                 Text(personalInformation).font(.caption2)
@@ -72,34 +84,35 @@ struct RosterCharacterCard: View {
                     }
                     .overlay(alignment: .bottom) {
                         centeredInformation
-                            .padding(.horizontal, 9).padding(.vertical, 6)
+                            .padding(.horizontal, adaptive.visual(9)).padding(.vertical, adaptive.visual(6))
                             .frame(maxWidth: .infinity)
                             .background(alignment: .bottomTrailing) {
                                 HomeFloralEtching(theme: theme, showsWholeFlower: true)
-                                    .frame(width: 30, height: 30)
-                                    .padding(.trailing, 5).padding(.bottom, 3)
+                                    .frame(width: adaptive.visual(30), height: adaptive.visual(30))
+                                    .padding(.trailing, adaptive.visual(5)).padding(.bottom, adaptive.visual(3))
                             }
-                            .homeGlass(radius: 24, artwork: true, showsFlowers: false, translucentArtwork: true)
+                            .homeGlass(radius: adaptive.visual(24), artwork: true, showsFlowers: false, translucentArtwork: true)
                             .overlay {
-                                RoundedRectangle(cornerRadius: 24)
-                                    .strokeBorder(.white.opacity(theme == .day ? 0.38 : 0.16), lineWidth: 0.5)
+                                RoundedRectangle(cornerRadius: adaptive.visual(24))
+                                    .strokeBorder(.white.opacity(theme == .day ? 0.38 : 0.16), lineWidth: adaptive.stroke(0.5))
                             }
-                            .padding(.horizontal, 7).padding(.bottom, 5)
+                            .padding(.horizontal, adaptive.visual(7)).padding(.bottom, adaptive.visual(5))
                     }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 25))
+            .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(25)))
             .overlay {
-                RoundedRectangle(cornerRadius: 25)
-                    .strokeBorder(.white.opacity(theme == .day ? 0.4 : 0.15), lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: adaptive.visual(25))
+                    .strokeBorder(.white.opacity(theme == .day ? 0.4 : 0.15), lineWidth: adaptive.stroke(0.5))
             }
     }
 
     private var centeredInformation: some View {
-        VStack(spacing: 3) {
-            Text(entry.name).font(.system(.headline, design: .serif).weight(.bold))
+        VStack(spacing: adaptive.visual(3)) {
+            Text(entry.name).font(nameFont)
                 .foregroundStyle(theme.palette.primaryText).lineLimit(2)
             Text(actor).font(.caption.weight(.medium)).foregroundStyle(theme.palette.accent).lineLimit(1)
+                .opacity(showsCV ? 1 : 0).accessibilityHidden(!showsCV)
             Text(personalInformation).font(.system(size: metadataSize))
                 .foregroundStyle(theme.palette.primaryText.opacity(0.75))
         }
@@ -108,21 +121,20 @@ struct RosterCharacterCard: View {
     }
 
     private var comparisonListCard: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: adaptive.visual(8)) {
             details
         }
-        .padding(.leading, 172).padding(.trailing, 12).padding(.vertical, 12)
-        .frame(height: reservesFavoriteSpace ? 160 : nil, alignment: .top)
-        .frame(minHeight: reservesFavoriteSpace ? nil : 134, alignment: .top)
+        .padding(.leading, adaptive.visual(172)).padding(.trailing, adaptive.visual(12)).padding(.vertical, adaptive.visual(12))
+        .frame(minHeight: adaptive.visual(reservesFavoriteSpace ? 160 : 134), alignment: .top)
         .background(alignment: .bottomTrailing) {
-            HStack(alignment: .bottom, spacing: -5) {
-                HomeFloralEtching(theme: theme, showsWholeFlower: true).frame(width: 28, height: 28)
-                HomeFloralEtching(theme: theme, showsWholeFlower: true).frame(width: 46, height: 46)
-            }.padding(.trailing, 6).padding(.bottom, 5)
+            HStack(alignment: .bottom, spacing: adaptive.visual(-5)) {
+                HomeFloralEtching(theme: theme, showsWholeFlower: true).frame(width: adaptive.visual(28), height: adaptive.visual(28))
+                HomeFloralEtching(theme: theme, showsWholeFlower: true).frame(width: adaptive.visual(46), height: adaptive.visual(46))
+            }.padding(.trailing, adaptive.visual(6)).padding(.bottom, adaptive.visual(5))
         }
         .background {
             GeometryReader { geometry in
-                portrait.frame(width: 180, height: geometry.size.height)
+                portrait.frame(width: adaptive.visual(180), height: geometry.size.height)
                     .mask {
                         LinearGradient(stops: [
                             .init(color: .white, location: 0),
@@ -132,11 +144,11 @@ struct RosterCharacterCard: View {
                             .init(color: .clear, location: 1)
                         ], startPoint: .leading, endPoint: .trailing)
                     }
-                    .offset(x: -8)
+                    .offset(x: -adaptive.visual(8))
             }
         }
-        .homeGlass(radius: 24, showsFlowers: false)
-        .clipShape(RoundedRectangle(cornerRadius: 24))
+        .homeGlass(radius: adaptive.visual(24), showsFlowers: false)
+        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(24)))
     }
 
     private func portraitCardLayout() -> some View {
@@ -147,12 +159,12 @@ struct RosterCharacterCard: View {
                 .aspectRatio(0.9, contentMode: .fit)
                 .overlay { PortraitGlassFade(edgeOnly: true) }
             details
-                .padding(.horizontal, 11)
-                .padding(.top, 7)
-                .padding(.bottom, 8)
+                .padding(.horizontal, adaptive.visual(11))
+                .padding(.top, adaptive.visual(7))
+                .padding(.bottom, adaptive.visual(8))
         }
-        .homeGlass(radius: 25, artwork: true, showsFlowers: false)
-        .clipShape(RoundedRectangle(cornerRadius: 25))
+        .homeGlass(radius: adaptive.visual(25), artwork: true, showsFlowers: false)
+        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(25)))
     }
 
     private var portrait: some View {
@@ -162,38 +174,40 @@ struct RosterCharacterCard: View {
     }
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: adaptive.visual(4)) {
             if mode == .list {
-                scrollingLine(entry.name, font: .system(.headline, design: .serif).weight(.semibold),
+                scrollingLine(entry.name, font: .system(.headline, design: .serif).weight(adaptive.prefersLighterInk ? .medium : .semibold),
                               color: theme.palette.primaryText, tracking: 0.2)
                     .padding(.trailing, reservesFavoriteSpace ? 34 : 0)
-                scrollingLine(actor, font: .caption, color: theme.palette.accent.opacity(0.9))
+                scrollingLine(actor, font: .caption, color: creditTint ?? theme.palette.accent.opacity(0.9))
+                    .opacity(showsCV ? 1 : 0).accessibilityHidden(!showsCV)
                 scrollingLine("\(personalInformation) · \(field(["身高", "身長", "height"]))",
                               font: .caption2, color: theme.palette.secondaryText)
             } else {
                 Text(entry.name)
-                    .font(.system(.subheadline, design: .serif).weight(.semibold)).tracking(0.2)
+                    .font(.system(size: adaptive.text(15, minimum: 14, dynamicScale: subtitleScale), weight: adaptive.prefersLighterInk ? .medium : .semibold, design: .serif)).tracking(adaptive.visual(0.2))
                     .foregroundStyle(theme.palette.primaryText)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 Text(actor).font(.caption2).foregroundStyle(theme.palette.accent.opacity(0.9))
+                    .opacity(showsCV ? 1 : 0).accessibilityHidden(!showsCV)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                 Text(personalInformation).font(.caption2).foregroundStyle(theme.palette.secondaryText)
             }
             if mode == .list && (reservesFavoriteSpace || !entry.tags.isEmpty) {
-                PickTagLayout(spacing: 4) {
+                PickTagLayout(spacing: adaptive.visual(4)) {
                     ForEach(PickTags.priority(entry.tags)) { rawTag in
                         let tag = PickTagLibraryStore.resolved(rawTag, definitions: tagLibrary)
                         Text(tag.name).font(.caption2).lineLimit(reservesFavoriteSpace ? 1 : nil)
-                            .padding(.horizontal, 7).padding(.vertical, 3)
-                            .frame(height: reservesFavoriteSpace ? tagTextHeight + 6 : nil)
+                            .padding(.horizontal, adaptive.visual(7)).padding(.vertical, adaptive.visual(3))
+                            .frame(height: reservesFavoriteSpace ? tagTextHeight + adaptive.visual(6) : nil)
                             .foregroundStyle(tag.color?.ink(for: theme) ?? theme.palette.accent)
                             .background((tag.color?.ink(for: theme) ?? theme.palette.accent).opacity(0.12), in: Capsule())
                             .accessibilityLabel("\(categoryTexts.title(tag.category))：\(tag.name)")
                     }
                 }
-                .frame(height: reservesFavoriteSpace ? (tagTextHeight + 6) * 3 + 8 : nil, alignment: .top)
+                .frame(height: reservesFavoriteSpace ? (tagTextHeight + adaptive.visual(6)) * 3 + adaptive.visual(8) : nil, alignment: .top)
                 .clipped()
-                .padding(.top, 3)
+                .padding(.top, adaptive.visual(3))
             }
         }
         .fixedSize(horizontal: false, vertical: true)

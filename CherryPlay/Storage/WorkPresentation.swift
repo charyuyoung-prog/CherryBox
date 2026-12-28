@@ -28,6 +28,7 @@ nonisolated struct WorkOverview: Sendable {
     var artwork: [URL] = []
     var fields: [String: String] = [:]
     var userFields: [String: String]? = nil
+    var purchaseListeningGoal: PurchaseListeningGoal? = nil
     var effectiveFields: [String: String] { fields.merging(userFields ?? [:]) { _, edited in edited } }
     var synopsis = ""
     var characters = ""

@@ -6,6 +6,42 @@ nonisolated struct ListeningDay: Codable, Sendable {
     var seconds: Double
 }
 
+/// 开启门槛后以已经汇总的秒数判断已听状态。关闭时沿用原有播放记录。
+nonisolated struct ListeningThresholds: Equatable, Sendable {
+    static let workMinutesKey = "statistics.listening.workMinutes"
+    static let workMinutesRange = 0...10
+    static let defaultWorkMinutes = 0
+    static let defaultTrackMinutes = 1
+
+    let workMinutes: Int
+    let trackMinutes: Int
+
+    init(workMinutes: Int = ListeningThresholds.defaultWorkMinutes,
+         trackMinutes: Int = ListeningThresholds.defaultTrackMinutes) {
+        self.workMinutes = min(Self.workMinutesRange.upperBound, max(Self.workMinutesRange.lowerBound, workMinutes))
+        self.trackMinutes = max(0, trackMinutes)
+    }
+
+    var isWorkThresholdEnabled: Bool { workMinutes > 0 }
+
+    func hasListenedToWork(seconds: Double, lastListened: Date? = nil) -> Bool {
+        if !isWorkThresholdEnabled && lastListened != nil { return true }
+        return meetsThreshold(seconds, minimum: Double(workMinutes) * 60)
+    }
+
+    func hasListenedToTrack(seconds: Double, duration: Double?) -> Bool {
+        let minimum = Double(trackMinutes) * 60
+        guard let duration, duration.isFinite, duration > 0 else {
+            return meetsThreshold(seconds, minimum: minimum)
+        }
+        return meetsThreshold(seconds, minimum: min(minimum, duration * 0.8))
+    }
+
+    private func meetsThreshold(_ seconds: Double, minimum: Double) -> Bool {
+        seconds.isFinite && seconds > 0 && seconds >= minimum
+    }
+}
+
 nonisolated enum ReviewPeriod: String, CaseIterable, Identifiable {
     case day, week, month, year, all
     var id: Self { self }

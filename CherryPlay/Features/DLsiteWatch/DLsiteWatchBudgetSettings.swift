@@ -3,12 +3,15 @@ import SwiftData
 
 /// 设置沿用设定页分组；显示选项与金额草稿均在保存后生效。
 struct DLsiteWatchBudgetSettings: View {
+    @Environment(\.appLayout) private var adaptive
     @Binding var showsMonthly: Bool
     @Binding var showsBudget: Bool
     @Binding var carrySince: Double
     let date: Date
     let currentDate: Date
     let unit: String
+    var showsAverage: Binding<Bool>?
+    var showsCompletion: Binding<Bool>?
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
@@ -21,6 +24,8 @@ struct DLsiteWatchBudgetSettings: View {
     @State private var draftShowsMonthly = true
     @State private var draftShowsBudget = true
     @State private var draftCarry = false
+    @State private var draftShowsAverage = true
+    @State private var draftShowsCompletion = true
     @State private var ready = false
     @State private var error: String?
     enum AmountField: String, Identifiable { case budget, spending; var id: String { rawValue } }
@@ -31,7 +36,16 @@ struct DLsiteWatchBudgetSettings: View {
     var body: some View {
         LibraryNavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 32) {
+                VStack(alignment: .leading, spacing: adaptive.visual(32)) {
+                    if showsAverage != nil {
+                        section("购入与收听", symbol: "rectangle.stack") {
+                            Toggle(isOn: $draftShowsCompletion) { rowLabel("显示目标完成率", symbol: "target") }
+                                .frame(minHeight: rowHeight).toggleStyle(SettingsCompactToggleStyle())
+                            Divider()
+                            Toggle(isOn: $draftShowsAverage) { rowLabel("显示小时均价", symbol: "clock") }
+                                .frame(minHeight: rowHeight).toggleStyle(SettingsCompactToggleStyle())
+                        }
+                    }
                     section("月度模块", symbol: "chart.pie") {
                         Toggle(isOn: $draftShowsMonthly) { rowLabel("显示月度预算与支出", symbol: "chart.bar") }
                             .frame(minHeight: rowHeight).toggleStyle(SettingsCompactToggleStyle())
@@ -45,14 +59,14 @@ struct DLsiteWatchBudgetSettings: View {
                         if draftShowsBudget {
                             section(title + "预算", symbol: "creditcard") {
                                 amountEntry(.budget, text: budgetText, placeholder: "未设置预算")
-                                    .padding(.vertical, 16)
+                                    .padding(.vertical, adaptive.visual(16))
                                 if isCurrent {
                                     Divider()
-                                    HStack(spacing: 8) {
+                                    HStack(spacing: adaptive.visual(8)) {
                                         rowLabel("应用范围", symbol: "calendar")
                                         Spacer(minLength: 8)
                                         Button { showingRange.toggle() } label: {
-                                            HStack(spacing: 6) {
+                                            HStack(spacing: adaptive.visual(6)) {
                                                 Text(future ? "本月及以后" : "仅本月")
                                                 Image(systemName: "chevron.down").font(.caption.weight(.semibold))
                                             }.font(.subheadline).foregroundStyle(theme.palette.accent)
@@ -73,14 +87,14 @@ struct DLsiteWatchBudgetSettings: View {
                         }
                         section(title + "支出", symbol: "bag") {
                             amountEntry(.spending, text: spendingText, placeholder: "自动统计")
-                                .padding(.top, 16).padding(.bottom, 12)
+                                .padding(.top, adaptive.visual(16)).padding(.bottom, adaptive.visual(12))
                             Text("留空采用购入资料；填写后采用手动金额。")
-                                .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText).padding(.bottom, 16)
+                                .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText).padding(.bottom, adaptive.visual(16))
                         }
                     }
-                }.padding(.horizontal, 20).padding(.vertical, 20)
+                }.padding(.horizontal, adaptive.visual(20)).padding(.vertical, adaptive.visual(20))
             }.background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
-                .styledNavigationTitle("题头与预算")
+                .styledNavigationTitle(showsAverage == nil ? "题头与预算" : "预算设置")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button { dismiss() } label: { PageActionSymbol(symbol: "xmark") }.accessibilityLabel("取消") }
                     ToolbarItem(placement: .confirmationAction) {
@@ -108,14 +122,14 @@ struct DLsiteWatchBudgetSettings: View {
     }
     private func amountEntry(_ field: AmountField, text: String, placeholder: String) -> some View {
         Button { editing = field } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: adaptive.visual(8)) {
                 Text(text.isEmpty ? placeholder : text).foregroundStyle(text.isEmpty ? theme.palette.secondaryText : theme.palette.primaryText)
                     .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                 Spacer(minLength: 8)
                 Text(unit).foregroundStyle(theme.palette.secondaryText)
-            }.font(.system(size: 16)).padding(.horizontal, 20).frame(minHeight: 52)
+            }.font(.system(size: 16)).padding(.horizontal, adaptive.visual(20)).frame(minHeight: 52)
                 .background {
-                    if theme == .day { RoundedRectangle(cornerRadius: 14).fill(.white) }
+                    if theme == .day { RoundedRectangle(cornerRadius: adaptive.visual(14)).fill(.white) }
                     else { HomeSettingsCardSurface(radius: 14) }
                 }
         }.buttonStyle(.plain).accessibilityLabel(field == .budget ? "填写月预算" : "填写月支出")
@@ -123,6 +137,8 @@ struct DLsiteWatchBudgetSettings: View {
     }
     @MainActor private func load() {
         do {
+            draftShowsAverage = showsAverage?.wrappedValue ?? true
+            draftShowsCompletion = showsCompletion?.wrappedValue ?? true
             draftShowsMonthly = showsMonthly; draftShowsBudget = showsBudget; draftCarry = carrySince > 0
             let isolated = ModelContext(context.container)
             budgetText = try DLsiteWatchBudgetStore.effective(at: date, unit: unit, context: isolated).map { NSDecimalNumber(decimal: $0).stringValue } ?? ""
@@ -143,6 +159,8 @@ struct DLsiteWatchBudgetSettings: View {
                     context: ModelContext(context.container))
             }
             showsMonthly = draftShowsMonthly; showsBudget = draftShowsBudget; carrySince = nextCarry
+            showsAverage?.wrappedValue = draftShowsAverage
+            showsCompletion?.wrappedValue = draftShowsCompletion
             dismiss()
         } catch { self.error = error.localizedDescription }
     }

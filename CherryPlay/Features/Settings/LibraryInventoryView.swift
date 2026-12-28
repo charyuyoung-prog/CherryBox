@@ -3,6 +3,7 @@ import SwiftData
 import UIKit
 
 struct LibraryInventoryView: View {
+    @Environment(\.appLayout) private var adaptive
     var targetWork: Work? = nil
     var presentedAsSheet = false
     var initialRecordResult: InventoryWorkResult? = nil
@@ -73,6 +74,7 @@ struct LibraryInventoryView: View {
     @State private var matchError: String?
     @State private var drafts: [MatchDraft] = []
     @State private var confirmsMatches = false
+    @State private var showsNoRecordChanges = false
     @State private var matchConfirmation = ""
     @State private var renaming: RecordRequest?
     @State private var renameText = ""
@@ -222,12 +224,16 @@ struct LibraryInventoryView: View {
                 } else {
                     let count = pendingRecordCount
                     Button {
+                        guard count > 0 else {
+                            showsNoRecordChanges = true
+                            return
+                        }
                         matchConfirmation = ""
                         confirmsMatches = true
                     } label: {
                         PageActionSymbol(symbol: "checkmark", nightColor: theme.palette.primaryText)
                             .frame(width: 44, height: 44)
-                    }.disabled(busy || count == 0)
+                    }.disabled(busy)
                         .accessibilityLabel("最终确认")
                         .accessibilityValue("\(count) 条待保存")
                 }
@@ -281,6 +287,9 @@ struct LibraryInventoryView: View {
             }
             .disabled(renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
+        .alert("当前没有修改信息", isPresented: $showsNoRecordChanges) {
+            Button("好", role: .cancel) {}
+        }
         .alert("保存 \(pendingRecordCount) 条记录操作", isPresented: $confirmsMatches) {
             TextField("确认", text: $matchConfirmation)
                 .autocorrectionDisabled()
@@ -301,16 +310,16 @@ struct LibraryInventoryView: View {
 
     private var filesView: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: adaptive.visual(12)) {
                 if !results.isEmpty { resultFilters }
 
                 if busy {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(12)) {
                         ProgressView {
-                            Text(status).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                            Text(status).appFormFont(.note).fixedSize(horizontal: false, vertical: true)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         secondaryButton("取消扫描") { operation?.cancel() }
-                    }.padding(20).background { HomeSettingsCardSurface(radius: 12) }
+                    }.padding(adaptive.visual(20)).background { HomeSettingsCardSurface(radius: 12) }
                 }
                 if let error { note(error).textSelection(.enabled) }
                 if let feedback { note(feedback) }
@@ -318,7 +327,7 @@ struct LibraryInventoryView: View {
             }
             .playbackContentPadding()
             .padding([.horizontal, .bottom], 20)
-            .padding(.top, 4)
+            .padding(.top, adaptive.visual(4))
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
         }
@@ -328,12 +337,12 @@ struct LibraryInventoryView: View {
         let works = matchWorks.filter { !$0.isDeleted && $0.trashedAt == nil }
         return List {
             if let targetWork {
-                HStack(alignment: .center, spacing: 12) {
+                HStack(alignment: .center, spacing: adaptive.visual(12)) {
                     LocalArtwork(url: recordCover)
                         .frame(width: 76, height: 57)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(10)))
                         .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(5)) {
                         Text(targetWork.displayTitle)
                             .font(.system(size: 17, weight: .semibold))
                             .fixedSize(horizontal: false, vertical: true)
@@ -343,8 +352,8 @@ struct LibraryInventoryView: View {
                         }
                     }
                     Spacer(minLength: 0)
-                }.padding(12).appGlass()
-                    .padding(.top, 4)
+                }.padding(adaptive.visual(12)).appGlass()
+                    .padding(.top, adaptive.visual(4))
                     .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
             recordControls(count: works.reduce(0) { $0 + recordEntries(in: $1).count })
@@ -466,12 +475,12 @@ struct LibraryInventoryView: View {
             recordSource = track.openListFile == nil ? .local : .online
             recordRequest = RecordRequest(work: work, track: track)
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: adaptive.visual(10)) {
                 let isOnline = track.openListFile != nil
                 Image(systemName: isOnline ? "cloud" : "waveform")
                     .font(.footnote.weight(.medium)).foregroundStyle(theme.palette.accent)
                     .frame(width: 20)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: adaptive.visual(4)) {
                     let file = filename(track, in: work)
                     let record = matchRecords[work.id]?[track.id]
                     let title = renamedRecords[track.id]?.title ?? record?.recordTitle ?? record?.title
@@ -488,9 +497,9 @@ struct LibraryInventoryView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right").font(.caption)
                     .foregroundStyle(theme.palette.secondaryText)
-            }.padding(.horizontal, 12).frame(minHeight: 48)
+            }.padding(.horizontal, adaptive.visual(12)).frame(minHeight: 48)
                 .background { HomeSettingsCardSurface(radius: 14) }
-                .contentShape(RoundedRectangle(cornerRadius: 14))
+                .contentShape(RoundedRectangle(cornerRadius: adaptive.visual(14)))
         }
         .buttonStyle(.plain)
         .disabled(busy)
@@ -548,22 +557,22 @@ struct LibraryInventoryView: View {
             : track.openListFile == nil
         return LibraryNavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: adaptive.visual(12)) {
                     DetailCategoryBar(options: RecordSource.allCases, selection: $recordSource) { $0.rawValue }
                         .disabled(isMatching)
                     let folder = recordFolder(track, in: work)
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(6)) {
                         let name = filename(track, in: work)
                         Text(name).font(.system(size: 17, weight: .semibold)).lineLimit(2)
                         Label(folder.title, systemImage: online == nil ? "folder" : "cloud")
                             .font(.caption).foregroundStyle(theme.palette.secondaryText).lineLimit(2)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
+                    .padding(adaptive.visual(14))
                     .background {
                         HomeSettingsCardSurface(radius: 12)
                             .overlay {
-                                RoundedRectangle(cornerRadius: 12)
+                                RoundedRectangle(cornerRadius: adaptive.visual(12))
                                     .fill(theme.palette.accent.opacity(0.12))
                             }
                     }
@@ -591,7 +600,7 @@ struct LibraryInventoryView: View {
                     } else {
                         if recordSource != recordedSource {
                             let path = recordSource == .local ? work.mediaDirectory : OpenListSource.read(work.openListSource)?.folder.joined(separator: "/") ?? ""
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: adaptive.visual(6)) {
                                 Label(recordSource == .local ? "本地音源" : "OpenList 音源",
                                       systemImage: recordSource == .local ? "folder" : "cloud").font(.subheadline.weight(.semibold))
                                 if !path.isEmpty {
@@ -617,16 +626,16 @@ struct LibraryInventoryView: View {
                                     .buttonStyle(.plain)
                                     .disabled(stagedDeletion || occupied || draft != nil)
                                 }
-                            }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(adaptive.visual(14))
                                 .background { HomeSettingsCardSurface(radius: 12) }
                         } else {
-                        HStack(spacing: 24) {
+                        HStack(spacing: adaptive.visual(24)) {
                             recordMetric("累计收听", value: ListeningStatistics.time(members.reduce(0) { $0 + $1.playbackSeconds }))
                             if track.listeningPosition > 0 {
                                 recordMetric("续播位置", value: ListeningStatistics.time(track.listeningPosition))
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(14).background { HomeSettingsCardSurface(radius: 12) }
+                            .padding(adaptive.visual(14)).background { HomeSettingsCardSurface(radius: 12) }
                         if missingRecords(for: work)[track.id] != nil { recordLabel("文件缺失") }
                         if let draft { recordLabel("待保存 · " + draft.filename + (draft.options.isLink ? "" : " · " + draft.recordMode.rawValue)) }
                         if canReplace {
@@ -636,7 +645,7 @@ struct LibraryInventoryView: View {
                                 operation = Task { await loadMatch(track, work: work) }
                             } label: {
                                 Text(draft == nil ? "替换文件" : "更改替换")
-                                    .font(.system(size: 16))
+                                    .appFormFont(.body)
                                     .foregroundStyle(theme == .day ? Color.white : theme.palette.backgroundBottom)
                                     .frame(maxWidth: .infinity, minHeight: 48)
                                     .background(theme.palette.accent, in: Capsule())
@@ -660,7 +669,7 @@ struct LibraryInventoryView: View {
                             }
                             if !canReplace {
                                 note(online == nil ? "切换到本地来源后可替换文件。" : "切换到这条记录的 OpenList 来源后可替换文件。")
-                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, adaptive.visual(10))
                                 Divider()
                             }
                             if draft != nil {
@@ -676,11 +685,11 @@ struct LibraryInventoryView: View {
                                                 symbol: stagedDeletion ? "arrow.uturn.backward" : "trash",
                                                 destructive: !stagedDeletion, selected: selectedRecordAction == .delete)
                             }.disabled(occupied)
-                        }.buttonStyle(.plain).padding(.horizontal, 14)
+                        }.buttonStyle(.plain).padding(.horizontal, adaptive.visual(14))
                             .background { HomeSettingsCardSurface(radius: 12) }
                         }
                     }
-                }.padding(20).frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity)
+                }.padding(adaptive.visual(20)).frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity)
             }
             .onChange(of: recordSource) { _, _ in selectedRecordAction = nil }
             .task(id: track.id) {
@@ -749,14 +758,14 @@ struct LibraryInventoryView: View {
     }
 
     private func recordMetric(_ label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: adaptive.visual(4)) {
             recordLabel(label)
             Text(value).font(.subheadline.weight(.semibold)).monospacedDigit()
         }
     }
 
     private func recordActionRow(_ title: String, symbol: String, destructive: Bool = false, selected: Bool? = nil) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: adaptive.visual(10)) {
             SettingsIconLabel(title, symbol: symbol, spacing: 12, columnWidth: 18, iconSize: 18, iconWeight: .medium)
             Spacer()
             if let selected {
@@ -775,7 +784,7 @@ struct LibraryInventoryView: View {
         if candidates.isEmpty {
             note(options.isLink ? "此来源没有可关联的已扫描音轨" : "没有可替换的文件")
         } else {
-            LazyVStack(spacing: AppLayout.browserRowSpacing) {
+            LazyVStack(spacing: adaptive.visual(AppLayout.browserRowSpacing)) {
                 ForEach(candidates, id: \.self) { path in
                     let reserved = isReserved(path, in: options, except: trackID)
                     let folder = (path as NSString).deletingLastPathComponent
@@ -788,7 +797,7 @@ struct LibraryInventoryView: View {
                             selected: reserved ? nil : matchChoice == path,
                             nameFont: .system(size: 15)
                         )
-                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .padding(.horizontal, adaptive.visual(12)).padding(.vertical, adaptive.visual(6))
                         .background { HomeSettingsCardSurface(radius: 14) }
                     }.buttonStyle(.plain).disabled(reserved)
                         .accessibilityAddTraits(matchChoice == path ? .isSelected : [])
@@ -1033,22 +1042,22 @@ struct LibraryInventoryView: View {
         }
         return Group {
             if !visible.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: adaptive.visual(10)) {
                     note("已扫描 \(results.count) 部 · 显示 \(visible.count) 部")
-                    LazyVStack(spacing: 16) {
+                    LazyVStack(spacing: adaptive.visual(16)) {
                         ForEach(visible) { resultCard($0) }
                     }
                 }
             } else if !busy && error == nil {
                 note(results.isEmpty ? "点右上角扫描更新" : selectedStatus == nil ? "已扫描 \(results.count) 部，未发现变化" : "当前筛选没有结果")
-                    .frame(maxWidth: .infinity).padding(.vertical, 20)
+                    .frame(maxWidth: .infinity).padding(.vertical, adaptive.visual(20))
             }
         }
     }
 
     private var resultFilters: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 4) {
+        VStack(alignment: .leading, spacing: adaptive.visual(8)) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: adaptive.visual(6)), count: 3), spacing: adaptive.visual(4)) {
                 resultFilter("全部", status: nil)
                 ForEach(ResultStatus.allCases, id: \.self) { status in
                     resultFilter(status.rawValue, status: status)
@@ -1066,7 +1075,7 @@ struct LibraryInventoryView: View {
             Text(title).font(.caption.weight(active ? .semibold : .regular))
                 .lineLimit(1).minimumScaleFactor(0.75)
                 .foregroundStyle(active ? theme.palette.accent : theme.palette.primaryText)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, adaptive.visual(8))
                 .frame(maxWidth: .infinity, minHeight: 26)
                 .background(theme.palette.accent.opacity(active ? 0.22 : 0.10), in: Capsule())
                 .contentShape(Rectangle())
@@ -1077,14 +1086,14 @@ struct LibraryInventoryView: View {
 
     private func resultCard(_ result: InventoryWorkResult) -> some View {
         let statuses = ResultStatus.allCases.filter { $0.matches(result) }
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(result.title).font(.system(size: 16, weight: .semibold))
+        return VStack(alignment: .leading, spacing: adaptive.visual(6)) {
+            Text(result.title).appFormFont(.body, weight: .semibold)
                 .fixedSize(horizontal: false, vertical: true)
-            PickTagLayout(spacing: 6) {
+            PickTagLayout(spacing: adaptive.visual(6)) {
                 ForEach(statuses, id: \.self) { status in
                     Text(status.rawValue).font(.caption)
                         .foregroundStyle(theme.palette.secondaryText)
-                        .padding(.trailing, 4)
+                        .padding(.trailing, adaptive.visual(4))
                 }
                 if result.onlineSource != nil { note("OpenList") }
             }
@@ -1118,8 +1127,8 @@ struct LibraryInventoryView: View {
             if !result.unreadableAudio.isEmpty { note("有 \(result.unreadableAudio.count) 条音频无法读取") }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .appGlass(radius: 12)
+        .padding(adaptive.visual(12))
+        .appGlass(radius: adaptive.visual(12))
     }
 
     private func newMedia(_ result: InventoryWorkResult) -> some View {
@@ -1148,7 +1157,7 @@ struct LibraryInventoryView: View {
         } else {
             inventoryGroup("文件有变化", count: result.changedStamps.count) {
                 ForEach(result.changedStamps, id: \.path) { stamp in
-                    HStack(alignment: .center, spacing: 8) {
+                    HStack(alignment: .center, spacing: adaptive.visual(8)) {
                         inventoryFileBox { fileName(stamp.path) }
                         Button { openReview(result.id, stamp: stamp) } label: {
                             inventoryActionLabel("核对")
@@ -1167,12 +1176,12 @@ struct LibraryInventoryView: View {
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+        Text(text).appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private func fileName(_ path: String) -> some View {
-        Text(path).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+        Text(path).appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1187,16 +1196,16 @@ struct LibraryInventoryView: View {
         Text(title)
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(theme.palette.accent)
-            .padding(.horizontal, 10).frame(minHeight: 24)
+            .padding(.horizontal, adaptive.visual(10)).frame(minHeight: 24)
             .background(theme.palette.accent.opacity(0.14), in: Capsule())
             .contentShape(Rectangle())
     }
 
     private func inventoryFileBox<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6, content: content)
-            .padding(10)
+        VStack(alignment: .leading, spacing: adaptive.visual(6), content: content)
+            .padding(adaptive.visual(10))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.editorSurface, in: RoundedRectangle(cornerRadius: 12))
+            .background(theme.editorSurface, in: RoundedRectangle(cornerRadius: adaptive.visual(12)))
     }
 
     @ViewBuilder private func inventoryGroup<Rows: View>(_ title: String, count: Int, @ViewBuilder rows: () -> Rows) -> some View {
@@ -1296,7 +1305,7 @@ struct LibraryInventoryView: View {
         if !matchWorks.contains(where: { $0.id == work.id }) { matchWorks.append(work) }
         let archive = WorkMetadataArchive.read(work.overviewArchive)
         let overview = archive?.applying(to: WorkOverview()) ?? WorkOverview()
-        let cast = WorkCV.names(overview: overview, customCV: work.customCV, customCVAliases: work.customCVAliases)
+        let cast = WorkSupportingCast.leadingNames(for: WorkRoleCVStore.source(for: work, overview: overview))
         let circles = LibraryWorkInfo.circleNames(in: overview)
         recordContributors = [cast, circles].filter { !$0.isEmpty }.map { $0.joined(separator: "、") }.joined(separator: " · ")
         recordCover = (try? archive?.coverImage?.url())
@@ -1361,6 +1370,7 @@ struct LibraryInventoryView: View {
 }
 
 private struct InventoryResultGroup<Rows: View>: View {
+    @Environment(\.appLayout) private var adaptive
     let title: String
     let rows: Rows
     @State private var expanded = false
@@ -1374,8 +1384,8 @@ private struct InventoryResultGroup<Rows: View>: View {
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
             if expanded {
-                LazyVStack(alignment: .leading, spacing: 6) { rows }
-                    .padding(.leading, 8).padding(.vertical, 4)
+                LazyVStack(alignment: .leading, spacing: adaptive.visual(6)) { rows }
+                    .padding(.leading, adaptive.visual(8)).padding(.vertical, adaptive.visual(4))
             }
         } label: {
             Text(title).font(.footnote.weight(.medium)).foregroundStyle(theme.palette.primaryText)

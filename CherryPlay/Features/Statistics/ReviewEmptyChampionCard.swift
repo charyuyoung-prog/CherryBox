@@ -9,6 +9,7 @@ enum ReviewChampionCardLayout {
 
 /// 两种回顾各自的空冠军模板；真实记录出现后由页面自动替换。
 struct ReviewEmptyChampionCard: View {
+    @Environment(\.appLayout) private var adaptive
     let title: String
     let message: String
     let symbol: String
@@ -16,7 +17,7 @@ struct ReviewEmptyChampionCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: adaptive.visual(14)) {
             HStack {
                 Image(systemName: symbol).font(.system(size: 38, weight: .light))
                     .foregroundStyle(theme.palette.accent.opacity(0.45))
@@ -28,12 +29,12 @@ struct ReviewEmptyChampionCard: View {
             Text(title).font(.system(.title2, design: .serif).weight(.semibold))
             Text(message).font(.subheadline).foregroundStyle(theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-        }.padding(22).frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(adaptive.visual(22)).frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: ReviewChampionCardLayout.height(for: typeSize))
             .background {
                 LinearGradient(colors: [theme.palette.accent.opacity(0.12), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
             }
-            .homeGlass(artwork: true).clipShape(RoundedRectangle(cornerRadius: 22))
+            .homeGlass(artwork: true).clipShape(RoundedRectangle(cornerRadius: adaptive.visual(22)))
             .accessibilityElement(children: .combine)
     }
 }

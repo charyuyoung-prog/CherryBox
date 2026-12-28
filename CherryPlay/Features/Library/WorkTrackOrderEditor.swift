@@ -3,6 +3,10 @@ import SwiftData
 
 /// 在同一个草稿页面勾选增减、拖动音轨或整个文件夹，保存后才生效。
 struct WorkTrackOrderEditor: View {
+    @Environment(\.appLayout) private var adaptive
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private let moduleSpacing: CGFloat = 16
+    private let audioListSpacing: CGFloat = 24
     let work: Work
     let onSaved: ([UUID]) -> Void
     @State private var groups: [PresentedTrackGroup]
@@ -28,39 +32,57 @@ struct WorkTrackOrderEditor: View {
         _expectedPaths = State(initialValue: Set(content.groups.flatMap(\.tracks).map(\.relativePath)))
     }
 
+    private var sortTargetLayout: AnyLayout {
+        if typeSize.isAccessibilitySize {
+            AnyLayout(VStackLayout(alignment: .leading, spacing: adaptive.visual(8)))
+        } else {
+            AnyLayout(HStackLayout(spacing: adaptive.visual(12)))
+        }
+    }
+
     var body: some View {
         LibraryNavigationStack {
             List {
                 Section {
+                    headingRow("显示与排序")
                     Toggle("按文件夹显示", isOn: Binding(get: { grouped }, set: { value in
                         if value { synchronizeGroups() } else { flatTracks = groups.flatMap(\.tracks) }
                         grouped = value
-                    })).frame(minHeight: 44)
+                    }))
+                        .font(.subheadline)
+                        .frame(minHeight: AppLayout.interactionHeight)
                         .environment(\.layoutDirection, .leftToRight)
+                        .listRowInsets(compactRowInsets)
+                        .modifier(WorkChecklistRow(first: true, last: !grouped))
                     if grouped {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("排序对象").font(.caption).foregroundStyle(theme.palette.secondaryText)
+                        sortTargetLayout {
+                            Text("排序对象").font(.subheadline)
+                                .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+                            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                             Picker("排序对象", selection: $editingFolders) {
                                 Text("音轨").tag(false)
                                 Text("文件夹").tag(true)
-                            }.pickerStyle(.segmented)
-                        }.padding(.vertical, 4)
-                            .environment(\.layoutDirection, .leftToRight)
-                    }
-                } header: {
-                    Text("显示与排序").font(.headline)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 220)
+                        }
+                        .padding(.vertical, typeSize.isAccessibilitySize ? adaptive.visual(8) : 0)
+                        .frame(minHeight: AppLayout.interactionHeight)
                         .environment(\.layoutDirection, .leftToRight)
+                        .listRowInsets(compactRowInsets)
+                        .modifier(WorkChecklistRow(last: true))
+                    }
                 }
-                    .listRowBackground(theme.editorSurface)
+                .listSectionSeparator(.hidden)
 
                 if grouped && editingFolders {
                     Section {
-                        if loading { ProgressView("正在读取目录音频…").environment(\.layoutDirection, .leftToRight) }
+                        headingRow("文件夹清单")
+                        if loading { loadingRow(last: groups.isEmpty) }
                         ForEach(groups) { group in
-                            HStack(spacing: 8) {
+                            HStack(spacing: adaptive.visual(8)) {
                                 Button { toggle(group.tracks) } label: {
-                                    HStack(spacing: 8) {
+                                    HStack(spacing: adaptive.visual(8)) {
                                         Label(group.title, systemImage: "folder").font(.subheadline)
                                             .foregroundStyle(theme.palette.primaryText).lineLimit(2)
                                         Spacer(minLength: 0)
@@ -73,63 +95,77 @@ struct WorkTrackOrderEditor: View {
                             .environment(\.layoutDirection, .leftToRight)
                             .accessibilityAction(named: "上移") { moveAdjacent("folder:" + group.id, by: -1) }
                             .accessibilityAction(named: "下移") { moveAdjacent("folder:" + group.id, by: 1) }
-                            .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                            .listRowInsets(compactRowInsets)
+                            .modifier(WorkChecklistRow(first: !loading && group.id == groups.first?.id,
+                                                          last: group.id == groups.last?.id))
                         }.onMove { offsets, destination in
                             guard !loading else { return }
                             groups.move(fromOffsets: offsets, toOffset: destination)
                         }
-                    } header: { listHeading("文件夹清单") }
-                        .listRowBackground(theme.editorSurface)
+                    }
+                    .listSectionSeparator(.hidden)
                 } else if grouped {
                     ForEach(groups) { group in
                         Section {
-                            Text(group.title).font(.subheadline.weight(.semibold))
-                                .foregroundStyle(theme.palette.accent).padding(.vertical, 4)
-                                .environment(\.layoutDirection, .leftToRight)
-                            ForEach(group.tracks) { track in trackButton(track) }
+                            if group.id == groups.first?.id { headingRow("音轨清单", topInset: audioListSpacing - moduleSpacing) }
+                            WorkTrackFolderHeading(title: group.title, isEmpty: group.tracks.isEmpty)
+                            ForEach(group.tracks) { track in
+                                trackButton(track)
+                                    .modifier(WorkChecklistRow(last: track.id == group.tracks.last?.id))
+                            }
                                 .onMove { offsets, destination in
                                     guard !loading, let index = groups.firstIndex(where: { $0.id == group.id }) else { return }
                                     groups[index].tracks.move(fromOffsets: offsets, toOffset: destination)
                                 }
-                        } header: {
-                            if group.id == groups.first?.id { listHeading("音轨清单") }
-                        }.listRowBackground(theme.editorSurface)
+                        }
+                        .listSectionSeparator(.hidden)
                     }
-                    if loading { ProgressView("正在读取目录音频…").environment(\.layoutDirection, .leftToRight) }
+                    if loading { loadingRow(last: true) }
                 } else {
                     Section {
-                        if loading { ProgressView("正在读取目录音频…").environment(\.layoutDirection, .leftToRight) }
-                        ForEach(flatTracks) { track in trackButton(track) }
+                        headingRow("音轨清单", topInset: audioListSpacing - moduleSpacing)
+                        if loading { loadingRow(last: flatTracks.isEmpty) }
+                        ForEach(flatTracks) { track in
+                            trackButton(track)
+                                .modifier(WorkChecklistRow(first: !loading && track.id == flatTracks.first?.id,
+                                                              last: track.id == flatTracks.last?.id))
+                        }
                             .onMove { offsets, destination in
                                 guard !loading else { return }
                                 flatTracks.move(fromOffsets: offsets, toOffset: destination)
                             }
-                    } header: { listHeading("音轨清单") }
-                        .listRowBackground(theme.editorSurface)
+                    }
+                    .listSectionSeparator(.hidden)
                 }
             }
-                .listStyle(.insetGrouped).scrollContentBackground(.hidden)
-                .listSectionSpacing(24)
+                .listStyle(.grouped)
+                .listSectionSpacing(moduleSpacing)
+                .contentMargins(.horizontal, adaptive.pageInset, for: .scrollContent)
                 .contentMargins(.top, 12, for: .scrollContent)
-                .environment(\.defaultMinListRowHeight, 64)
+                .environment(\.defaultMinListRowHeight, 0)
                 .environment(\.editMode, .constant(.active))
                 // 原生 List 排序手柄随布局方向移到左边；行内容单独恢复从左到右，勾选仍在右边。
                 .environment(\.layoutDirection, .rightToLeft)
                 .font(.subheadline).textCase(nil)
-                .background { AppAtmosphere() }
+                .modifier(PlayerSheetBackground())
                 .foregroundStyle(theme.palette.primaryText)
                 .styledNavigationTitle("编辑清单与顺序")
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button { dismiss() } label: { PageActionSymbol(symbol: "xmark") }
+                            .accessibilityLabel("取消")
+                    }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("保存") {
+                        Button {
                             let items = grouped ? groups.flatMap(\.tracks) : flatTracks
                             do {
                                 let ids = try WorkAudioManagementStore.saveDraft(items, visiblePaths: selected, to: work, expectedPaths: expectedPaths, context: context)
                                 UserDefaults.standard.set(grouped, forKey: "detail.groupTracks")
                                 player.applyVisibility(); onSaved(ids); dismiss()
                             } catch { self.error = error.localizedDescription }
-                        }.disabled(loading)
+                        } label: { PageActionSymbol(symbol: "checkmark") }
+                        .accessibilityLabel("保存")
+                        .disabled(loading)
                     }
                 }
                 .alert("未能完成", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -139,26 +175,40 @@ struct WorkTrackOrderEditor: View {
         }.tint(theme.palette.accent)
     }
 
-    private func listHeading(_ title: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline).foregroundStyle(theme.palette.primaryText)
-            Text("拖动左侧三横线排序；右侧勾选控制显示。隐藏后可在原位置重新勾选恢复。")
-                .font(.caption).foregroundStyle(theme.palette.secondaryText).lineSpacing(4)
-        }.padding(.vertical, 8)
+    private func headingRow(_ title: String, topInset: CGFloat = 0) -> some View {
+        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(theme.palette.primaryText)
+            .accessibilityAddTraits(.isHeader)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .environment(\.layoutDirection, .leftToRight)
+            .listRowInsets(EdgeInsets(top: topInset, leading: 0, bottom: adaptive.visual(6), trailing: 0))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+
+    private var compactRowInsets: EdgeInsets {
+        EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16)
+    }
+
+    private func loadingRow(last: Bool) -> some View {
+        ProgressView("正在读取目录音频…")
+            .environment(\.layoutDirection, .leftToRight)
+            .modifier(WorkChecklistRow(first: true, last: last))
     }
 
     private func trackButton(_ track: PresentedTrack) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: adaptive.visual(8)) {
             Button {
                 if !selected.insert(track.relativePath).inserted { selected.remove(track.relativePath) }
             } label: {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: adaptive.visual(8)) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(4)) {
                         Text(track.title).font(.subheadline).foregroundStyle(theme.palette.primaryText).lineLimit(2)
                         if !track.isAvailable { Text("媒体缺失，恢复显示后仍需补回原文件").font(.caption).foregroundStyle(theme.palette.secondaryText) }
                         else if !selected.contains(track.relativePath) { Text("已隐藏").font(.caption).foregroundStyle(theme.palette.secondaryText) }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, adaptive.visual(8))
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: selected.contains(track.relativePath) ? "checkmark.circle.fill" : "circle")
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(loading)
@@ -167,8 +217,7 @@ struct WorkTrackOrderEditor: View {
         .environment(\.layoutDirection, .leftToRight)
         .accessibilityAction(named: "上移") { moveAdjacent(track.relativePath, by: -1) }
         .accessibilityAction(named: "下移") { moveAdjacent(track.relativePath, by: 1) }
-        .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
-        .listRowBackground(theme.editorSurface)
+        .listRowInsets(compactRowInsets)
     }
 
     private func orderIDs(for id: String) -> [String] {
@@ -237,5 +286,60 @@ struct WorkTrackOrderEditor: View {
             selected = Set(flatTracks.map(\.relativePath)).subtracting(WorkAudioManagementStore.excludedPaths(for: work))
             expectedPaths = Set(flatTracks.map(\.relativePath))
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+struct WorkTrackFolderHeading: View {
+    @Environment(\.appTheme) private var theme
+    @Environment(\.appLayout) private var adaptive
+    let title: String
+    let isEmpty: Bool
+
+    var body: some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(theme.palette.accent)
+            .multilineTextAlignment(.trailing)
+            .padding(.vertical, adaptive.visual(4))
+            .frame(maxWidth: .infinity, minHeight: AppLayout.interactionHeight, alignment: .trailing)
+            .environment(\.layoutDirection, .leftToRight)
+            .accessibilityAddTraits(.isHeader)
+            .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+            .modifier(WorkChecklistRow(first: true, last: isEmpty))
+    }
+}
+
+struct WorkChecklistRow: ViewModifier {
+    @Environment(\.appTheme) private var theme
+    @Environment(\.appLayout) private var adaptive
+    var compactInsets = false
+    var first = false
+    var last = false
+
+    func body(content: Content) -> some View {
+        let radius = adaptive.visual(16)
+        Group {
+            if compactInsets {
+                content.listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+            } else {
+                content
+            }
+        }
+            .listRowSeparator(.hidden)
+            .listRowBackground(
+                UnevenRoundedRectangle(topLeadingRadius: first ? radius : 0,
+                                       bottomLeadingRadius: last ? radius : 0,
+                                       bottomTrailingRadius: last ? radius : 0,
+                                       topTrailingRadius: first ? radius : 0)
+                    .fill(PlayerSheetBackground.rowFill(for: theme))
+                    .overlay(alignment: .bottom) {
+                        if !last {
+                            Rectangle()
+                                .fill(theme.palette.border)
+                                .frame(height: 1)
+                                .padding(.horizontal, adaptive.visual(12))
+                        }
+                    }
+            )
     }
 }

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 /// 无角色资料的作品也可手动关联；不按CV猜测人物身份或合并实录作品。
 struct PickProfileCreateSheet: View {
+    @Environment(\.appLayout) private var adaptive
     let requiredWork: Work?
     let onCreated: (PickEntry) -> Void
     @Environment(\.modelContext) private var context
@@ -15,6 +16,7 @@ struct PickProfileCreateSheet: View {
     @State private var linkedRolesReady = false
     @State private var existingRole: PickEntry?
     private let checksForExistingRole: Bool
+    private let initialRoleCV: WorkRoleCV.Assignment?
     @State private var portrait = (PickSilhouette.allCases.randomElement() ?? .short).rawValue
     @State private var portraitAdjustment: ArtworkAdjustment?
     @State private var editingBuiltinPortrait = false
@@ -37,11 +39,13 @@ struct PickProfileCreateSheet: View {
     @State private var introduction = ""
     @State private var hasIntroduction = false
 
-    init(requiredWork: Work? = nil, initialName: String = "", onCreated: @escaping (PickEntry) -> Void = { _ in }) {
+    init(requiredWork: Work? = nil, initialName: String = "", initialRoleCV: WorkRoleCV.Assignment? = nil, onCreated: @escaping (PickEntry) -> Void = { _ in }) {
         self.requiredWork = requiredWork
         self.onCreated = onCreated
+        self.initialRoleCV = initialRoleCV
         checksForExistingRole = !initialName.isEmpty
         _name = State(initialValue: initialName)
+        _roleCV = State(initialValue: initialRoleCV)
         if let id = requiredWork?.id {
             _works = Query(filter: #Predicate<Work> { $0.id == id })
         } else {
@@ -57,11 +61,14 @@ struct PickProfileCreateSheet: View {
                     TextField("姓名或昵称", text: $name, axis: .vertical)
                     if requiredWork != nil {
                         Picker("CV", selection: $roleCV) {
-                            Text("自动匹配").tag(nil as WorkRoleCV.Assignment?)
-                            Text("未确定").tag(Optional(WorkRoleCV.Assignment.unknown))
+                            Text("选择主演 CV").tag(nil as WorkRoleCV.Assignment?)
                             ForEach(options) { option in
                                 Text(option.title).tag(Optional(option.assignment))
                             }
+                        }.disabled(initialRoleCV != nil || options.isEmpty)
+                        if linkedRolesReady && options.isEmpty {
+                            Text("请先在作品的「管理角色与 CV」中添加主演 CV。")
+                                .font(.caption).foregroundStyle(theme.palette.secondaryText)
                         }
                     }
                 }
@@ -103,11 +110,11 @@ struct PickProfileCreateSheet: View {
                             if selectedIDs.contains(work.id) { selectedIDs.remove(work.id) }
                             else { selectedIDs.insert(work.id) }
                         } label: {
-                            HStack(alignment: .top, spacing: 12) {
+                            HStack(alignment: .top, spacing: adaptive.visual(12)) {
                                 Image(systemName: selectedIDs.contains(work.id) ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(theme.palette.accent)
                                 Text(work.displayTitle).foregroundStyle(theme.palette.primaryText)
-                            }.padding(.vertical, 4)
+                            }.padding(.vertical, adaptive.visual(4))
                         }.accessibilityAddTraits(selectedIDs.contains(work.id) ? .isSelected : [])
                     }
                     }
@@ -128,7 +135,11 @@ struct PickProfileCreateSheet: View {
                 loadedSources = loaded.sources
                 linkedRolesReady = true
                 let overview = loaded.sources.first?.overview ?? WorkOverview()
+                let leadNames = Set(WorkSupportingCast.credits(for: work, overview: overview)
+                    .filter { !$0.supporting }.map(\.name))
                 options = WorkRoleCV.options(overview: overview, customCV: work.customCV, aliases: work.customCVAliases)
+                    .filter { leadNames.contains(WorkRoleCV.actor($0.assignment, overview: overview,
+                                                                 customCV: work.customCV, aliases: work.customCVAliases)) }
                 sourceIntroductions = WorkIntroduction.characters(from: work.customCharacters ?? overview.characters)
                     .filter { !$0.description.isEmpty }
                 if let roleCV, roleCV != .unknown, !options.contains(where: { $0.assignment == roleCV }) {
@@ -173,6 +184,11 @@ struct PickProfileCreateSheet: View {
                                         return
                                     }
                                 }
+                                if requiredWork != nil {
+                                    guard let roleCV, options.contains(where: { $0.assignment == roleCV }) else {
+                                        throw WorkRoleCVError.stale
+                                    }
+                                }
                                 let entry = try await PickProfileStore.create(name: name, works: selected, silhouette: portrait,
                                     builtinAdjustment: portraitAdjustment, localImage: localImage?.file, roleCV: roleCV,
                                     introduction: hasIntroduction ? introduction : nil, in: context)
@@ -181,7 +197,7 @@ struct PickProfileCreateSheet: View {
                             } catch is CancellationError { }
                             catch { self.error = "未能创建名片。\n\(error.localizedDescription)" }
                         }
-                    }.disabled(saving || (checksForExistingRole && !linkedRolesReady) || imageTask != nil || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (requiredWork == nil && selectedIDs.isEmpty))
+                    }.disabled(saving || (requiredWork != nil && (!linkedRolesReady || roleCV == nil)) || imageTask != nil || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (requiredWork == nil && selectedIDs.isEmpty))
                 }
             }
         }
@@ -189,8 +205,8 @@ struct PickProfileCreateSheet: View {
 
     private var portraitSection: some View {
         Section("人物头像") {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: adaptive.visual(12)) {
+                HStack(spacing: adaptive.visual(12)) {
                     Group {
                         if let localThumbnail {
                             Image(uiImage: UIImage(cgImage: localThumbnail.image))
@@ -202,7 +218,7 @@ struct PickProfileCreateSheet: View {
                         }
                     }
                     .frame(width: 80, height: 80)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12)))
                     .accessibilityHidden(true)
                     Text(localImage?.filename ?? "内置头像")
                         .font(.subheadline).foregroundStyle(theme.palette.secondaryText)
@@ -212,7 +228,7 @@ struct PickProfileCreateSheet: View {
                     Divider()
                     folderPortraitChoices
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: adaptive.visual(8)) {
                     Button { if imageTask == nil { pickingImage = true } } label: {
                         WorkEditorSecondaryLabel("选择本地图片", symbol: "photo")
                     }
@@ -234,7 +250,7 @@ struct PickProfileCreateSheet: View {
                 if editingBuiltinPortrait {
                     PickPortraitChoices(choice: $portrait, adjustment: $portraitAdjustment)
                 }
-            }.padding(.vertical, 4)
+            }.padding(.vertical, adaptive.visual(4))
         }
     }
 

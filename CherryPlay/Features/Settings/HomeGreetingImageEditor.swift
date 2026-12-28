@@ -30,6 +30,7 @@ struct HomeGreetingImageEditor: View {
     @FocusState private var editingMessage: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
+    @Environment(\.appLayout) private var metrics
     let onSave: (HomeGreetingPreferences.Entry, HomeGreetingPreferences.Layout) -> Void
 
     init(person: PickEntry?, entry: HomeGreetingPreferences.Entry, layout: HomeGreetingPreferences.Layout,
@@ -75,7 +76,7 @@ struct HomeGreetingImageEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 12) {
-                        preview.padding(8).background {
+                        preview.padding(metrics.visual(8)).background {
                             RoundedRectangle(cornerRadius: 12).fill(.ultraThinMaterial).opacity(0.08)
                             RoundedRectangle(cornerRadius: 12).fill(theme.palette.accent.opacity(0.045))
                         }
@@ -111,14 +112,14 @@ struct HomeGreetingImageEditor: View {
                                    selection: $counterDate, displayedComponents: .date)
                             .environment(\.calendar, HomeGreetingPreferences.DayCounter.calendar)
                             .environment(\.locale, Locale(identifier: "zh_CN"))
-                            .font(.system(size: 16)).frame(minHeight: 52)
+                            .appFormFont(.body).frame(minHeight: 52)
                             .padding(.horizontal, 20).homeGlass(radius: 12, showsFlowers: false)
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         caption("\(contentMode == .dialogue ? "台词" : "计时文案") · \(activeMessage.wrappedValue.count)/50")
                         TextField(contentMode == .dialogue ? "问候语或台词" : "自定义计时文案", text: activeMessage, axis: .vertical)
                             .focused($editingMessage).textFieldStyle(.plain).lineLimit(1...3)
-                            .font(.system(size: 16)).padding(.horizontal, 20).padding(.vertical, 16)
+                            .appFormFont(.body).padding(.horizontal, 20).padding(.vertical, 16)
                             .frame(minHeight: 52, alignment: .leading)
                             .background {
                                 if theme == .day { RoundedRectangle(cornerRadius: 12).fill(.white) }
@@ -129,7 +130,7 @@ struct HomeGreetingImageEditor: View {
                             }
                         if contentMode != .dialogue {
                             Text("保留 {天数}，系统每天自动更新数字。")
-                                .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+                                .appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
                         }
                     }
                     VStack(alignment: .leading, spacing: 8) {
@@ -144,7 +145,7 @@ struct HomeGreetingImageEditor: View {
                                     .frame(maxWidth: 240).frame(height: 32)
                                     .accessibilityLabel(contentMode == .dialogue ? "台词字号" : "整体缩放")
                                     .accessibilityValue(sizeLabel(fontSize))
-                            }.font(.system(size: 16)).frame(minHeight: 52)
+                            }.appFormFont(.body).frame(minHeight: 52)
                             Divider()
                             HStack(spacing: 12) {
                                 Text("水平位置")
@@ -187,10 +188,10 @@ struct HomeGreetingImageEditor: View {
                                 Toggle("对话框自适应大小", isOn: $adaptiveDialogueSize)
                                     .frame(minHeight: 52)
                             }
-                        }.font(.system(size: 16)).padding(.horizontal, 20).homeGlass(radius: 12, showsFlowers: false)
+                        }.appFormFont(.body).padding(.horizontal, 20).homeGlass(radius: 12, showsFlowers: false)
                     }
                     if busy { ProgressView().frame(maxWidth: .infinity) }
-                }.padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity)
+                }.padding(metrics.pageInset).frame(maxWidth: 640).frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
             .background { HomeAtmosphere() }
@@ -251,12 +252,12 @@ struct HomeGreetingImageEditor: View {
                 defaultEditingAdjustment: Binding(get: { defaultAdjustment }, set: { defaultAdjustment = $0; adjustedDefault = true }), showsBorder: false, cornerRadius: 6, counter: counter)
                 .disabled(busy)
         } else {
-            Text("选择人物后预览问候").font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
-                .frame(maxWidth: .infinity).frame(height: 218).homeGlass(radius: 12, showsFlowers: false)
+            Text("选择人物后预览问候").appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
+                .frame(maxWidth: .infinity).frame(height: metrics.visual(218)).homeGlass(radius: metrics.visual(12), showsFlowers: false)
         }
     }
     private func caption(_ title: String) -> some View {
-        Text(title).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText).frame(minHeight: 16)
+        Text(title).appFormFont(.note).foregroundStyle(theme.palette.secondaryText).frame(minHeight: 16)
     }
     private func store(_ data: Data) async throws -> HomeGreetingImage {
         let editing = imageEditing

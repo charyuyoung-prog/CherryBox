@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct WorkArchiveExportSheet: View {
+    @Environment(\.appLayout) private var adaptive
     let work: Work
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -20,16 +21,16 @@ struct WorkArchiveExportSheet: View {
                 }, cancel: { clean(); dismiss() })
             } else {
                 LibraryNavigationStack {
-                    VStack(spacing: 20) {
-                        if let error { Text(error).font(.system(size: 16)) }
+                    VStack(spacing: adaptive.visual(20)) {
+                        if let error { Text(error).appFormFont(.body) }
                         else {
                             ProgressView("正在打包作品档案…")
-                            Text("包含当前作品资料、音轨整理、收听记录及关联人物档案和已采用图片。").font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+                            Text("包含当前作品资料、音轨整理、收听记录及关联人物档案和已采用图片。").appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
                         }
                         Button(error == nil ? "取消" : "关闭") { progress.cancel(); task?.cancel(); if error != nil { clean(); dismiss() } }
-                            .font(.system(size: 16)).frame(maxWidth: .infinity, minHeight: 48)
+                            .appFormFont(.body).frame(maxWidth: .infinity, minHeight: 48)
                             .background(theme.palette.accent.opacity(0.10), in: Capsule())
-                    }.padding(20).foregroundStyle(theme.palette.primaryText).background { HomeAtmosphere() }
+                    }.padding(adaptive.visual(20)).foregroundStyle(theme.palette.primaryText).background { HomeAtmosphere() }
                         .styledNavigationTitle("导出作品档案")
                 }
             }

@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct WorkDocumentEditor: View {
+    @Environment(\.appLayout) private var adaptive
     let work: Work
     let onSaved: () -> Void
     private let archivedPaths: [URL: String]
@@ -31,8 +32,8 @@ struct WorkDocumentEditor: View {
                 Section {
                     ForEach(documents, id: \.self) { url in
                         let path = WorkDocumentOrganization.path(url, root: work.mediaDirectory, archived: archivedPaths)
-                        HStack(spacing: 8) {
-                            Image(systemName: "line.3.horizontal").font(.system(size: 16))
+                        HStack(spacing: adaptive.visual(8)) {
+                            Image(systemName: "line.3.horizontal").appFormFont(.body)
                                 .foregroundStyle(theme.palette.secondaryText)
                                 .frame(width: 44, height: 44).contentShape(Rectangle())
                                 .onDrag {
@@ -42,7 +43,7 @@ struct WorkDocumentEditor: View {
                             Button {
                                 if !included.insert(path).inserted { included.remove(path) }
                             } label: {
-                                HStack(spacing: 8) {
+                                HStack(spacing: adaptive.visual(8)) {
                                     Text(url.lastPathComponent).font(.system(size: titleSize))
                                         .foregroundStyle(theme.palette.primaryText)
                                         .multilineTextAlignment(.leading)
@@ -66,11 +67,11 @@ struct WorkDocumentEditor: View {
                         Text("暂无可编辑的文档").font(.subheadline).foregroundStyle(theme.palette.secondaryText)
                     }
                 } header: {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(4)) {
                         Text("文档清单 · \(documents.count) 项").font(.headline).foregroundStyle(theme.palette.primaryText)
                         Text("勾选显示，取消勾选隐藏；长按左侧手柄排序，保存后生效。")
                             .font(.caption).foregroundStyle(theme.palette.secondaryText)
-                    }.padding(.bottom, 4)
+                    }.padding(.bottom, adaptive.visual(4))
                 } footer: { Text("隐藏只影响清单显示，原文件保留。") }
                     .listRowBackground(theme.editorSurface)
                 if let error { Text(error).foregroundStyle(.red) }

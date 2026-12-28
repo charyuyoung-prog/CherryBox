@@ -5,6 +5,7 @@ import Photos
 import ImageIO
 
 struct MonthlyListeningSummary: View {
+    @Environment(\.appLayout) private var adaptive
     enum Kind: String {
         case listening = "收听总结"
         case purchase = "消费总结"
@@ -25,6 +26,7 @@ struct MonthlyListeningSummary: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(ReviewExclusions.listeningKey) private var exclusions = ""
+    @AppStorage(ListeningThresholds.workMinutesKey) private var workListeningMinutes = ListeningThresholds.defaultWorkMinutes
     @Environment(\.modelContext) private var modelContext
     @State private var posterWidth: CGFloat = 390
     @State private var posterHeight: CGFloat = 740
@@ -81,7 +83,6 @@ struct MonthlyListeningSummary: View {
         var amount: Decimal = 0
         var count = 0
         var pricedCount = 0
-        var ticketTotal: Decimal = 0
     }
 
     private struct PricedWork {
@@ -196,6 +197,7 @@ struct MonthlyListeningSummary: View {
     private struct Request: Equatable {
         let month: Date
         let exclusions: String
+        let thresholds: ListeningThresholds
     }
 
     private nonisolated struct Month: Sendable {
@@ -232,7 +234,8 @@ struct MonthlyListeningSummary: View {
 
     @ViewBuilder var body: some View {
         let request = selectedMonth.map {
-            Request(month: $0, exclusions: kind == .purchase ? purchaseExclusions : exclusions)
+            Request(month: $0, exclusions: kind == .purchase ? purchaseExclusions : exclusions,
+                    thresholds: ListeningThresholds(workMinutes: workListeningMinutes))
         }
         let readyDate = kind == .purchase ? purchase?.date : prepared?.date
         let isReady = selectedMonth != nil && readyDate == selectedMonth
@@ -316,7 +319,7 @@ struct MonthlyListeningSummary: View {
                         .background { recordBackdrop(exporting: false) }
                         .overlay(alignment: .top) {
                             pageProgress(page)
-                                .padding(.horizontal, 20)
+                                .padding(.horizontal, adaptive.pageInset)
                                 .frame(width: width)
                                 .padding(.top, 17)
                                 .allowsHitTesting(false)
@@ -507,7 +510,7 @@ struct MonthlyListeningSummary: View {
             }
         }
         .foregroundStyle(theme.palette.primaryText)
-        .padding(.horizontal, 20).padding(.top, 24)
+        .padding(.horizontal, exporting ? 20 : adaptive.pageInset).padding(.top, exporting ? 24 : adaptive.visual(24))
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .fixedSize(horizontal: false, vertical: true)
         return modules.frame(maxHeight: .infinity, alignment: .topLeading)
@@ -1378,28 +1381,51 @@ struct MonthlyListeningSummary: View {
             VStack(alignment: .leading, spacing: 12) {
                 annualPurchaseSectionHeading("你的消费关键词")
                 listeningSummaryCard(verticalPadding: 15, tint: annualPurchaseTint(.rose, featured: true)) {
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 3) {
-                                Image(systemName: "sparkles").accessibilityHidden(true)
-                                Text("年度最佳")
+                    let details = VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "sparkles").accessibilityHidden(true)
+                            Text("年度最佳")
+                        }
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(purchaseNumberInk(.rose))
+                        if let voice = highlights.topVoice {
+                            Text(voice.name).font(.system(size: 22, weight: .bold))
+                                .lineLimit(1).minimumScaleFactor(0.63)
+                                .truncationMode(.tail)
+                            annualPurchaseValue(purchaseNumber(voice.amount),
+                                                unit: report.unit.code, size: 25, color: .rose)
+                            annualUnitLabel(Text("\(voice.count.formatted()) 部作品"))
+                        } else {
+                            Text("暂无 CV 消费记录").font(.system(size: 16))
+                                .foregroundStyle(purchaseSecondaryText)
+                        }
+                    }
+                    if highlights.voiceCovers.isEmpty {
+                        // 没有专辑时，装饰仍在右侧，但不占用文字的排版宽度。
+                        details.frame(maxWidth: .infinity, minHeight: 132, alignment: .leading)
+                            .background(alignment: .trailing) {
+                                annualPurchaseAlbums([]).allowsHitTesting(false).accessibilityHidden(true)
                             }
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(purchaseNumberInk(.rose))
-                            if let voice = highlights.topVoice {
-                                Text(voice.name).font(.system(size: 22, weight: .bold))
-                                    .lineLimit(1).minimumScaleFactor(0.63)
-                                    .truncationMode(.tail)
-                                annualPurchaseValue(purchaseNumber(voice.amount),
-                                                    unit: report.unit.code, size: 25, color: .rose)
-                                annualUnitLabel(Text("\(voice.count.formatted()) 部作品"))
-                            } else {
-                                Text("暂无 CV 消费记录").font(.system(size: 16))
-                                    .foregroundStyle(purchaseSecondaryText)
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) {
+                                details.frame(minWidth: 84, maxWidth: .infinity, alignment: .leading)
+                                annualPurchaseAlbums(highlights.voiceCovers)
+                            }
+                            HStack(spacing: 8) {
+                                details.frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
+                                annualPurchaseAlbums(highlights.voiceCovers, scale: 0.8)
+                            }
+                            HStack(spacing: 8) {
+                                details.frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
+                                annualPurchaseAlbums(highlights.voiceCovers, scale: 0.6)
+                            }
+                            VStack(alignment: .leading, spacing: 8) {
+                                details.frame(maxWidth: .infinity, alignment: .leading)
+                                annualPurchaseAlbums(highlights.voiceCovers, scale: 0.6)
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        annualPurchaseAlbums(highlights.voiceCovers)
                     }
                 }
                 HStack(spacing: 12) {
@@ -1450,7 +1476,7 @@ struct MonthlyListeningSummary: View {
             .padding(.top, 8)
         }
         .foregroundStyle(theme == .day ? palette.primaryText : purchaseSecondaryText)
-        .padding(.horizontal, 20).padding(.top, 24)
+        .padding(.horizontal, exporting ? 20 : adaptive.pageInset).padding(.top, exporting ? 24 : adaptive.visual(24))
     }
 
     private func annualPurchaseSectionHeading(_ title: String) -> some View {
@@ -1895,7 +1921,7 @@ struct MonthlyListeningSummary: View {
         }
     }
 
-    private func annualPurchaseAlbums(_ covers: [RankedItem]) -> some View {
+    private func annualPurchaseAlbums(_ covers: [RankedItem], scale: CGFloat = 1) -> some View {
         let coverShadow = theme == .day ? Self.purchaseColor(0xEACCEB) : Self.purchaseColor(0xA18BCF)
         let angles = [-11.0, 8.0, -5.0, 12.0, -8.0]
         let albums = Array(covers.prefix(angles.count))
@@ -1926,6 +1952,8 @@ struct MonthlyListeningSummary: View {
             .offset(x: 101, y: -51)
         }
         .frame(width: 234, height: 132)
+        .scaleEffect(scale)
+        .frame(width: 234 * scale, height: 132 * scale)
         return artwork
     }
 
@@ -2121,7 +2149,7 @@ struct MonthlyListeningSummary: View {
             }
         }
         .foregroundStyle(theme.palette.primaryText)
-        .padding(.horizontal, 20).padding(.top, 24)
+        .padding(.horizontal, exporting ? 20 : adaptive.pageInset).padding(.top, exporting ? 24 : adaptive.visual(24))
         .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
     }
 
@@ -2161,6 +2189,8 @@ struct MonthlyListeningSummary: View {
     }
 
     private func annualPurchaseListeningPoster(_ report: PurchaseReport, exporting: Bool) -> some View {
+        let thresholds = ListeningThresholds(workMinutes: workListeningMinutes)
+        let unheardLabel = thresholds.isWorkThresholdEnabled ? " 部本年未听" : " 部尚未收听"
         let colors: [PurchaseCardColor] = [.rose, .apricot, .leaf, .lilac, .mistBlue]
         return VStack(alignment: .leading, spacing: 16) {
             summaryExportMark(exporting: exporting)
@@ -2176,7 +2206,7 @@ struct MonthlyListeningSummary: View {
                     (Text("全年购入 · ").foregroundColor(purchaseSecondaryText)
                      + Text(report.unheardCount.formatted()).fontWeight(.semibold)
                         .foregroundColor(purchaseNumberInk(.rose))
-                     + Text(" 部尚未收听").foregroundColor(purchaseSecondaryText))
+                     + Text(unheardLabel).foregroundColor(purchaseSecondaryText))
                         .font(.system(size: 16))
                 }
             }
@@ -2535,7 +2565,7 @@ struct MonthlyListeningSummary: View {
             }
         }
         .foregroundStyle(theme.palette.primaryText)
-        .padding(.horizontal, 20).padding(.top, 24)
+        .padding(.horizontal, exporting ? 20 : adaptive.pageInset).padding(.top, exporting ? 24 : adaptive.visual(24))
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
@@ -2618,7 +2648,6 @@ struct MonthlyListeningSummary: View {
                 if let price = record.price {
                     groups[key, default: SpendingGroup(id: key, name: name)].amount += price / Decimal(names.count)
                     groups[key, default: SpendingGroup(id: key, name: name)].pricedCount += 1
-                    groups[key, default: SpendingGroup(id: key, name: name)].ticketTotal += price
                 }
             }
         }
@@ -2691,7 +2720,8 @@ struct MonthlyListeningSummary: View {
     }
 
     private func annualPurchaseAwardSelections(
-        records: [PurchaseRecord], listening: ListeningReviewData.SummaryTotals, unit: PurchaseUnit
+        records: [PurchaseRecord], listening: ListeningReviewData.SummaryTotals, unit: PurchaseUnit,
+        thresholds: ListeningThresholds
     ) -> [(title: String, description: String, record: PurchaseRecord?, prefix: String, value: String?, suffix: String)] {
         let listened = records.filter { listening.works[$0.id, default: 0] > 0 }.sorted {
             let left = listening.works[$0.id, default: 0]
@@ -2716,7 +2746,9 @@ struct MonthlyListeningSummary: View {
         }
         var monthCounts: [UUID: Int] = [:]
         for works in listening.monthlyWorks.values {
-            for id in works.keys { monthCounts[id, default: 0] += 1 }
+            for (id, work) in works where thresholds.hasListenedToWork(seconds: work.seconds) {
+                monthCounts[id, default: 0] += 1
+            }
         }
         let mostMonths = monthCounts.values.max()
         let returningWork = mostMonths.flatMap { count in listened.first { monthCounts[$0.id] == count } }
@@ -2766,7 +2798,7 @@ struct MonthlyListeningSummary: View {
                 : interval.end
             let currentInterval = DateInterval(start: interval.start, end: periodEnd)
             let coverRecords = catalog.sources.map {
-                PurchaseRecord(id: $0.id, overview: $0.overview, customCV: $0.customCV, customCVAliases: $0.customCVAliases)
+                PurchaseRecord(id: $0.id, overview: $0.overview, source: $0)
             }
             let records = coverRecords.filter { !excluded.contains($0.id) }
             let current = PurchaseStatistics.records(records, during: currentInterval)
@@ -2871,11 +2903,14 @@ struct MonthlyListeningSummary: View {
             let listening = try await ListeningReviewData.monthlyOverview(sources: sources, days: listeningDays,
                                                                           excluding: [], includeHistory: isAnnual)
             let annualAwardSelections = isAnnual ? annualPurchaseAwardSelections(
-                records: listeningRecords, listening: listening, unit: unit
+                records: listeningRecords, listening: listening, unit: unit, thresholds: request.thresholds
             ) : []
-            let annualUnheard = isAnnual
-                ? chronologicalRecords.filter { listeningIDs.contains($0.id) && !listening.listenedWorks.contains($0.id) }
-                : []
+            let unheardCount = listeningRecords.count { record in
+                if isAnnual && !request.thresholds.isWorkThresholdEnabled {
+                    return listening.cumulativeSecondsByWork[record.id] == nil && listening.firstWorkDays[record.id] == nil
+                }
+                return !request.thresholds.hasListenedToWork(seconds: listening.works[record.id] ?? 0)
+            }
             let listened = listeningRecords.filter { (listening.works[$0.id] ?? 0) > 0 }
             let most = listened.sorted {
                 let left = listening.works[$0.id] ?? 0
@@ -2935,7 +2970,7 @@ struct MonthlyListeningSummary: View {
             try Task.checkCancellation()
             guard selectedMonth == request.month else { return }
             let ranking = top.map { voice in
-                let average = unit.money(voice.ticketTotal / Decimal(voice.pricedCount))
+                let average = unit.money(voice.amount / Decimal(voice.pricedCount))
                 return RankedItem(id: voice.id, name: voice.name, minutes: unit.money(voice.amount),
                                   cover: covers[voice.id], listeningDetail: "购入 \(voice.count) 部 · 均价 \(average)")
             }
@@ -3017,7 +3052,7 @@ struct MonthlyListeningSummary: View {
                                       biggestSavings: biggestSavings, highestPrices: highestPrices,
                                       mostListened: mostListened,
                                       leastListened: leastListened,
-                                      unheardCount: isAnnual ? annualUnheard.count : listeningRecords.count - listened.count,
+                                      unheardCount: unheardCount,
                                       annualAwards: annualAwards,
                                       savings: savings, unit: unit)
         } catch {
@@ -3062,8 +3097,11 @@ struct MonthlyListeningSummary: View {
             guard !Task.isCancelled else { return }
             let month = Month(seconds: result.totals.values.reduce(0, +), daily: result.totals,
                               longestSeconds: result.totals.values.max() ?? 0)
+            let listenedIDs = Set(result.works.compactMap { id, seconds in
+                request.thresholds.hasListenedToWork(seconds: seconds) ? id : nil
+            })
             let media = try await prepareRankings(result, periodSeconds: month.seconds,
-                                                  month: request.month, excluded: excluded)
+                                                  month: request.month, excluded: excluded, listenedIDs: listenedIDs)
             try Task.checkCancellation()
             guard selectedMonth == request.month else { return }
             let date = request.month
@@ -3080,7 +3118,7 @@ struct MonthlyListeningSummary: View {
                                        bars: bars, duration: formatDuration(month.seconds),
                                        comparison: comparison,
                                        average: month.daily.isEmpty ? "—" : formatDuration(month.seconds / Double(max(1, elapsed))),
-                                       workRanking: media.works, workCount: result.works.count,
+                                       workRanking: media.works, workCount: listenedIDs.count,
                                        mostDaysForOneWork: result.workDays.values.map(\.count).max() ?? 0,
                                        trackRanking: media.tracks, voiceRanking: media.voices,
                                        voiceCount: media.voiceCount, rankedVoiceCount: media.rankedVoiceCount,
@@ -3098,7 +3136,7 @@ struct MonthlyListeningSummary: View {
     }
 
     private func prepareRankings(_ result: ListeningReviewData.SummaryTotals, periodSeconds: Double,
-                                 month: Date, excluded: Set<UUID>) async throws
+                                 month: Date, excluded: Set<UUID>, listenedIDs: Set<UUID>) async throws
         -> (covers: [String: CGImage], works: [RankedItem], voices: [RankedItem],
             circles: [RankedItem], characters: [RankedItem], unheard: [RankedItem], unheardCount: Int, tracks: [RankedItem],
             monthlyWorks: [String: RankedItem], monthlyVoices: [String: RankedItem], voiceCount: Int, firstVoice: String?,
@@ -3114,7 +3152,7 @@ struct MonthlyListeningSummary: View {
         let recent = visible.sorted {
             $0.importedAt == $1.importedAt ? $0.id.uuidString < $1.id.uuidString : $0.importedAt > $1.importedAt
         }
-        let loaded = await HomeGreetingCatalog.shared.load(HomeGreetingCatalog.Snapshot.unique(recent), includingPeople: !totals.isEmpty)
+        let loaded = await HomeGreetingCatalog.shared.load(HomeGreetingCatalog.Snapshot.unique(recent), includingPeople: !totals.isEmpty, includingInformation: true)
         try Task.checkCancellation()
         let sources = Dictionary(uniqueKeysWithValues: loaded.sources.map { ($0.id, $0) })
         prepareExportIdentities(recent, sources: sources)
@@ -3132,7 +3170,7 @@ struct MonthlyListeningSummary: View {
                 .filter { !$0.isEmpty }.map { $0.precomposedStringWithCanonicalMapping }
         }) : []
         let unheard: [Work] = isAnnual ? [] : recent.compactMap { work -> (work: Work, date: Date)? in
-            guard !excluded.contains(work.id), totals[work.id] == nil,
+            guard !excluded.contains(work.id), !listenedIDs.contains(work.id),
                   let overview = sources[work.id]?.overview,
                   let date = LibraryWorkInfo.purchaseDate(in: overview),
                   ListeningHistory.key(date, calendar: utc).hasPrefix(purchasePeriodKey) else { return nil }
@@ -3151,8 +3189,7 @@ struct MonthlyListeningSummary: View {
         }.prefix(5)
         let voiceNames = totals.keys.reduce(into: [UUID: [String]]()) { names, id in
             guard let source = sources[id] else { return }
-            names[id] = Array(Set(WorkCV.names(overview: source.overview, customCV: source.customCV,
-                                              customCVAliases: source.customCVAliases)
+            names[id] = Array(Set((loaded.information[source.id]?.names(for: .actors) ?? [])
                 .map { $0.precomposedStringWithCanonicalMapping })).sorted()
         }
         var firstListeningDayByVoice: [String: String] = [:]
@@ -3200,7 +3237,7 @@ struct MonthlyListeningSummary: View {
         let profiles = totals.isEmpty ? [] : try modelContext.fetch(FetchDescriptor<PickProfile>())
         let people = PickProfileStore.entries(automatic: loaded.automatic, sources: loaded.sources, profiles: profiles)
         let bestCharacters = people.compactMap { person -> (person: PickEntry, seconds: Double, days: Int, firstDay: String?)? in
-            let ids = Set(person.workIDs)
+            let ids = Set(person.leadingWorkIDs)
             let seconds = ids.reduce(0.0) { $0 + (totals[$1] ?? 0) }
             guard seconds > 0 else { return nil }
             let dates = ids.reduce(into: Set<String>()) { $0.formUnion(workDays[$1] ?? []) }
@@ -3215,7 +3252,7 @@ struct MonthlyListeningSummary: View {
         for work in recent {
             try Task.checkCancellation()
             guard let source = sources[work.id], source.overview.cover != nil else { continue }
-            for name in WorkCV.names(overview: source.overview, customCV: source.customCV, customCVAliases: source.customCVAliases) {
+            for name in (loaded.information[source.id]?.names(for: .actors) ?? []) {
                 let key = name.precomposedStringWithCanonicalMapping
                 guard voiceKeys.contains(key) else { continue }
                 if defaultCovers[key] == nil { defaultCovers[key] = source.id }
@@ -3323,7 +3360,7 @@ struct MonthlyListeningSummary: View {
             } ?? days
             return RankedItem(id: entry.person.id, name: entry.person.name, minutes: rankingMinutes(entry.seconds),
                        cover: thumbnails["character:" + entry.person.id], listeningDetail: detail,
-                       actor: entry.person.actor, silhouette: entry.person.silhouette ?? PickSilhouette.short.rawValue)
+                       actor: entry.person.leadingActor, silhouette: entry.person.silhouette ?? PickSilhouette.short.rawValue)
         }
         let unheardEntries = displayedUnheard.map { work in
             RankedItem(id: work.id.uuidString,
@@ -3355,7 +3392,7 @@ struct MonthlyListeningSummary: View {
         let periodEndpoints = (listeningEndpoint(firstWork?.id), listeningEndpoint(lastWork?.id))
         return (winners.compactMapValues { thumbnails[$0.uuidString] }, workRanking, voiceRanking, circleRanking,
                 characterRanking, unheardEntries, unheard.count, trackEntries, monthlyWorks, monthlyVoices,
-                firstListeningDayByVoice.count, firstVoice, purchasedCircles.count, firstCircle, periodEndpoints,
+                Set(listenedIDs.flatMap { voiceNames[$0] ?? [] }).count, firstVoice, purchasedCircles.count, firstCircle, periodEndpoints,
                 rankedVoices.filter { !$0.key.isEmpty }.count, circles.keys.filter { !$0.isEmpty }.count)
     }
 

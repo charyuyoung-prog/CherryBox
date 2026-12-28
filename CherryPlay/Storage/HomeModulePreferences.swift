@@ -36,6 +36,10 @@ nonisolated enum HomeModulePreferences {
         guard order.count == selectableModules.count, Set(order) == Set(selectableModules) else { throw CocoaError(.coderInvalidValue) }
         return String(decoding: try JSONEncoder().encode(order.map(\.rawValue)), as: UTF8.self)
     }
+    static func headerEnabled(_ enabled: Bool, legacyHidden: String) -> Bool {
+        enabled && !(validEncoded(legacyHidden) && decodedNames(legacyHidden).contains(Module.header.rawValue))
+    }
+
     static func hidden(_ value: String, order: String? = nil) -> Set<Module> {
         let names = validEncoded(value) ? decodedNames(value) : []
         var modules = Set(names.compactMap(Module.init(rawValue:)).filter { $0 != .header })

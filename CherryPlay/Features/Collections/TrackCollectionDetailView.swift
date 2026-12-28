@@ -7,6 +7,7 @@ private enum TrackCollectionPanel: String, Identifiable {
 }
 
 struct TrackCollectionDetailView: View {
+    @Environment(\.appLayout) private var adaptive
     let list: TrackCollection
     @AppStorage("collections.showTrackContentElements") private var showContentElements = true
     @AppStorage(BrowsePageSettings.key) private var itemsPerPage = 12
@@ -88,23 +89,23 @@ struct TrackCollectionDetailView: View {
     }
 
     private var toolbarButtons: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: adaptive.visual(8)) {
             Button { showingOptions = true } label: { RosterToolIcon(symbol: "ellipsis") }
-                .accessibilityLabel("播放列表设置")
+                .accessibilityLabel("音轨收藏夹设置")
                 .compactOptionPopoverAnchor(isPresented: $showingOptions) {
                     CompactOptionPopover(rowCount: 3, dividerCount: 1, width: 180) {
-                        CompactOptionRow(title: "编辑播放列表", symbol: "pencil") { openFromOptions(.edit) }
+                        CompactOptionRow(title: "编辑音轨收藏夹", symbol: "pencil") { openFromOptions(.edit) }
                         CompactOptionRow(title: "添加音轨", symbol: "plus") { openFromOptions(.tracks) }
                         CompactOptionDivider()
-                        CompactOptionRow(title: "删除播放列表", symbol: "trash") { confirmsDelete = true }.foregroundStyle(.red)
+                        CompactOptionRow(title: "删除音轨收藏夹", symbol: "trash") { confirmsDelete = true }.foregroundStyle(.red)
                     }
                     .onDisappear {
                         guard let pendingOptionsPanel else { return }
                         self.pendingOptionsPanel = nil
                         panel = pendingOptionsPanel
                     }
-                    .confirmationDialog("删除这个播放列表？", isPresented: $confirmsDelete, titleVisibility: .visible) {
-                        Button("删除播放列表", role: .destructive) {
+                    .confirmationDialog("删除这个音轨收藏夹？", isPresented: $confirmsDelete, titleVisibility: .visible) {
+                        Button("删除音轨收藏夹", role: .destructive) {
                             do { try CollectionStore.deleteTrackCollection(list, context: context); dismiss() }
                             catch { message = "未能删除。\n\(error.localizedDescription)" }
                         }
@@ -125,12 +126,12 @@ struct TrackCollectionDetailView: View {
         .overlay {
             if let item = editingItem, let track = item.track {
                 RosterPlaybackPanel(title: "音轨选项", maxWidth: 240, dismiss: { editingItem = nil }) {
-                    VStack(spacing: 4) {
+                    VStack(spacing: adaptive.visual(4)) {
                         CompactOptionRow(title: "编辑曲目要素", symbol: "pencil") {
                             editingItem = nil
                             editingTrack = track
                         }
-                        CompactOptionRow(title: "添加到播放列表", symbol: "music.note.list") {
+                        CompactOptionRow(title: "添加到音轨收藏夹", symbol: "music.note.list") {
                             editingItem = nil
                             destinationTrack = track
                         }
@@ -140,7 +141,7 @@ struct TrackCollectionDetailView: View {
                                 navigation.path.append(.work(workID))
                             }
                         }
-                        CompactOptionRow(title: "移出当前播放列表", symbol: "trash") {
+                        CompactOptionRow(title: "移出当前音轨收藏夹", symbol: "trash") {
                             editingItem = nil
                             removesItem = item
                             confirmsRemove = true
@@ -162,15 +163,15 @@ struct TrackCollectionDetailView: View {
         .sheet(item: $editingTrack) { track in
             TrackCollectionMetadataSheet(track: track)
         }
-        .confirmationDialog("从当前播放列表移出这条音轨？", isPresented: $confirmsRemove, titleVisibility: .visible) {
+        .confirmationDialog("从当前音轨收藏夹移出这条音轨？", isPresented: $confirmsRemove, titleVisibility: .visible) {
             Button("移出音轨", role: .destructive) {
                 guard let item = removesItem else { return }
                 do { try CollectionStore.editTrackMembers(list, ids: list.orderedItems.filter { $0.id != item.id }.map(\.id), context: context) }
                 catch { message = "未能移出音轨。\n\(error.localizedDescription)" }
                 removesItem = nil
             }
-        } message: { Text("仅从此播放列表移除，资料库中的音轨会保留。") }
-        .alert("播放列表", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+        } message: { Text("仅从此音轨收藏夹移除，资料库中的音轨会保留。") }
+        .alert("音轨收藏夹", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("好", role: .cancel) { message = nil }
         } message: { Text(message ?? "") }
         .task(id: displayRequest) {
@@ -216,7 +217,7 @@ struct TrackCollectionDetailView: View {
                                        cover: list.coverWork.flatMap { covers[$0.id] })
                 CollectionPlaybackActions(play: { startPlayback(shuffled: false) },
                                           shuffle: { startPlayback(shuffled: true) })
-                    .disabled(working || page.items.isEmpty).padding(.top, AppLayout.rowSpacing)
+                    .disabled(working || page.items.isEmpty).padding(.top, adaptive.visual(AppLayout.rowSpacing))
                 CollectionMemberControls(count: "\(visibleItems.count) 轨", options: [.random, .duration, .workTitle, .title, .listened, .listOrder],
                                          sort: $memberSort, descending: $memberDescending,
                                          reshuffle: { randomSeed = .random(in: 0...UInt64.max) },
@@ -227,13 +228,13 @@ struct TrackCollectionDetailView: View {
                     Text(laterFeedback).font(.caption).foregroundStyle(theme.palette.accent)
                 }
                 if visibleItems.isEmpty {
-                    ContentUnavailableView("播放列表还没有音轨", systemImage: "music.note.list",
+                    ContentUnavailableView("音轨收藏夹还没有音轨", systemImage: "music.note.list",
                         description: Text("从右上角菜单添加音轨。"))
                 }
             }
-            .padding(.top, 16).padding(.bottom, AppLayout.controlsRowSpacing)
+            .padding(.top, adaptive.visual(16)).padding(.bottom, AppLayout.controlsRowSpacing)
             .frame(maxWidth: 760).frame(maxWidth: .infinity)
-            .listRowInsets(EdgeInsets(top: 0, leading: AppLayout.pageHorizontalInset, bottom: 0, trailing: AppLayout.pageHorizontalInset))
+            .listRowInsets(EdgeInsets(top: 0, leading: adaptive.pageInset, bottom: 0, trailing: adaptive.pageInset))
             .listRowBackground(Color.clear).listRowSeparator(.hidden)
             Color.clear.frame(height: 0).id("membersTop")
                 .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
@@ -243,8 +244,8 @@ struct TrackCollectionDetailView: View {
                 }
             }
             BrowsePager(page: $currentPage, count: page.count)
-                .padding(.bottom, 24).playbackContentPadding()
-                .listRowInsets(EdgeInsets(top: 0, leading: AppLayout.pageHorizontalInset, bottom: 0, trailing: AppLayout.pageHorizontalInset))
+                .padding(.bottom, adaptive.visual(24)).playbackContentPadding()
+                .listRowInsets(EdgeInsets(top: 0, leading: adaptive.pageInset, bottom: 0, trailing: adaptive.pageInset))
                 .listRowBackground(Color.clear).listRowSeparator(.hidden)
         }
         .listStyle(.plain).listRowSpacing(0).environment(\.defaultMinListRowHeight, 0)
@@ -262,8 +263,8 @@ struct TrackCollectionDetailView: View {
         }
         .disabled(working)
         .frame(maxWidth: 760).frame(maxWidth: .infinity)
-        .listRowInsets(EdgeInsets(top: AppLayout.listSpacing / 2, leading: AppLayout.pageHorizontalInset,
-                                  bottom: AppLayout.listSpacing / 2, trailing: AppLayout.pageHorizontalInset))
+        .listRowInsets(EdgeInsets(top: adaptive.visual(AppLayout.listSpacing) / 2, leading: adaptive.pageInset,
+                                  bottom: adaptive.visual(AppLayout.listSpacing) / 2, trailing: adaptive.pageInset))
         .listRowBackground(Color.clear).listRowSeparator(.hidden)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button { removesItem = item; confirmsRemove = true } label: {
@@ -342,7 +343,7 @@ struct TrackCollectionDetailView: View {
                 guard !Task.isCancelled, !list.isDeleted else { return }
                 if !player.playCollection(list, items: items, startID: startID) { message = player.error }
             } catch is CancellationError { }
-            catch { message = "未能读取播放列表。\n\(error.localizedDescription)" }
+            catch { message = "未能读取音轨收藏夹。\n\(error.localizedDescription)" }
         }
     }
 
@@ -368,6 +369,7 @@ struct TrackCollectionDetailView: View {
 }
 
 struct CollectionTrackLabel: View {
+    @Environment(\.appLayout) private var adaptive
     @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     let track: Track
     var cover: URL? = nil
@@ -378,12 +380,12 @@ struct CollectionTrackLabel: View {
     var usesLargerTitle = false
     @Environment(\.appTheme) private var theme
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: adaptive.visual(6)) {
             if showsArtwork {
-                LocalArtwork(url: cover).frame(width: 56, height: 56)
-                    .clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityLabel("音轨所属作品封面")
+                LocalArtwork(url: cover).frame(width: adaptive.visual(56), height: adaptive.visual(56))
+                    .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12))).accessibilityLabel("音轨所属作品封面")
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: adaptive.visual(6)) {
                 Text(title ?? track.displayTitle)
                     .font(.system(usesLargerTitle ? .subheadline : .caption, design: .serif).weight(.semibold))
                     .foregroundStyle(theme.palette.primaryText)
@@ -394,7 +396,7 @@ struct CollectionTrackLabel: View {
                 if let actors, !actors.isEmpty {
                     Text(actors).font(.caption2).foregroundStyle(theme.palette.accent).lineLimit(1)
                 }
-                HStack(spacing: 9) {
+                HStack(spacing: adaptive.visual(9)) {
                     Text(track.duration.map(WorkPresentation.timeLabel) ?? "—")
                         .font(.caption2).monospacedDigit().foregroundStyle(theme.palette.secondaryText)
                     ListeningProgressView(tracks: [track])
@@ -409,6 +411,7 @@ private struct TrackCollectionMetadataSheet: View {
     let track: Track
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appTheme) private var theme
     @State private var presented: PresentedTrack?
     @State private var originalTags: [String] = []
     @State private var error: String?
@@ -423,9 +426,18 @@ private struct TrackCollectionMetadataSheet: View {
                         if let error { Text(error).padding() }
                         else { ProgressView() }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .modifier(PlayerSheetBackground())
+                    .foregroundStyle(theme.palette.primaryText)
                     .styledNavigationTitle("编辑曲目信息")
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button { dismiss() } label: { PageActionSymbol(symbol: "xmark") }
+                                .accessibilityLabel("取消")
+                        }
+                    }
                 }
+                .tint(theme.palette.accent)
             }
         }
         .task {

@@ -9,7 +9,8 @@ struct FloatingSubtitleView: View {
 
     var body: some View {
         SubtitlePreview(layer: controller.displayLayer)
-            .frame(width: 160, height: 90)
+            .frame(width: controller.layoutStyle.frameSize.width / 4,
+                   height: controller.layoutStyle.frameSize.height / 4)
             .opacity(controller.requested && !controller.active ? 1 : 0)
             .allowsHitTesting(false)
             .accessibilityHidden(true)

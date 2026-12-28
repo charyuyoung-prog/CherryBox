@@ -4,6 +4,7 @@ import UIKit
 
 /// 按网页标题分块；一块一个翻译操作，归档仍使用作品原有剧情／角色字段。
 struct DLsiteDescriptionContent: View {
+    @Environment(\.appLayout) private var adaptive
     @Binding var description: DLsiteDescription
     let imageURLs: [String: URL]
     var selection: Binding<Set<String>>? = nil
@@ -16,7 +17,7 @@ struct DLsiteDescriptionContent: View {
     @State private var roleName = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: adaptive.visual(16)) {
             if let omitted = description.omittedImageCount, omitted > 0 {
                 Text("\(omitted) 张图片未采集。")
                     .font(.caption).foregroundStyle(theme.palette.secondaryText)
@@ -28,8 +29,8 @@ struct DLsiteDescriptionContent: View {
                     .font(.caption).foregroundStyle(theme.palette.secondaryText)
             }
             ForEach($description.sections) { $section in
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: adaptive.visual(12)) {
+                    HStack(alignment: .top, spacing: adaptive.visual(12)) {
                         if let selection {
                             Button {
                                 if selection.wrappedValue.contains(section.id) { selection.wrappedValue.remove(section.id) }
@@ -86,12 +87,12 @@ struct DLsiteDescriptionContent: View {
                         TextField("译文（选填）", text: Binding(get: {
                             section.editedText ?? ([section.translatedTitle].compactMap { $0 } + section.elements.compactMap(\.translatedText)).joined(separator: "\n\n")
                         }, set: { section.editedText = $0.isEmpty ? nil : $0 }), axis: .vertical)
-                            .lineLimit(3...12).padding(12).background(theme.palette.surface, in: RoundedRectangle(cornerRadius: 12))
+                            .lineLimit(3...12).padding(adaptive.visual(12)).background(theme.palette.surface, in: RoundedRectangle(cornerRadius: adaptive.visual(12)))
                             .disabled(translating).accessibilityIdentifier("dlsite.archive." + section.id)
                     }
 
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
-                    .background(theme.editorSurface, in: RoundedRectangle(cornerRadius: 16))
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(adaptive.visual(16))
+                    .background(theme.editorSurface, in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
             }
             Link("查看 DLsite 原页面", destination: description.sourceURL).font(.subheadline)
         }.font(.subheadline).sheet(item: $previewImage) { image in DescriptionImagePreview(url: image.url) }
@@ -236,6 +237,7 @@ struct DLsiteDescriptionImage: View {
 
 @available(iOS 18.0, *)
 private struct DLsiteTranslationControls: View {
+    @Environment(\.appLayout) private var adaptive
     @Binding var description: DLsiteDescription
     @Binding var busy: Bool
     @Binding var request: String?
@@ -245,7 +247,7 @@ private struct DLsiteTranslationControls: View {
     @State private var message: String?
     @Environment(\.appTheme) private var theme
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: adaptive.visual(8)) {
             if busy { HStack { ProgressView("正在翻译这一块…"); Button("取消翻译") { cancel() } } }
             if let message { Text(message).font(.caption).foregroundStyle(theme.palette.secondaryText) }
         }

@@ -3,6 +3,7 @@ import SwiftData
 
 /// 全局扫描、同车牌核对与一次确认；单作品页面不使用此布局。
 struct OpenListBatchImportSheet: View {
+    @Environment(\.appLayout) private var adaptive
     let connection: OpenListConnection
     let folder: [String]
     let onFinished: () -> Void
@@ -20,6 +21,7 @@ struct OpenListBatchImportSheet: View {
     @State private var finished = false
     @State private var phase = ""
     @State private var error: String?
+    @State private var metadataReport: String?
     @State private var scanIssues: [String: String] = [:]
     @State private var results: [String: String] = [:]
     @State private var completed = 0
@@ -31,53 +33,45 @@ struct OpenListBatchImportSheet: View {
         return LibraryNavigationStack {
             ScrollViewReader { scroll in
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: adaptive.visual(24)) {
                     HStack {
-                        Text("\(selected.count) / \(plans.count) 部作品").font(.system(size: 13))
+                        Text("\(selected.count) / \(plans.count) 部作品").appFormFont(.note)
                         Spacer()
                         Button(selected.count == selectable.count ? "取消全选" : "全选") {
                             selected = selected.count == selectable.count ? [] : Set(selectable.map(\.id))
-                        }.font(.system(size: 13)).disabled(busy || finished || plans.isEmpty)
+                        }.appFormFont(.note).disabled(busy || finished || plans.isEmpty)
                             .accessibilityIdentifier("openlist.batch.selectAll")
                     }
-                    if busy { ProgressView(phase).font(.system(size: 13)).accessibilityIdentifier("openlist.batch.progress") }
-                    if finished { Text("已完成 \(completed) 部作品").font(.system(size: 16)).accessibilityIdentifier("openlist.batch.result") }
+                    if busy { ProgressView(phase).appFormFont(.note).accessibilityIdentifier("openlist.batch.progress") }
+                    if finished { Text("已完成 \(completed) 部作品").appFormFont(.body).accessibilityIdentifier("openlist.batch.result") }
                     if !review.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("需要核对 \(review.count) 部作品").font(.system(size: 16))
+                        VStack(alignment: .leading, spacing: adaptive.visual(12)) {
+                            Text("需要核对 \(review.count) 部作品").appFormFont(.body)
                                 .accessibilityIdentifier("openlist.batch.issues")
                             ForEach(review) { item in
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Text(item.title).font(.system(size: 16))
-                                    Text(item.path).font(.system(size: 13)).textSelection(.enabled)
-                                    Text(item.status).font(.system(size: 13))
+                                VStack(alignment: .leading, spacing: adaptive.visual(8)) {
+                                    Text(item.title).appFormFont(.body)
+                                    Text(item.path).appFormFont(.note).textSelection(.enabled)
+                                    Text(item.status).appFormFont(.note)
                                     DisclosureGroup("原因（\(item.details.count)）") {
                                         ForEach(Array(item.details.enumerated()), id: \.offset) { _, detail in
-                                            Text(detail).font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading)
+                                            Text(detail).appFormFont(.note).frame(maxWidth: .infinity, alignment: .leading)
                                         }
-                                    }.font(.system(size: 13))
+                                    }.appFormFont(.note)
                                 }
                                 if item.id != review.last?.id { Divider() }
                             }
-                        }.padding(20).background { HomeSettingsCardSurface(radius: 12) }
+                        }.padding(adaptive.visual(20)).background { HomeSettingsCardSurface(radius: 12) }
                     }
-                    if let error { Text(error).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText) }
+                    if let error { Text(error).appFormFont(.note).foregroundStyle(theme.palette.secondaryText) }
                     LazyVStack(spacing: 0) {
                         ForEach(plans) { plan in
-                            Button {
-                                if !selected.insert(plan.id).inserted { selected.remove(plan.id) }
-                            } label: {
-                                WorkMediaFileRowContent(name: plan.title, symbol: "folder",
-                                    detail: detail(plan) + (results[plan.id].map { " · " + $0 } ?? ""),
-                                    selected: selected.contains(plan.id))
-                                    .padding(.horizontal, 10).padding(.vertical, 8)
-                            }.buttonStyle(.plain).disabled(busy || finished || plan.match == .ambiguous)
-                                .accessibilityIdentifier("openlist.batch.work." + plan.id)
-                            if plan.id != plans.last?.id { Divider().padding(.leading, 48).padding(.trailing, 10) }
+                            planRow(plan)
+                            if plan.id != plans.last?.id { Divider().padding(.leading, 48).padding(.trailing, adaptive.visual(10)) }
                         }
-                    }.background(theme.editorSurface, in: RoundedRectangle(cornerRadius: 16))
-                        .clipShape(RoundedRectangle(cornerRadius: 16))
-                }.padding(20).id("batch.top")
+                    }.background(theme.editorSurface, in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
+                        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(16)))
+                }.padding(adaptive.visual(20)).id("batch.top")
             }.onChange(of: finished) { _, done in
                 if done { scroll.scrollTo("batch.top", anchor: .top) }
             }.background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
@@ -95,7 +89,9 @@ struct OpenListBatchImportSheet: View {
                             .accessibilityIdentifier("openlist.batch.confirm")
                     }
                 }
-        }.task { scan() }.onDisappear {
+        }
+        .importMetadataAlert($metadataReport)
+        .task { scan() }.onDisappear {
             let running = operation; let metadata = plans.map(\.metadata)
             running?.cancel()
             Task.detached(priority: .utility) {
@@ -129,10 +125,55 @@ struct OpenListBatchImportSheet: View {
         return items.sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
     }
     private var selectable: [OpenListImportPlan] { plans.filter { $0.match != .ambiguous } }
+
+    @ViewBuilder
+    private func planRow(_ plan: OpenListImportPlan) -> some View {
+        let isSelected = selected.contains(plan.id)
+        let selectionDisabled = busy || finished || plan.match == .ambiguous
+        let description = detail(plan) + (results[plan.id].map { " · " + $0 } ?? "")
+        if let zip = plan.zip {
+            HStack(spacing: 0) {
+                NavigationLink {
+                    OpenListZIPView(client: OpenListClient(connection: connection), archive: zip)
+                } label: {
+                    WorkMediaFileRowContent(name: plan.title, symbol: "doc.zipper", detail: description)
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                .disabled(busy)
+                .accessibilityHint("打开 ZIP，试听其中的音轨")
+                .accessibilityIdentifier("openlist.batch.preview." + plan.id)
+                Button {
+                    toggleSelection(plan)
+                } label: {
+                    WorkMediaFileSelectionMark(selected: isSelected)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .disabled(selectionDisabled)
+                .accessibilityLabel("选择导入：" + plan.title)
+                .accessibilityValue(isSelected ? "已选" : "未选")
+                .accessibilityIdentifier("openlist.batch.work." + plan.id)
+            }
+            .padding(.horizontal, adaptive.visual(10)).padding(.vertical, adaptive.visual(8)).buttonStyle(.plain)
+        } else {
+            Button {
+                toggleSelection(plan)
+            } label: {
+                WorkMediaFileRowContent(name: plan.title, symbol: "folder", detail: description, selected: isSelected)
+                    .padding(.horizontal, adaptive.visual(10)).padding(.vertical, adaptive.visual(8))
+            }
+            .buttonStyle(.plain).disabled(selectionDisabled)
+            .accessibilityIdentifier("openlist.batch.work." + plan.id)
+        }
+    }
+
+    private func toggleSelection(_ plan: OpenListImportPlan) {
+        if !selected.insert(plan.id).inserted { selected.remove(plan.id) }
+    }
+
     private func detail(_ plan: OpenListImportPlan) -> String {
         if plan.match == .ambiguous { return "多个候选，请单独关联" }
         if plan.matchingCode || plan.duplicateFolder { return "门牌重复 · 可选中继续建档" }
-        if plan.zip != nil { return "ZIP · 确认后下载并导入" }
+        if plan.zip != nil { return "ZIP · 点开试听，勾选可导入" }
         let code = plan.metadata.identity?.code ?? "无车牌"
         if plan.duplicateFolder { return code + " · 同车牌多个目录" }
         if case .existing(let id) = plan.match { return code + " · 关联：" + (index.records[id]?.title ?? "已有档案") }
@@ -170,13 +211,17 @@ struct OpenListBatchImportSheet: View {
         let chosen = plans.filter { selected.contains($0.id) }
         busy = true; error = nil
         operation = Task {
-            defer { busy = false }
+            let summary = ImportMetadataSummary()
+            defer {
+                busy = false
+                if !Task.isCancelled { metadataReport = summary.message }
+            }
             let client = OpenListClient(connection: connection)
             for (offset, plan) in chosen.enumerated() {
                 if Task.isCancelled { return }
                 phase = "正在关联 \(offset + 1)/\(chosen.count) · \(plan.title)"
                 do {
-                    _ = try await OpenListImportCommit.run(plan: plan, index: index, client: client, player: player, context: context) { issues in
+                    _ = try await OpenListImportCommit.run(plan: plan, index: index, client: client, player: player, context: context, summary: summary) { issues in
                         importIssues[plan.id] = issues
                     }
                     completed += 1; results[plan.id] = importIssues[plan.id] == nil ? "已完成" : "已建档 · 部分资料未同步"
@@ -190,13 +235,15 @@ struct OpenListBatchImportSheet: View {
 
 @MainActor enum OpenListImportCommit {
     static func run(plan: OpenListImportPlan, index: OpenListImportIndex, client: OpenListClient,
-                    player: PlaybackStore, context: ModelContext, imageIssues: ([String]) -> Void = { _ in }) async throws -> Work {
+                    player: PlaybackStore, context: ModelContext, summary: ImportMetadataSummary? = nil,
+                    imageIssues: ([String]) -> Void = { _ in }) async throws -> Work {
         if let zip = plan.zip {
             let target = plan.metadata.container.appendingPathComponent(zip.name)
             defer { try? FileManager.default.removeItem(at: target) }
             let key = try OpenListImportCatalog.zipKey(zip, connection: client.connection)
             try await client.download(zip, to: target)
             let importer = ImportCoordinator()
+            importer.metadataSummary = summary
             let work = try await importer.importScannedZIP(target, context: context, allowDuplicate: plan.matchingCode || plan.duplicateFolder, remoteZIPKey: key)
             if let notice = importer.metadataNotice { imageIssues([notice]) }
             return work
@@ -217,7 +264,7 @@ struct OpenListBatchImportSheet: View {
             var issues = try await metadata.addImages(client: client, source: plan.source, files: plan.files)
             let folders = Set(plan.files.flatMap { $0.path.dropFirst(plan.source.folder.count).dropLast() })
             let code = ZIPImportPreview.automaticCode(metadata.overview, names: [plan.source.folder.last ?? ""] + folders.sorted())
-            let (overview, cover) = try await DLsiteMetadataClient.enrichImport(metadata.overview, code: code)
+            let (overview, cover) = try await DLsiteMetadataClient.enrichImport(metadata.overview, code: code, summary: summary)
             defer { WorkArtworkUpdateStore.discard(cover) }
             metadata.overview = overview
             if let cover {

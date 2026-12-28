@@ -4,21 +4,23 @@ import UniformTypeIdentifiers
 
 /// 管理来源关联与单作品导出。
 struct WorkResourcesSheet: View {
+    @Environment(\.appLayout) private var adaptive
     let work: Work
     var onChanged: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
     @State private var showingArchiveExport = false
+    @State private var selectingFolder = false
     var body: some View {
         LibraryNavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: adaptive.visual(24)) {
                     WorkManagementSection(title: "关联资源") {
                         VStack(spacing: 0) {
                             NavigationLink { LibraryInventoryView(targetWork: work) } label: { WorkManagementRow(title: "重新扫描", symbol: "arrow.triangle.2.circlepath") }
                             if !work.usesOpenList {
                                 Divider()
-                                NavigationLink { WorkFolderAssociationSheet(work: work, onSaved: onChanged) } label: { WorkManagementRow(title: "重新关联文件夹", symbol: "folder.badge.plus") }
+                                Button { selectingFolder = true } label: { WorkManagementRow(title: "重新关联文件夹", symbol: "folder.badge.plus") }
                             }
                         }
                     }.buttonStyle(.plain)
@@ -32,8 +34,9 @@ struct WorkResourcesSheet: View {
                     WorkManagementSection(title: "导出") {
                         Button { showingArchiveExport = true } label: { WorkManagementRow(title: "导出当前作品档案", symbol: "square.and.arrow.up") }
                     }.buttonStyle(.plain)
-                }.padding(20).frame(maxWidth: 750).frame(maxWidth: .infinity)
+                }.padding(adaptive.visual(20)).frame(maxWidth: 750).frame(maxWidth: .infinity)
             }.background { HomeAtmosphere() }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
+                .sheet(isPresented: $selectingFolder) { WorkFolderSelectionSheet(work: work, onSaved: onChanged) }
                 .sheet(isPresented: $showingArchiveExport) { WorkArchiveExportSheet(work: work) }
                 .styledNavigationTitle("资源管理")
                 .toolbarBackground(.hidden, for: .navigationBar)
@@ -47,6 +50,7 @@ struct WorkResourcesSheet: View {
 }
 
 private struct WorkResourceImagesPage: View {
+    @Environment(\.appLayout) private var adaptive
     struct ImageItem: Identifiable {
         let id: String
         let title: String
@@ -92,7 +96,7 @@ private struct WorkResourceImagesPage: View {
         let selectedImages = selectableImages.filter { selected.contains($0.id) }
         let allSelected = !selectableImages.isEmpty && selectedImages.count == selectableImages.count
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: adaptive.visual(24)) {
                 if images.isEmpty {
                     ContentUnavailableView("暂无档案图片", systemImage: "photo")
                 } else {
@@ -135,11 +139,11 @@ private struct WorkResourceImagesPage: View {
                     }
                 }
                 Text("本地源文件受保护，无法在 App 内删除。")
-                    .font(.system(size: 13))
+                    .appFormFont(.note)
                     .foregroundStyle(theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(20).frame(maxWidth: 750).frame(maxWidth: .infinity)
+            .padding(adaptive.visual(20)).frame(maxWidth: 750).frame(maxWidth: .infinity)
         }
         .buttonStyle(.plain)
         .background { HomeAtmosphere() }
@@ -166,17 +170,17 @@ private struct WorkResourceImagesPage: View {
         return Button {
             if !selected.insert(image.id).inserted { selected.remove(image.id) }
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: adaptive.visual(12)) {
                 LocalArtwork(url: image.url, maximumPixels: 144)
                     .frame(width: 56, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(8)))
                     .accessibilityHidden(true)
                 Text(image.title).font(.subheadline)
                 Spacer(minLength: 8)
                 Image(systemName: canSelect ? (selected.contains(image.id) ? "checkmark.circle.fill" : "circle") : "lock")
                     .foregroundStyle(canSelect ? theme.palette.accent : theme.palette.secondaryText)
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, adaptive.visual(6))
             .contentShape(Rectangle())
         }
         .disabled(!canSelect)

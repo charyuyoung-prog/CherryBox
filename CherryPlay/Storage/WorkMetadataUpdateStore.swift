@@ -59,6 +59,7 @@ import SwiftData
         archive.imagePaths = current.imagePaths
         archive.defaultCoverPath = current.defaultCoverPath
         archive.userFields = current.userFields
+        archive.purchaseListeningGoal = current.purchaseListeningGoal
         archive.characterIntroductionOrigins = current.characterIntroductionOrigins.isEmpty ? nil : current.characterIntroductionOrigins
         archive.dlsiteDescription = current.dlsiteDescription
         archive.dlsiteDocumentImagePaths = WorkMetadataArchive.read(expectedArchive)?.dlsiteDocumentImagePaths

@@ -3,6 +3,7 @@ import SwiftData
 
 /// 全局关联选择目标作品；单作品更新与改位置使用独立的直接操作。
 struct OpenListWorkLinkSheet: View {
+    @Environment(\.appLayout) private var adaptive
     let connection: OpenListConnection
     let folder: [String]
     let onLinked: (Work) -> Void
@@ -36,51 +37,51 @@ struct OpenListWorkLinkSheet: View {
         LibraryNavigationStack {
             ScrollViewReader { scroll in
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: adaptive.visual(24)) {
                     if let error {
-                        Text(error).font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText)
+                        Text(error).appFormFont(.note).foregroundStyle(theme.palette.secondaryText)
                             .accessibilityIdentifier("openlist.link.error")
                     }
                     Text(folder.isEmpty ? "连接根目录" : folder.joined(separator: " / "))
-                        .font(.system(size: 13)).foregroundStyle(theme.palette.secondaryText).textSelection(.enabled)
+                        .appFormFont(.note).foregroundStyle(theme.palette.secondaryText).textSelection(.enabled)
                     if suggestedMatch == .new && linkedWithImageIssues == nil {
                     Button { link(createNew: true) } label: {
-                        Label("新建作品并关联", systemImage: "plus").font(.system(size: 16, weight: .regular))
+                        Label("新建作品并关联", systemImage: "plus").appFormFont(.body)
                             .foregroundStyle(theme == .day ? Color.white : theme.palette.backgroundBottom)
                             .frame(maxWidth: .infinity, minHeight: 48)
                             .background(theme.palette.accent, in: Capsule()).contentShape(Capsule())
                     }.buttonStyle(.plain).disabled(busy || preparing || linkedWithImageIssues != nil).accessibilityIdentifier("openlist.link.create")
                     }
                     if linkedWithImageIssues != nil {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("已建档 · \(imageIssues.count) 张图片未同步").font(.system(size: 16))
+                        VStack(alignment: .leading, spacing: adaptive.visual(12)) {
+                            Text("已建档 · \(imageIssues.count) 张图片未同步").appFormFont(.body)
                             DisclosureGroup("查看原因") {
-                                LazyVStack(alignment: .leading, spacing: 8) {
+                                LazyVStack(alignment: .leading, spacing: adaptive.visual(8)) {
                                 ForEach(Array(imageIssues.enumerated()), id: \.offset) { _, reason in
-                                    Text(reason).font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading)
+                                    Text(reason).appFormFont(.note).frame(maxWidth: .infinity, alignment: .leading)
                                 }
                                 }
-                            }.font(.system(size: 13))
-                        }.padding(20).background { HomeSettingsCardSurface(radius: 12) }
+                            }.appFormFont(.note)
+                        }.padding(adaptive.visual(20)).background { HomeSettingsCardSurface(radius: 12) }
                     }
-                    TextField("查找已有作品或 RJ 编码", text: $search).font(.system(size: 16))
-                        .padding(20).background { HomeSettingsCardSurface(radius: 14) }.disabled(busy || preparing || linkedWithImageIssues != nil)
+                    TextField("查找已有作品或 RJ 编码", text: $search).appFormFont(.body)
+                        .padding(adaptive.visual(20)).background { HomeSettingsCardSurface(radius: 14) }.disabled(busy || preparing || linkedWithImageIssues != nil)
                     LazyVStack(spacing: 0) {
                         ForEach(candidates) { work in
                             Button { selected = work.id } label: {
                                 WorkMediaFileRowContent(name: index.records[work.id]?.title ?? work.displayTitle, symbol: "doc",
                                     detail: index.records[work.id]?.identity?.code ?? "已有档案", selected: selected == work.id)
-                                    .padding(.horizontal, 10).padding(.vertical, 8)
+                                    .padding(.horizontal, adaptive.visual(10)).padding(.vertical, adaptive.visual(8))
                             }.buttonStyle(.plain).accessibilityIdentifier("openlist.link.work." + work.id.uuidString)
-                            if work.id != candidates.last?.id { Divider().padding(.leading, 48).padding(.trailing, 10) }
+                            if work.id != candidates.last?.id { Divider().padding(.leading, 48).padding(.trailing, adaptive.visual(10)) }
                         }
-                    }.background(theme.editorSurface, in: RoundedRectangle(cornerRadius: 16))
-                        .clipShape(RoundedRectangle(cornerRadius: 16)).disabled(busy || preparing || linkedWithImageIssues != nil)
-                    if candidates.isEmpty && !preparing { Text("未找到作品").font(.system(size: 13)) }
-                    if preparing { ProgressView("正在读取作品资料…").font(.system(size: 13)) }
-                    if busy { ProgressView("正在关联…").font(.system(size: 13)) }
-                    if !preparing && files == nil { Button("重新读取", action: prepare).font(.system(size: 13)) }
-                }.padding(20).id("link.top")
+                    }.background(theme.editorSurface, in: RoundedRectangle(cornerRadius: adaptive.visual(16)))
+                        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(16))).disabled(busy || preparing || linkedWithImageIssues != nil)
+                    if candidates.isEmpty && !preparing { Text("未找到作品").appFormFont(.note) }
+                    if preparing { ProgressView("正在读取作品资料…").appFormFont(.note) }
+                    if busy { ProgressView("正在关联…").appFormFont(.note) }
+                    if !preparing && files == nil { Button("重新读取", action: prepare).appFormFont(.note) }
+                }.padding(adaptive.visual(20)).id("link.top")
             }.onChange(of: error) { _, value in
                 if value != nil { scroll.scrollTo("link.top", anchor: .top) }
             }.onChange(of: linkedWithImageIssues?.id) { _, value in

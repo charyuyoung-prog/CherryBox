@@ -3,11 +3,31 @@ import Charts
 import SwiftData
 
 enum ReviewSection: String, CaseIterable, Identifiable {
-    case calendar = "日历", statistics = "统计", overview = "总览"
+    case calendar = "日历", statistics = "统计", overview = "总览", purchaseListening = "More"
     var id: Self { self }
 }
 
+struct ReviewScrollView<Content: View>: View {
+    let section: ReviewSection
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                content().id("reviewTop")
+            }
+            .onChange(of: section) { previous, _ in
+                guard previous == .purchaseListening else { return }
+                withTransaction(reviewCalendarSelectionTransaction()) {
+                    proxy.scrollTo("reviewTop", anchor: .top)
+                }
+            }
+        }
+    }
+}
+
 struct ReviewSectionControls<Option: Hashable & RawRepresentable>: View where Option.RawValue == String {
+    @Environment(\.appLayout) private var adaptive
     let options: [Option]
     let section: Option
     var centered = false
@@ -15,22 +35,23 @@ struct ReviewSectionControls<Option: Hashable & RawRepresentable>: View where Op
     var unselectedInk: Color? = nil
     var selectionFill: Color? = nil
     var underline: Color? = nil
+    var compact = false
     let select: (Option) -> Void
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: adaptive.visual(4)) {
             if centered { Spacer(minLength: 0) }
             ForEach(options, id: \.self) { option in
                 Button { select(option) } label: {
-                    VStack(spacing: 6) {
+                    VStack(spacing: adaptive.visual(6)) {
                         Text(option.rawValue)
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: compact ? 14 : 18, weight: .semibold))
                             .foregroundStyle(section == option ? (selectedInk ?? theme.palette.primaryText) : (unselectedInk ?? theme.palette.secondaryText))
                             .background {
                                 if section == option {
                                     Capsule().fill(selectionFill ?? theme.palette.secondaryText.opacity(0.12))
-                                        .padding(.horizontal, -10).padding(.vertical, -3)
+                                        .padding(.horizontal, adaptive.visual(compact ? -6 : -10)).padding(.vertical, adaptive.visual(-3))
                                 }
                             }
                         Capsule().fill(section == option ? (underline ?? theme.palette.accent.opacity(0.45)) : Color.clear)
@@ -38,7 +59,7 @@ struct ReviewSectionControls<Option: Hashable & RawRepresentable>: View where Op
                     }
                     .fixedSize(horizontal: true, vertical: false)
                     .frame(minHeight: 44)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, adaptive.visual(compact ? 7 : 10))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -52,6 +73,7 @@ struct ReviewSectionControls<Option: Hashable & RawRepresentable>: View where Op
 
 /// 总览的创作者排行以已汇总的前十名为输入，矩形面积与数值成比例。
 struct ReviewContributorTreemap: View {
+    @Environment(\.appLayout) private var adaptive
     struct Entry: Identifiable {
         let id: String
         let name: String
@@ -76,11 +98,11 @@ struct ReviewContributorTreemap: View {
 
     var body: some View {
         let visible = entries.filter { $0.value.isFinite && $0.value > 0 }
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: adaptive.visual(10)) {
             if visible.isEmpty {
                 Text("暂无" + metric + "记录")
                     .font(.subheadline).foregroundStyle(theme.palette.secondaryText)
-                    .frame(maxWidth: .infinity).padding(.vertical, 24)
+                    .frame(maxWidth: .infinity).padding(.vertical, adaptive.visual(24))
             } else {
                 if !typeSize.isAccessibilitySize {
                     GeometryReader { geometry in
@@ -89,10 +111,10 @@ struct ReviewContributorTreemap: View {
                             tileButton(tile)
                         }
                     }
-                    .frame(height: 260)
+                    .frame(height: adaptive.visual(260))
 
                     if let selected = visible.first(where: { $0.id == selectedID }) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: adaptive.visual(8)) {
                             Circle().fill(ink(selected)).frame(width: 8, height: 8)
                             Text(selected.name).font(.subheadline.weight(.medium))
                             Spacer(minLength: 8)
@@ -104,7 +126,7 @@ struct ReviewContributorTreemap: View {
                     Button {
                         showsDetails.toggle()
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: adaptive.visual(6)) {
                             Text(showsDetails ? "收起详细排行" : "详细排行")
                             Image(systemName: showsDetails ? "chevron.up" : "chevron.down")
                         }
@@ -138,11 +160,11 @@ struct ReviewContributorTreemap: View {
         return Button {
             selectedID = selectedID == entry.id ? nil : entry.id
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: adaptive.visual(4)) {
                 if showsArtwork {
                     LocalArtwork(url: entry.cover, maximumPixels: 144)
                         .frame(width: artworkSize, height: artworkSize)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(8)))
                 }
                 if showsName {
                     Text(entry.name).font(.caption.weight(.semibold))
@@ -156,14 +178,14 @@ struct ReviewContributorTreemap: View {
             .padding(padding)
             .frame(width: rect.width, height: rect.height, alignment: .topLeading)
             .foregroundStyle(theme.palette.primaryText)
-            .background(color.opacity(theme == .day ? 0.24 : 0.32), in: RoundedRectangle(cornerRadius: 12))
+            .background(color.opacity(theme == .day ? 0.24 : 0.32), in: RoundedRectangle(cornerRadius: adaptive.visual(12)))
             .overlay {
                 if selectedID == entry.id {
-                    RoundedRectangle(cornerRadius: 12).strokeBorder(color, lineWidth: 2)
+                    RoundedRectangle(cornerRadius: adaptive.visual(12)).strokeBorder(color, lineWidth: adaptive.stroke(2))
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .contentShape(RoundedRectangle(cornerRadius: 12))
+            .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12)))
+            .contentShape(RoundedRectangle(cornerRadius: adaptive.visual(12)))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(entry.name)
@@ -174,15 +196,15 @@ struct ReviewContributorTreemap: View {
 
     private func detailRows(_ entries: [Entry]) -> some View {
         let peak = entries.map(\.value).max() ?? 1
-        return VStack(spacing: 12) {
+        return VStack(spacing: adaptive.visual(12)) {
             ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                 let color = ink(entry)
-                HStack(spacing: 10) {
+                HStack(spacing: adaptive.visual(10)) {
                     HomeRankNumber(position: index + 1)
                     LocalArtwork(url: entry.cover, maximumPixels: 144)
-                        .frame(width: 48, height: 48)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                    VStack(alignment: .leading, spacing: 4) {
+                        .frame(width: adaptive.visual(48), height: adaptive.visual(48))
+                        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(8)))
+                    VStack(alignment: .leading, spacing: adaptive.visual(4)) {
                         HStack(alignment: .firstTextBaseline) {
                             Text(entry.name).font(.subheadline.weight(.medium))
                                 .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
@@ -339,6 +361,7 @@ func reviewTrendDates(_ period: ReviewPeriod, at date: Date) -> [Date] {
 
 /// 日期、周期快切与回到当前，收听和消费统计完全共用。
 struct ReviewTrendHeader: View {
+    @Environment(\.appLayout) private var adaptive
     @Binding var date: Date
     @Binding var period: ReviewPeriod
     @Binding var showingDate: Bool
@@ -355,9 +378,9 @@ struct ReviewTrendHeader: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: adaptive.visual(8)) {
             Button { showingDate = true } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: adaptive.visual(5)) {
                     Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
                     Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
                 }
@@ -384,7 +407,7 @@ struct ReviewTrendHeader: View {
     private func actionLabel(_ text: String) -> some View {
         Text(text).font(.caption.weight(.medium))
             .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 12).padding(.vertical, 6)
+            .padding(.horizontal, adaptive.visual(12)).padding(.vertical, adaptive.visual(6))
             .background(theme.palette.accent.opacity(0.12), in: Capsule())
             .frame(minHeight: 44).contentShape(Rectangle())
     }
@@ -450,6 +473,7 @@ struct ReviewTrendDatePicker: View {
 
 /// 周图的七个等宽轨道使用本周最大值作为统一比例，填充从底部增长。
 struct ReviewWeekDistribution: View {
+    @Environment(\.appLayout) private var adaptive
     struct Entry: Identifiable {
         let date: Date
         let value: Double
@@ -464,12 +488,12 @@ struct ReviewWeekDistribution: View {
 
     var body: some View {
         let peak = entries.map(\.value).max() ?? 0
-        HStack(spacing: 6) {
+        HStack(spacing: adaptive.visual(6)) {
             ForEach(entries) { entry in
                 let selected = ListeningHistory.calendar.isDate(entry.date, inSameDayAs: selectedDate)
                 let hasValue = entry.value > 0 && peak > 0
                 let fraction = hasValue ? min(1, entry.value / peak) : 0
-                VStack(spacing: 8) {
+                VStack(spacing: adaptive.visual(8)) {
                     Text(entry.label)
                         .font(.caption2.weight(selected ? .semibold : .medium)).monospacedDigit()
                         .lineLimit(1).minimumScaleFactor(0.55)
@@ -487,7 +511,7 @@ struct ReviewWeekDistribution: View {
                                 }
                             }
                             .clipShape(Capsule())
-                    }.frame(height: 122)
+                    }.frame(height: adaptive.visual(122))
                     Text(weekday(entry.date))
                         .font(.caption.weight(selected ? .semibold : .regular))
                         .foregroundStyle(selected ? theme.palette.primaryText : theme.palette.secondaryText)
@@ -524,6 +548,7 @@ func reviewTrendMarks(index: Double, value: Double, period: ReviewPeriod, color:
 }
 
 struct ListeningReviewChart: View {
+    @Environment(\.appLayout) private var adaptive
     let dates: [Date]
     let totals: [String: Double]
     let monthly: Bool
@@ -549,7 +574,7 @@ struct ListeningReviewChart: View {
     var body: some View {
         let points = points
         let peak = points.map(\.seconds).max() ?? 0
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: adaptive.visual(16)) {
             ReviewTrendHeader(date: $selectedDate, period: $selectedPeriod, showingDate: $showingDate)
             if selectedPeriod == .week {
                 ReviewWeekDistribution(entries: points.map { point in
@@ -585,11 +610,11 @@ struct ListeningReviewChart: View {
                 .chartXAxis {
                     reviewDateAxis(dates: dates, monthly: monthly, color: theme.palette.secondaryText)
                 }
-                .frame(height: 170)
+                .frame(height: adaptive.visual(170))
             }
         }
-        .padding([.horizontal, .bottom], HomeSectionMetrics.spacing)
-        .padding(.top, 6)
+        .padding([.horizontal, .bottom], adaptive.visual(HomeSectionMetrics.spacing))
+        .padding(.top, adaptive.visual(6))
         .frame(maxWidth: .infinity, alignment: .leading)
         .homeGlass(showsFlowers: false)
     }
@@ -670,6 +695,7 @@ struct ReviewHeatmapGrid<DayCell: View>: View {
 
 /// 按所选日期范围展示每日收听；长范围可横滑，与月历共用固定时长色阶。
 struct ListeningReviewHeatmap: View {
+    @Environment(\.appLayout) private var adaptive
     @Binding var startingAt: Date
     @Binding var endingAt: Date
     let totals: [String: Double]
@@ -696,17 +722,17 @@ struct ListeningReviewHeatmap: View {
     var body: some View {
         let end = ListeningHistory.calendar.startOfDay(for: min(endingAt, Date()))
         let start = ListeningHistory.calendar.startOfDay(for: startingAt)
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: adaptive.visual(16)) {
             ReviewHeatmapDateHeader(start: $startingAt, end: $endingAt, goToToday: goToToday)
             ReviewHeatmapGrid(start: start, end: end) { date, cell in
                 Button { selectedDay = date } label: {
-                    RoundedRectangle(cornerRadius: 2)
+                    RoundedRectangle(cornerRadius: adaptive.visual(2))
                         .fill(heatColor(totals[ListeningHistory.key(date), default: 0]))
                         .overlay {
-                            RoundedRectangle(cornerRadius: 2).strokeBorder(
+                            RoundedRectangle(cornerRadius: adaptive.visual(2)).strokeBorder(
                                 ListeningHistory.calendar.isDate(date, inSameDayAs: selectedDay)
                                     ? theme.palette.primaryText.opacity(0.7) : .clear,
-                                lineWidth: 1)
+                                lineWidth: adaptive.stroke(1))
                         }
                         .frame(width: cell, height: cell)
                 }.buttonStyle(.plain)
@@ -714,16 +740,16 @@ struct ListeningReviewHeatmap: View {
                     .accessibilityValue(ListeningHistory.reviewDuration(totals[ListeningHistory.key(date), default: 0]))
             }
             .id("\(ListeningHistory.key(start))_\(ListeningHistory.key(end))_\(gridRevision)")
-            HStack(spacing: 8) {
+            HStack(spacing: adaptive.visual(8)) {
                 Text(dateLabel(selectedDay)).lineLimit(1).minimumScaleFactor(0.7)
                 Spacer(minLength: 0)
                 Text(ListeningHistory.reviewDuration(totals[ListeningHistory.key(selectedDay), default: 0]))
                     .monospacedDigit()
             }.font(.caption).foregroundStyle(theme.palette.secondaryText)
-            HStack(spacing: 8) {
+            HStack(spacing: adaptive.visual(8)) {
                 ForEach(0..<5) { level in
-                    VStack(spacing: 5) {
-                        RoundedRectangle(cornerRadius: 3)
+                    VStack(spacing: adaptive.visual(5)) {
+                        RoundedRectangle(cornerRadius: adaptive.visual(3))
                             .fill(heatColor([0, 1, 1800, 3600, 7200][level])).frame(height: 8)
                         Text(["0min", "<30min", "30min+", "1h+", "2h+"][level])
                             .font(.system(size: 9)).lineLimit(1).minimumScaleFactor(0.7)
@@ -733,8 +759,8 @@ struct ListeningReviewHeatmap: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("每格一天，从上至下周一到周日；零、少于30min、30min起、1h起、2h以上，颜色逐渐加深")
         }
-        .padding([.horizontal, .bottom], HomeSectionMetrics.spacing)
-        .padding(.top, 6)
+        .padding([.horizontal, .bottom], adaptive.visual(HomeSectionMetrics.spacing))
+        .padding(.top, adaptive.visual(6))
         .homeGlass(showsFlowers: false)
         .onChange(of: ListeningHistory.key(startingAt) + ListeningHistory.key(endingAt)) { _, _ in selectedDay = endingAt }
     }
@@ -794,6 +820,7 @@ struct ReviewCalendarPlayback<Content: View>: View {
 }
 
 struct ReviewCalendarWorkRow<Value: View>: View {
+    @Environment(\.appLayout) private var adaptive
     let workID: UUID
     let name: String
     let subtitle: String
@@ -803,13 +830,13 @@ struct ReviewCalendarWorkRow<Value: View>: View {
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: adaptive.visual(12)) {
             NavigationLink(value: LibraryRoute.work(workID)) {
-                HStack(spacing: 12) {
+                HStack(spacing: adaptive.visual(12)) {
                     LocalArtwork(url: cover, maximumPixels: 192, hidesPlaceholderWhileLoading: true)
-                        .frame(width: 64, height: 56)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                    VStack(alignment: .leading, spacing: 3) {
+                        .frame(width: adaptive.visual(64), height: adaptive.visual(56))
+                        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(8)))
+                    VStack(alignment: .leading, spacing: adaptive.visual(3)) {
                         Text(name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                             .foregroundStyle(theme.palette.primaryText)
                         Text(subtitle).font(.caption).foregroundStyle(theme.palette.secondaryText).lineLimit(1)
@@ -841,6 +868,7 @@ private struct ReviewCalendarPlayButton: View {
 }
 
 struct ReviewCalendarPodium: View {
+    @Environment(\.appLayout) private var adaptive
     struct Entry {
         let name: String
         let subtitle: String
@@ -857,7 +885,7 @@ struct ReviewCalendarPodium: View {
     @Environment(PlaybackStore.self) private var player
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 10), count: 3), spacing: 0) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: adaptive.visual(10)), count: 3), spacing: 0) {
             ForEach([2, 1, 3], id: \.self) { position in
                 let entry = entries.indices.contains(position - 1) ? entries[position - 1] : nil
                 slot(entry, position: position)
@@ -866,7 +894,7 @@ struct ReviewCalendarPodium: View {
     }
 
     private func slot(_ entry: Entry?, position: Int) -> some View {
-        VStack(spacing: 6) {
+        VStack(spacing: adaptive.visual(6)) {
             Group {
                 if position == 1 {
                     let gold = theme == .night ? Color(red: 1, green: 0.86, blue: 0.55)
@@ -888,13 +916,13 @@ struct ReviewCalendarPodium: View {
                             SingleLineNumber(full: entry.value, compact: entry.compactValue ?? entry.value,
                                              minimumScale: 1)
                                 .font(.caption2.weight(.medium)).monospacedDigit().foregroundStyle(theme.palette.primaryText)
-                                .padding(.horizontal, 4).padding(.vertical, 5)
+                                .padding(.horizontal, adaptive.visual(4)).padding(.vertical, adaptive.visual(5))
                                 .frame(maxWidth: .infinity)
                                 .background(theme.palette.accent.opacity(0.24))
                                 .background(theme.palette.surface.opacity(0.74))
                                 .allowsHitTesting(false)
                         }
-                        .clipShape(.rect(cornerRadius: 8))
+                        .clipShape(.rect(cornerRadius: adaptive.visual(8)))
                         .collectionWorkPress(open: { navigation.path.append(.work(entry.workID)) },
                                              options: { startPlayback(entry.workID) })
                 } else {
@@ -942,8 +970,12 @@ struct ReviewCalendarPodium: View {
         }
     }
 
-    func reserveCurrentScrollOffset() {
-        minimumContentHeight = viewportHeight + scrollOffset
+    func prepareForSectionChange(from section: ReviewSection) {
+        if section == .purchaseListening {
+            recordScrollOffset(0)
+        } else {
+            minimumContentHeight = viewportHeight + scrollOffset
+        }
     }
 
 }
@@ -954,12 +986,24 @@ nonisolated struct ReviewCalendarDayValue: Equatable, Sendable {
     var compactText: String? = nil
     let accessibilityValue: String
     let heatOpacity: Double
+
+    static func listening(_ seconds: Double) -> Self {
+        let text: String
+        if !seconds.isFinite || seconds <= 0 { text = "0min" }
+        else if seconds < 60 { text = "<1min" }
+        else if seconds < 3600 { text = "\(Int(seconds / 60))min" }
+        else { text = "\((seconds / 3600).formatted(.number.precision(.fractionLength(0...1))))h" }
+        return .init(text: text, accessibilityValue: ListeningHistory.reviewDuration(seconds),
+                     heatOpacity: [0, 0.16, 0.34, 0.68, 0.95][ListeningHistory.heatLevel(seconds)])
+    }
 }
 
 struct ReviewCalendarMonthCard: View {
+    @Environment(\.appLayout) private var adaptive
     let selection: ListeningCalendarSelection
     let monthlyValue: String
-    let monthlyDays: String?
+    let monthlyWorks: String?
+    var lastListeningDay: Date? = nil
     let value: (Date) -> ReviewCalendarDayValue
     @Environment(\.appTheme) private var theme
 
@@ -979,22 +1023,18 @@ struct ReviewCalendarMonthCard: View {
         let selectedDay = calendar.startOfDay(for: selection.date)
         let days = ListeningHistory.calendarDays(in: month, calendar: calendar)
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 0) {
-                Button { shiftMonth(-1) } label: {
-                    Image(systemName: "chevron.left").frame(width: 36, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel("上个月")
-                Text(monthTitle).font(.headline).monospacedDigit()
-                Button { shiftMonth(1) } label: {
-                    Image(systemName: "chevron.right").frame(width: 36, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel("下个月").disabled(!canMoveForward)
-                Spacer(minLength: 8)
-                Button { selection.select(Date()) } label: {
-                    Text("今天").font(.caption.weight(.medium))
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(theme.palette.accent.opacity(0.12), in: Capsule())
-                        .frame(minHeight: 44).contentShape(Rectangle())
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) {
+                    monthNavigation
+                    Spacer(minLength: 8)
+                    dateShortcuts
                 }
-            }.buttonStyle(.plain)
+                VStack(alignment: .leading, spacing: 0) {
+                    monthNavigation
+                    dateShortcuts
+                }
+            }
+            .buttonStyle(.plain)
             LazyVGrid(columns: columns, spacing: 5) {
                 ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) { day in
                     Text(day).font(.caption).foregroundStyle(theme.palette.secondaryText)
@@ -1009,13 +1049,50 @@ struct ReviewCalendarMonthCard: View {
                     }
                 }
             }
-            HStack(spacing: 8) {
-                footerCapsule(monthlyValue)
-                if let monthlyDays { footerCapsule(monthlyDays) }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { footerCapsules }.fixedSize(horizontal: true, vertical: false)
+                VStack(spacing: 8) { footerCapsules }
             }
             .padding(.top, 8)
             .frame(maxWidth: .infinity)
         }.padding(14).homeGlass(showsFlowers: false)
+    }
+
+    private var monthNavigation: some View {
+        HStack(spacing: 0) {
+            Button { shiftMonth(-1) } label: {
+                Image(systemName: "chevron.left").frame(width: adaptive.controlWidth(36), height: AppLayout.interactionHeight).contentShape(Rectangle())
+            }.accessibilityLabel("上个月")
+            Text(monthTitle).font(.headline).monospacedDigit().fixedSize()
+            Button { shiftMonth(1) } label: {
+                Image(systemName: "chevron.right").frame(width: adaptive.controlWidth(36), height: AppLayout.interactionHeight).contentShape(Rectangle())
+            }.accessibilityLabel("下个月").disabled(!canMoveForward)
+        }
+    }
+
+    private var dateShortcuts: some View {
+        HStack(spacing: adaptive.visual(6)) {
+            if let lastListeningDay {
+                dateShortcut("最后收听", date: lastListeningDay)
+                    .accessibilityHint(lastListeningDay.formatted(date: .complete, time: .omitted))
+            }
+            dateShortcut("今天", date: .now)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func dateShortcut(_ title: String, date: Date) -> some View {
+        Button { selection.select(date) } label: {
+            Text(title).font(.caption.weight(.medium))
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(theme.palette.accent.opacity(0.12), in: Capsule())
+                .frame(minHeight: AppLayout.interactionHeight).contentShape(Rectangle())
+        }
+    }
+
+    @ViewBuilder private var footerCapsules: some View {
+        footerCapsule(monthlyValue)
+        if let monthlyWorks { footerCapsule(monthlyWorks) }
     }
 
     private func footerCapsule(_ text: String) -> some View {
@@ -1076,6 +1153,7 @@ struct ReviewCalendarMonthCard: View {
 
 /// 日历下方的题头、领奖台、播放记录和展开操作保持同一布局。
 struct ReviewCalendarDailyRecords: View {
+    @Environment(\.appLayout) private var adaptive
     let date: Date
     let records: [ReviewCalendarPodium.Entry]?
     let summary: String
@@ -1085,8 +1163,8 @@ struct ReviewCalendarDailyRecords: View {
     @State private var expandedDay: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        VStack(alignment: .leading, spacing: adaptive.visual(6)) {
+            HStack(alignment: .firstTextBaseline, spacing: adaptive.visual(8)) {
                 Text("\(ListeningHistory.calendar.component(.month, from: date))月\(ListeningHistory.calendar.component(.day, from: date))日")
                     .font(.system(size: 18, weight: .semibold)).monospacedDigit()
                     .fixedSize(horizontal: true, vertical: false)
@@ -1099,7 +1177,7 @@ struct ReviewCalendarDailyRecords: View {
                 }
             }
             ReviewCalendarPlayback { play in
-                VStack(spacing: 12) {
+                VStack(spacing: adaptive.visual(12)) {
                     if let records, !records.isEmpty {
                         let day = ListeningHistory.key(date)
                         let visible = expandedDay == day ? records[...] : records.prefix(10)
@@ -1128,10 +1206,10 @@ struct ReviewCalendarDailyRecords: View {
                     } else {
                         Text(records == nil ? "汇总收听记录…" : emptyMessage)
                             .font(.caption).foregroundStyle(theme.palette.secondaryText)
-                            .frame(maxWidth: .infinity).padding(.vertical, 16)
+                            .frame(maxWidth: .infinity).padding(.vertical, adaptive.visual(16))
                     }
                 }
-                .padding(14).frame(maxWidth: .infinity).homeGlass(showsFlowers: false)
+                .padding(adaptive.visual(14)).frame(maxWidth: .infinity).homeGlass(showsFlowers: false)
             }
         }
     }
@@ -1139,6 +1217,7 @@ struct ReviewCalendarDailyRecords: View {
 
 /// 月历直接展示每天的强弱与时长，记录使用已经缓存的每日排行。
 struct ListeningReviewCalendar: View {
+    @Environment(\.appLayout) private var adaptive
     @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     let selection: ListeningCalendarSelection
     let review: ListeningReviewData?
@@ -1171,18 +1250,20 @@ struct ListeningReviewCalendar: View {
                              cover: information[rank.workID]?.cover, workID: rank.workID)
             }
         }
-        let monthTotals = ListeningHistory.calendarDays(in: date).compactMap { $0 }
-            .map { totals[ListeningHistory.key($0), default: 0] }
+        let monthKeys = ListeningHistory.calendarDays(in: date).compactMap { $0 }
+            .map { ListeningHistory.key($0) }
+        let monthTotals = monthKeys.map { totals[$0, default: 0] }
+        let monthlyWorkCount = calendarRanks.map { ranks in
+            Set(monthKeys.flatMap { ranks[$0, default: []].map(\.workID) }).count
+        }
         let monthlySeconds = monthTotals.reduce(0, +)
-        let listeningDays = monthTotals.filter { $0 > 0 }.count
 
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: adaptive.visual(24)) {
             ReviewCalendarMonthCard(selection: selection,
                 monthlyValue: review == nil ? "汇总收听记录…" : ListeningHistory.reviewDuration(monthlySeconds),
-                monthlyDays: review == nil ? nil : "\(listeningDays) 天") { date in
+                monthlyWorks: review == nil ? nil : monthlyWorkCount.map { "\($0) 部" }) { date in
                 let seconds = totals[ListeningHistory.key(date), default: 0]
-                return ReviewCalendarDayValue(text: compactTime(seconds), accessibilityValue: ListeningHistory.reviewDuration(seconds),
-                                              heatOpacity: [0, 0.16, 0.34, 0.68, 0.95][ListeningHistory.heatLevel(seconds)])
+                return ReviewCalendarDayValue.listening(seconds)
             }
             ReviewCalendarDailyRecords(date: date, records: records,
                                        summary: "\(ListeningHistory.reviewDuration(total)) · \(records?.count ?? 0) 部",
@@ -1190,10 +1271,5 @@ struct ListeningReviewCalendar: View {
         }
     }
 
-    private func compactTime(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds > 0 else { return "0min" }
-        if seconds < 60 { return "<1min" }
-        if seconds < 3600 { return "\(Int(seconds / 60))min" }
-        return "\((seconds / 3600).formatted(.number.precision(.fractionLength(0...1))))h"
-    }
+
 }

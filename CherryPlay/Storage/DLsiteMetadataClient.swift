@@ -19,6 +19,7 @@ nonisolated struct DLsiteMetadataDraft: Sendable {
     var illustrators: [String] = []
     var circleMetadataURL: URL? = nil
     var officialPriceJPY: Int? = nil
+    var translator: String? = nil
     static let officialPriceLabel = "DLsite原价"
     static let officialPriceField = "DLsite原价（日元）"
 
@@ -34,6 +35,7 @@ nonisolated struct DLsiteMetadataDraft: Sendable {
         fields[Self.officialPriceField] = officialPriceJPY.map { String($0) }
         fields["来源封面地址"] = coverURL?.absoluteString
         fields["翻译版本主页面RJ"] = descriptionParentCode
+        fields["翻译"] = translator
         if !scenarioWriters.isEmpty { fields["编剧"] = scenarioWriters.joined(separator: "、") }
         if !illustrators.isEmpty { fields["插画"] = illustrators.joined(separator: "、") }
         return fields
@@ -115,6 +117,8 @@ nonisolated struct DLsiteMetadataClient: Sendable {
             }
         }
         let parent = product.translation_info?.parent_workno.flatMap { Self.code(from: $0) }
+        // 具体译者子版本的署名与原作社团各自保存。
+        let translator = info?.is_child == true && parent != nil && parent != code ? Self.clean(product.maker_name) : nil
         let linkedPage = Self.linkedTranslationPage(from: input, code: code)
         let suffix = parent == nil && linkedPage == nil ? "" : "/?translation=\(code)"
         let officialPriceJPY = await officialPrice
@@ -127,7 +131,7 @@ nonisolated struct DLsiteMetadataClient: Sendable {
             metadataURL: metadataURL, fetchedAt: Date(), descriptionParentCode: parent, linkedDescriptionURL: linkedPage,
             scenarioWriters: Self.names(product.creaters?.scenario_by ?? []),
             illustrators: Self.names(product.creaters?.illust_by ?? []), circleMetadataURL: circleURL,
-            officialPriceJPY: officialPriceJPY
+            officialPriceJPY: officialPriceJPY, translator: translator
         )
     }
 
@@ -395,6 +399,7 @@ private nonisolated struct DLsiteTranslationInfo: Decodable {
     let parent_workno: String?
     let original_workno: String?
     let is_original: Bool?
+    let is_child: Bool?
 }
 private nonisolated struct DLsiteCreators: Decodable {
     let voice_by: [DLsiteCreator]?

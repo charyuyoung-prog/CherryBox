@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 
 struct WorkMetadataMergeSheet: View {
+    @Environment(\.appLayout) private var adaptive
     let sourceID: UUID
     let onTrashSource: () -> Void
     @Environment(\.modelContext) private var context
@@ -40,7 +41,7 @@ struct WorkMetadataMergeSheet: View {
                                 Toggle(isOn: Binding(get: { selected.contains(option.field) }, set: { enabled in
                                     if enabled { selected.insert(option.field) } else { selected.remove(option.field) }
                                 })) {
-                                    VStack(alignment: .leading, spacing: 4) {
+                                    VStack(alignment: .leading, spacing: adaptive.visual(4)) {
                                         Text(option.field.rawValue)
                                         Text(option.text).workNamePrivacy(applies: option.field == .title)
                                             .font(.caption).foregroundStyle(theme.palette.secondaryText).lineLimit(3)
@@ -109,7 +110,7 @@ struct WorkMetadataMergeSheet: View {
     private var rowBackground: Color { theme.editorSurface }
 
     private func workLabel(_ title: String, code: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: adaptive.visual(4)) {
             Text(title).workNamePrivacy().foregroundStyle(theme.palette.primaryText)
             if !code.isEmpty { Text(code).font(.caption).foregroundStyle(theme.palette.secondaryText) }
         }

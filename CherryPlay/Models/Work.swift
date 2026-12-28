@@ -26,8 +26,19 @@ final class Work {
     var customRoleCVs: Data? = nil
     /// 保留旧版 SwiftData 字段，供已有资料库升级。
     var customRoleAppearances: Data? = nil
+    /// 本作明确标记的助演角色和未对应角色的 CV。
+    var supportingCast: Data? = nil
+    var guestCVNames: String? = nil
+    /// 系列人物选择时带入的本作署名。手动补录的署名单独保留。
+    var seriesGuestCVNames: String? = nil
+    var seriesID: UUID? = nil
+    var seriesName: String? = nil
+    var otherSeriesData: Data? = nil
+    var seriesGuestIDs: Data? = nil
     var importedAt: Date = Date()
     var favorite: Bool = false
+    // 旧档案没有此标记。用户取消过的故事也要记住已整理，避免再次补亮。
+    var favoriteResolved: Bool? = nil
     /// Pick 单一分类；nil 或 v2: 表示尚未分类，后者记录旧状态已整理。
     var pickedListeningCategory: String? = nil
     var isHidden: Bool = false
@@ -62,6 +73,7 @@ final class Work {
 
     init(customTitle: String) {
         self.customTitle = customTitle
+        self.favoriteResolved = true
     }
 
     @MainActor
@@ -82,5 +94,31 @@ final class Work {
         if !title.isEmpty { return title }
         if !officialTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return officialTitle }
         return fallback()
+    }
+}
+
+nonisolated struct StorySeries: Codable, Identifiable, Hashable {
+    let id: UUID
+    let name: String
+
+    static func memberships(first: UUID?, name: String?, additional: Data?) throws -> [Self] {
+        var items = first.map { [Self(id: $0, name: name ?? "")] } ?? []
+        if let additional {
+            items += try JSONDecoder().decode([Self].self, from: additional)
+        }
+        var seen = Set<UUID>()
+        return items.filter { seen.insert($0.id).inserted }
+    }
+}
+
+extension Work {
+    var storySeries: [StorySeries] {
+        (try? StorySeries.memberships(first: seriesID, name: seriesName, additional: otherSeriesData))
+            ?? seriesID.map { [StorySeries(id: $0, name: seriesName ?? "")] } ?? []
+    }
+
+    var seriesGuestPersonIDs: Set<String> {
+        guard let seriesGuestIDs else { return [] }
+        return Set((try? JSONDecoder().decode([String].self, from: seriesGuestIDs)) ?? [])
     }
 }

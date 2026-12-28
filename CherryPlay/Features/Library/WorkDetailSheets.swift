@@ -12,10 +12,13 @@ struct WorkInformationSheet: View {
     @Query private var works: [Work]
     @State private var overview: WorkOverview?
     @Environment(\.dismiss) private var dismiss
+    private let playerPage: PlayerInformationPage?
     private let showsUnifiedBackground: Bool
     private let onClose: (() -> Void)?
 
-    init(workID: UUID, showsUnifiedBackground: Bool = false, onClose: (() -> Void)? = nil) {
+    init(workID: UUID, playerPage: PlayerInformationPage? = nil,
+         showsUnifiedBackground: Bool = false, onClose: (() -> Void)? = nil) {
+        self.playerPage = playerPage
         self.showsUnifiedBackground = showsUnifiedBackground
         self.onClose = onClose
         _works = Query(filter: #Predicate<Work> { $0.id == workID })
@@ -26,7 +29,9 @@ struct WorkInformationSheet: View {
             Group {
                 if let overview {
                     WorkDetailSheet(work: work, panel: .information, overview: overview, usesExternalBackground: true, onClose: onClose,
-                                    hidesListBackground: showsUnifiedBackground)
+                                    hidesListBackground: showsUnifiedBackground, playerPage: playerPage)
+                } else if let playerPage {
+                    playerPage.backdrop.overlay { ProgressView() }
                 } else {
                     LibraryNavigationStack {
                         List {
@@ -57,6 +62,8 @@ struct WorkInformationSheet: View {
                 guard !Task.isCancelled else { return }
                 overview = loaded
             }
+        } else if let playerPage {
+            playerPage.backdrop.overlay { Button("返回播放器", action: playerPage.close) }
         } else {
             LibraryNavigationStack {
                 ContentUnavailableView("作品已不可用", systemImage: "doc.questionmark")
@@ -75,12 +82,21 @@ struct WorkInformationSheet: View {
 
 /// 只读作品资料与两类管理入口；作品名称只出现在详情封面卡。
 struct WorkDetailSheet: View {
+    @Environment(\.appLayout) private var adaptive
     let work: Work
     let panel: WorkDetailPanel
     let overview: WorkOverview
     var usesExternalBackground = false
     var onClose: (() -> Void)? = nil
     var hidesListBackground = false
+    var playerPage: PlayerInformationPage?
+    private var inPlayer: Bool { playerPage != nil }
+    private var playerInk: PlayerColors? { playerPage?.ink }
+    private var detailsText: Color { playerInk?.primaryText ?? theme.palette.primaryText }
+    private var detailsSecondary: Color { playerInk?.secondaryText ?? theme.palette.secondaryText }
+    private var supportingInk: Color {
+        playerInk?.nightCover == true ? detailsSecondary : theme.supportingCreditInk
+    }
     @Environment(\.modelContext) private var modelContext
     @Environment(\.appTheme) private var theme
     @Environment(\.purchaseUnit) private var purchaseUnit
@@ -95,6 +111,7 @@ struct WorkDetailSheet: View {
     private enum Tab: String {
         case information = "基本信息", synopsis = "剧情简介", characters = "角色介绍", appreciation = "赏析"
     }
+    @State private var credits = ObservedPreparation([WorkSupportingCast.Credit]())
     @State private var tab: Tab = .information
     @State private var saveError: String?
     @State private var editsTitle = false
@@ -103,9 +120,9 @@ struct WorkDetailSheet: View {
     @State private var editsCharacters = false
     @State private var editsAppreciation = false
     @State private var updatesArtwork = false
-    @State private var managesCV = false
     @State private var managesCircles = false
     @State private var managesCharacters = false
+    @State private var editsSeries = false
     @State private var showsDLsiteDescription = false
     @State private var collectsDLsite = false
     @State private var applyingDLsite = false
@@ -120,9 +137,14 @@ struct WorkDetailSheet: View {
     var body: some View {
         LibraryNavigationStack(navigation: sheetNavigation) {
             Group {
-                if usesExternalBackground {
+                if let playerPage {
+                    PlayerInformationLayout(page: playerPage, work: work, overview: overview,
+                                            hasArchive: !playerArchiveTabs.isEmpty) {
+                        readOnlyInformation
+                    }
+                } else if usesExternalBackground {
                     List {
-                        VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: adaptive.visual(16)) {
                             readOnlyInformation
                         }
                         .frame(maxWidth: 750)
@@ -135,7 +157,7 @@ struct WorkDetailSheet: View {
                     .toolbarBackground(.hidden, for: .navigationBar)
                 } else {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: adaptive.visual(16)) {
                             switch panel {
                             case .information, .introduction:
                                 readOnlyInformation
@@ -143,7 +165,7 @@ struct WorkDetailSheet: View {
                                 editing
                             }
                         }
-                        .padding(20).frame(maxWidth: 750).frame(maxWidth: .infinity)
+                        .padding(adaptive.visual(20)).frame(maxWidth: 750).frame(maxWidth: .infinity)
                     }
                     .background {
                         if panel == .management { HomeAtmosphere() }
@@ -152,9 +174,12 @@ struct WorkDetailSheet: View {
                     .toolbarBackground(.hidden, for: .navigationBar)
                 }
             }
-            .foregroundStyle(theme.palette.primaryText)
-            .toolbar(usesExternalBackground ? .visible : .automatic, for: .navigationBar)
-            .styledNavigationTitle(title)
+            .foregroundStyle(detailsText)
+            .toolbar(inPlayer ? .hidden : (usesExternalBackground ? .visible : .automatic), for: .navigationBar)
+            .prepareObserved(credits, input: HomeGreetingCatalog.Snapshot(work)) { [work, overview] in
+                WorkSupportingCast.storyCredits(for: work, overview: overview)
+            }
+            .styledNavigationTitle(inPlayer ? "" : title)
             .toolbar {
                 if panel == .management {
                     ToolbarItem(placement: .topBarLeading) {
@@ -162,16 +187,16 @@ struct WorkDetailSheet: View {
                             PageActionSymbol(symbol: "xmark", nightColor: theme.palette.primaryText).frame(width: 44, height: 44)
                         }.accessibilityLabel("关闭").disabled(applyingDLsite)
                     }
-                } else if usesExternalBackground {
+                } else if usesExternalBackground && !inPlayer {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("返回") { if let onClose { onClose() } else { dismiss() } }
                     }
-                } else {
+                } else if !inPlayer {
                     ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
                 }
             }
             .interactiveDismissDisabled(applyingDLsite)
-            .overlay { if applyingDLsite { ProgressView("正在归档…").padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16)) } }
+            .overlay { if applyingDLsite { ProgressView("正在归档…").padding(adaptive.visual(16)).background(.regularMaterial, in: RoundedRectangle(cornerRadius: adaptive.visual(16))) } }
             .onAppear { if panel == .introduction { tab = .synopsis } }
             .alert("未能保存", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
                 Button("好", role: .cancel) { saveError = nil }
@@ -192,8 +217,8 @@ struct WorkDetailSheet: View {
             .sheet(isPresented: $managesCharacters, onDismiss: showCreatedRole) {
                 WorkCharacterManager(work: work, overview: overview) { createdRole = $0 }
             }
+            .sheet(isPresented: $editsSeries) { WorkSeriesEditor(work: work) }
             .sheet(isPresented: $managesCircles) { WorkCircleEditor(work: work, overview: overview) { dismiss() } }
-            .sheet(isPresented: $managesCV) { WorkCVEditor(work: work, overview: overview) }
             .sheet(isPresented: $updatesArtwork) { WorkArtworkUpdateSheet(work: work, overview: overview) }
             .sheet(isPresented: $editsTitle) { WorkTitleEditor(work: work, overview: overview) }
             .sheet(isPresented: $editsBasic) { WorkBasicInfoEditor(work: work, overview: overview) { dismiss() } }
@@ -216,7 +241,7 @@ struct WorkDetailSheet: View {
                 }, roleNames: Array(Set(WorkIntroduction.characters(from: overview.characters).map(\.name)
                     + WorkIntroduction.characters(from: work.customCharacters ?? "").map(\.name))).sorted())
             }
-        }.tint(theme.palette.accent)
+        }.tint(playerInk?.nightCover == true ? Color.white : theme.palette.accent)
     }
 
     private func showCreatedRole() {
@@ -230,12 +255,21 @@ struct WorkDetailSheet: View {
         }
     }
 
+    private var playerArchiveTabs: [Tab] {
+        let synopsis = work.customSynopsis ?? overview.synopsis
+        let characters = work.customCharacters ?? overview.characters
+        return [
+            synopsis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .synopsis,
+            WorkIntroduction.characters(from: characters).isEmpty ? nil : .characters
+        ].compactMap { $0 }
+    }
+
     @ViewBuilder private var readOnlyInformation: some View {
-        let rows = visibleInformation
+        let rows = inPlayer ? [] : visibleInformation
         let synopsis = (work.customSynopsis ?? overview.synopsis).trimmingCharacters(in: .whitespacesAndNewlines)
         let characters = WorkIntroduction.characters(from: work.customCharacters ?? overview.characters)
         let appreciation = overview.appreciation?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let available: [Tab] = [
+        let available: [Tab] = inPlayer ? playerArchiveTabs : [
             rows.isEmpty ? nil : .information,
             synopsis.isEmpty ? nil : .synopsis,
             characters.isEmpty ? nil : .characters,
@@ -248,12 +282,33 @@ struct WorkDetailSheet: View {
                     ForEach(available, id: \.self) { item in Text(item.rawValue).tag(item) }
                 }.pickerStyle(.segmented)
             }
-            switch current {
-            case .information: information(rows)
-            case .synopsis: textCard(synopsis, title: available.count == 1 ? current.rawValue : nil)
-            case .characters: characterCards(characters)
-            case .appreciation: textCard(appreciation, title: available.count == 1 ? current.rawValue : nil)
+            if inPlayer {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: adaptive.visual(10)) {
+                        archiveContent(current, rows: rows, synopsis: synopsis, characters: characters,
+                                       appreciation: appreciation, single: available.count == 1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 2)
+                }
+                .id(current)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .clipped()
+            } else {
+                archiveContent(current, rows: rows, synopsis: synopsis, characters: characters,
+                               appreciation: appreciation, single: available.count == 1)
             }
+        }
+    }
+
+    @ViewBuilder private func archiveContent(_ current: Tab, rows: [(key: String, value: String)],
+                                             synopsis: String, characters: [WorkCharacter],
+                                             appreciation: String, single: Bool) -> some View {
+        switch current {
+        case .information: information(rows)
+        case .synopsis: textCard(synopsis, title: single ? current.rawValue : nil)
+        case .characters: characterCards(characters)
+        case .appreciation: textCard(appreciation, title: single ? current.rawValue : nil)
         }
     }
 
@@ -267,41 +322,55 @@ struct WorkDetailSheet: View {
     }
 
     private func information(_ rows: [(key: String, value: String)]) -> some View {
-        let primaryKeys = ["标题", "原标题", "门牌", "声优", "社团", "发售日", "更新日"]
-        let purchaseKeys = ["购入价", "购入时间", DLsiteMetadataDraft.officialPriceField]
-        let creditKeys = ["作者", "编剧", "剧本", "插画", "音乐"]
-        let sourceKeys = ["销售平台", "链接"]
-        let groupedKeys = primaryKeys + purchaseKeys + creditKeys + sourceKeys
-        return VStack(alignment: .leading, spacing: 12) {
-            informationGroup(nil, keys: primaryKeys, rows: rows)
+        let primaryKeys = ["标题", "原标题", "声优", "社团"]
+        let releaseKeys = ["销售平台", "门牌", "发售日", "更新日", DLsiteMetadataDraft.officialPriceField, "链接"]
+        let purchaseKeys = ["购入价", "购入时间"]
+        let creditKeys = ["作者", "编剧", "剧本", "插画", "音乐", "翻译"]
+        let groupedKeys = primaryKeys + releaseKeys + purchaseKeys + creditKeys
+        return VStack(alignment: .leading, spacing: adaptive.visual(12)) {
+            let keys = inPlayer ? ["原标题", "声优", "社团"] : primaryKeys
+            informationGroup(nil, keys: keys, rows: rows)
+            informationGroup("发行信息", keys: releaseKeys, rows: rows)
             informationGroup("购入记录", keys: purchaseKeys, rows: rows)
             informationGroup("其他创作者", keys: creditKeys, rows: rows)
             informationGroup("其他资料", keys: rows.map(\.key).filter { !groupedKeys.contains($0) }, rows: rows)
-            informationGroup("来源", keys: sourceKeys, rows: rows)
         }
     }
 
     @ViewBuilder private func informationGroup(_ title: String?, keys: [String], rows: [(key: String, value: String)]) -> some View {
         let group = keys.compactMap { key in rows.first { $0.key == key } }
         if !group.isEmpty {
-            WorkDetailCard(title: title) {
+            WorkDetailCard(title: title, playerHeading: playerInk?.secondaryText, playerFill: playerInk?.readingCardFill) {
                 ForEach(group, id: \.key) { row in
                     if row.key == "标题" || row.key == "原标题" {
                         WorkSelectableNotes(text: AttributedString(row.value),
-                                            color: UIColor(row.key == "标题" ? theme.palette.primaryText : theme.palette.secondaryText),
+                                            color: UIColor(row.key == "标题" ? detailsText : detailsSecondary),
                                             textStyle: row.key == "标题" ? .headline : .subheadline) { selectedName = $0 }
                     } else {
-                        HStack(alignment: .top, spacing: 12) {
-                            Text(row.key == DLsiteMetadataDraft.officialPriceField ? DLsiteMetadataDraft.officialPriceLabel : (row.key == "声优" ? "CV" : row.key))
-                                .foregroundStyle(theme.palette.secondaryText)
+                        HStack(alignment: .top, spacing: adaptive.visual(12)) {
+                            let label = row.key == DLsiteMetadataDraft.officialPriceField ? "原价" : (row.key == "声优" ? "CV" : row.key)
+                            Text(label)
+                                .accessibilityLabel(row.key == DLsiteMetadataDraft.officialPriceField ? DLsiteMetadataDraft.officialPriceLabel : label)
+                                .foregroundStyle(detailsSecondary)
                                 .frame(width: 72, alignment: .leading)
-                            if row.key == "购入价", let price = PurchaseStatistics.price(overview.effectiveFields[row.key]) {
+                            if row.key == "声优" {
+                                VStack(alignment: .leading, spacing: adaptive.visual(4)) {
+                                    ForEach([false, true], id: \.self) { supporting in
+                                        let names = credits.value.filter { $0.supporting == supporting }.map(\.name)
+                                        if !names.isEmpty {
+                                            Text((supporting ? "助演 · " : "主演 · ") + names.joined(separator: "、"))
+                                                .foregroundStyle(supporting ? supportingInk : detailsText)
+                                                .textSelection(.enabled)
+                                        }
+                                    }
+                                }
+                            } else if row.key == "购入价", let price = PurchaseStatistics.price(overview.effectiveFields[row.key]) {
                                 purchaseUnit.amountLine(price).textSelection(.enabled)
                             } else if row.key == "链接", let url = URL(string: row.value),
                                       ["https", "http"].contains(url.scheme?.lowercased() ?? ""), let host = url.host {
                                 Link(host == "dlsite.com" || host.hasSuffix(".dlsite.com") ? "DLsite 作品页" : host, destination: url)
                             } else {
-                                WorkSelectableNotes(text: AttributedString(row.value), color: UIColor(theme.palette.primaryText)) {
+                                WorkSelectableNotes(text: AttributedString(row.value), color: UIColor(detailsText)) {
                                     selectedName = $0
                                 }
                             }
@@ -313,16 +382,16 @@ struct WorkDetailSheet: View {
     }
 
     private func textCard(_ text: String, title: String?) -> some View {
-        WorkDetailCard(title: title) { selectableNotes(text) }
+        WorkDetailCard(title: title, playerHeading: playerInk?.secondaryText, playerFill: playerInk?.readingCardFill) { selectableNotes(text) }
     }
 
     private func selectableNotes(_ text: String) -> some View {
-        WorkSelectableNotes(text: workNotes(text), color: UIColor(theme.palette.primaryText)) { selectedName = $0 }
+        WorkSelectableNotes(text: workNotes(text), color: UIColor(detailsText)) { selectedName = $0 }
     }
 
     private func informationKeys(_ fields: [String: String]) -> [String] {
         let defaults = ["标题", "原标题", "门牌", "声优", "社团", "发售日", "更新日", "购入价", "购入时间",
-                        DLsiteMetadataDraft.officialPriceField, "作者", "编剧", "剧本", "插画", "音乐", "销售平台", "链接"]
+                        DLsiteMetadataDraft.officialPriceField, "作者", "编剧", "剧本", "插画", "音乐", "翻译", "销售平台", "链接"]
         let hidden = Set(["车牌", "发售日期", "购入日期", "CV", "聲優", "平台", "币种", "资料来源", "采集时间",
                           "来源封面地址", "社团资料来源", "翻译版本主页面RJ", "OpenList 压缩包来源"])
         return defaults + fields.keys.filter {
@@ -335,7 +404,7 @@ struct WorkDetailSheet: View {
         case "门牌": fields["门牌"] ?? fields["车牌"] ?? WorkSalesIdentityStore.identity(for: work)?.code
         case "销售平台": fields["销售平台"] ?? fields["平台"] ?? (WorkSalesIdentity.resolve(fields: fields, platform: work.salesPlatform)?.platform == WorkSalesIdentity.dlsite ? "DLsite" : nil)
         case "标题": work.displayTitle(fallback: overview.importFallbackTitle ?? "")
-        case "声优": WorkCV.names(overview: overview, customCV: work.customCV, customCVAliases: work.customCVAliases).joined(separator: "、")
+        case "声优": credits.value.map(\.name).joined(separator: "、")
         case "发售日": fields["发售日"] ?? fields["发售日期"]
         case "购入时间": fields["购入时间"] ?? fields["购入日期"]
         case "链接": fields["链接"] ?? fields["资料来源"]
@@ -347,14 +416,14 @@ struct WorkDetailSheet: View {
 
     private func characterCards(_ values: [WorkCharacter]) -> some View {
         ForEach(values) { character in
-            WorkDetailCard(title: character.name, onBuildRole: { selectedName = character.name }) {
+            WorkDetailCard(title: character.name, playerHeading: playerInk?.secondaryText, playerFill: playerInk?.readingCardFill, onBuildRole: { selectedName = character.name }) {
                 let fields = character.fields.filter {
                     !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     && !WorkRoleAppearance.isClassificationField(label: $0.label, value: $0.value)
                 }
                 ForEach(Array(fields.enumerated()), id: \.offset) { _, field in
                     HStack(alignment: .top) {
-                        Text(field.label).foregroundStyle(theme.palette.secondaryText)
+                        Text(field.label).foregroundStyle(detailsSecondary)
                             .frame(width: 72, alignment: .leading)
                         selectableNotes(field.value)
                     }.font(.subheadline)
@@ -367,7 +436,7 @@ struct WorkDetailSheet: View {
     }
 
     private var editing: some View {
-        LazyVStack(alignment: .leading, spacing: 24) {
+        LazyVStack(alignment: .leading, spacing: adaptive.visual(24)) {
             WorkManagementSection(title: "作品资料") {
                 action("编辑作品名称", "pencil") { editsTitle = true }
                 Divider()
@@ -384,13 +453,13 @@ struct WorkDetailSheet: View {
             WorkManagementSection(title: "社团、人物与 CV") {
                 action("管理社团", "building.2") { managesCircles = true }
                 Divider()
-                action("管理 CV", "person.wave.2") { managesCV = true }
+                action("管理角色与 CV", "person.2") { managesCharacters = true }
                 Divider()
-                action("管理角色", "person.2") { managesCharacters = true }
+                action(work.seriesID == nil ? "增加作品系列" : "编辑作品系列", "rectangle.stack") { editsSeries = true }
             }
             action("归并作品资料", "arrow.triangle.merge") { mergingMetadata = true }
-                .padding(.horizontal, 20)
-                .homeGlass(radius: 12, showsFlowers: false)
+                .padding(.horizontal, adaptive.visual(20))
+                .homeGlass(radius: adaptive.visual(12), showsFlowers: false)
             if overview.dlsiteDescription != nil {
                 WorkEditorAction("整理已采集内容") { showsDLsiteDescription = true }
             }
@@ -417,14 +486,15 @@ struct WorkManagementSection<Content: View>: View {
 }
 
 struct WorkManagementRow: View {
+    @Environment(\.appLayout) private var adaptive
     let title: String
     let symbol: String
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: adaptive.visual(8)) {
             SettingsIconLabel(title, symbol: symbol, spacing: 12, columnWidth: 18, iconSize: 18, iconWeight: .medium)
-                .font(.system(size: 16))
+                .appFormFont(.body)
             Spacer(minLength: 8)
             Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                 .foregroundStyle(theme.palette.secondaryText).accessibilityHidden(true)

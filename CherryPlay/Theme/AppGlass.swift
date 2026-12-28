@@ -14,6 +14,7 @@ extension EnvironmentValues {
 struct NeutralPlayerGlass: View {
     let radius: CGFloat
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.appLayout) private var layout
 
     var body: some View {
         RoundedRectangle(cornerRadius: radius)
@@ -30,6 +31,7 @@ private struct AppGlass: ViewModifier {
     @Environment(\.appTheme) private var theme
     @Environment(\.usesNeutralPlayerControls) private var usesNeutralPlayerControls
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.appLayout) private var layout
     var radius: CGFloat
     var artwork = false
     private let nightTint = Color(red: 0.20, green: 0.22, blue: 0.42)
@@ -68,7 +70,7 @@ private struct AppGlass: ViewModifier {
                             (theme == .day ? theme.palette.border.opacity(0.85) : theme.palette.accent.opacity(0.025)),
                             .white.opacity(theme == .day ? 0.65 : 0.015),
                             .white.opacity(theme == .day ? 0.80 : 0.08)
-                        ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                        ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: layout.stroke(1))
                 }
                 .shadow(color: theme.palette.accent.opacity(theme == .day ? 0.08 : 0.04), radius: 14, y: 5)
         }
@@ -87,6 +89,7 @@ struct DayReferenceGlass: View {
     @Environment(\.appTheme) private var theme
     let radius: CGFloat
     var softEdges = false
+    @Environment(\.appLayout) private var layout
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius)
         shape.fill(LinearGradient(colors: [.white.opacity(0.18), .white.opacity(0.12)],
@@ -100,7 +103,7 @@ struct DayReferenceGlass: View {
                 shape.strokeBorder(LinearGradient(colors: [.white.opacity(softEdges ? 0.22 : 0.52),
                                                            theme.palette.border.opacity(0.18),
                                                            .white.opacity(softEdges ? 0.12 : 0.32)],
-                                                  startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.6)
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: layout.stroke(0.6))
             }
     }
 }
@@ -110,6 +113,7 @@ struct NightReferenceGlass: View {
     @Environment(\.appTheme) private var theme
     let radius: CGFloat
     var showsReflections = true
+    @Environment(\.appLayout) private var layout
 
     static var violetTint: LinearGradient {
         LinearGradient(colors: [.clear, Color(red: 0.44, green: 0.31, blue: 0.58).opacity(0.14)],
@@ -135,7 +139,7 @@ struct NightReferenceGlass: View {
                     .strokeBorder(LinearGradient(colors: [theme.palette.accent.opacity(0.08),
                                                            theme.palette.accent.opacity(0.025),
                                                            theme.palette.accent.opacity(0.05)],
-                                                 startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: layout.stroke(1))
             }
             .overlay {
                 if #available(iOS 26, *), showsReflections {

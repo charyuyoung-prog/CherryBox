@@ -25,7 +25,7 @@ struct TrackCollectionEditor: View {
         LibraryNavigationStack {
             List {
                 Section("名称与描述") {
-                    TextField("播放列表名称", text: $name, axis: .vertical)
+                    TextField("音轨收藏夹名称", text: $name, axis: .vertical)
                     TextField("描述（可留空）", text: $detail, axis: .vertical).lineLimit(3...8)
                 }
                 Section {
@@ -42,7 +42,7 @@ struct TrackCollectionEditor: View {
                 if let error { Text(error).font(.caption).foregroundStyle(.red) }
             }
             .collectionManagementStyle(theme)
-            .styledNavigationTitle("编辑播放列表")
+            .styledNavigationTitle("编辑音轨收藏夹")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -128,7 +128,7 @@ struct TrackCollectionMembersEditor: View {
                     }
                 }
             }
-            .confirmationDialog("从播放列表移除选中音轨？", isPresented: $confirmsRemove, titleVisibility: .visible) {
+            .confirmationDialog("从音轨收藏夹移除选中音轨？", isPresented: $confirmsRemove, titleVisibility: .visible) {
                 Button("移除选中音轨", role: .destructive) { entries.removeAll { selected.contains($0.id) }; selected = [] }
             } message: { Text("资料库中的音轨会保留，按「保存」后生效。") }
         }
@@ -168,7 +168,7 @@ struct TrackDestinationPicker: View {
                 if tracks.isEmpty {
                     Text("这部作品没有可加入的音轨。")
                 } else if lists.isEmpty {
-                    Text("请先新建播放列表。")
+                    Text("请先新建音轨收藏夹。")
                 } else {
                     if tracks.count > 1 {
                         Text("选择后将添加这部作品的 \(tracks.count) 条音轨。")
@@ -188,7 +188,7 @@ struct TrackDestinationPicker: View {
                 }
                 if let error { Text(error).foregroundStyle(.red) }
             }
-            .styledNavigationTitle("添加到播放列表")
+            .styledNavigationTitle("添加到音轨收藏夹")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
         }
     }

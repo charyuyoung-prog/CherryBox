@@ -35,7 +35,8 @@ struct CategoryCoverPicker: View {
                             var related = Set<UUID>()
                             if let selected, let work = works.first(where: { $0.id == selected && !$0.isDeleted && !$0.isHidden && $0.trashedAt == nil }) {
                                 let overview = try WorkPresentation.overview(relativePath: work.mediaDirectory, archivedData: work.overviewArchive)
-                                if filter.matches(LibraryWorkInfo(overview: overview, customCV: work.customCV, customCVAliases: work.customCVAliases)) { related.insert(work.id) }
+                                let source = WorkRoleCVStore.source(for: work, overview: overview)
+                                if filter.matches(LibraryWorkInfo(overview: overview, source: source)) { related.insert(work.id) }
                             }
                             try CategoryCoverPreferences.save(selected, category: filter.category, name: filter.coverName, relatedIDs: related)
                             dismiss()
@@ -54,22 +55,23 @@ struct WorkCoverChoice: Identifiable {
 
 /// CV、社团、收藏夹、播放列表共用三列视觉选图；标题只用于无障碍标记。
 struct WorkCoverChoiceGrid: View {
+    @Environment(\.appLayout) private var adaptive
     let choices: [WorkCoverChoice]
     @Binding var selected: UUID?
     var disablesMissing = false
     @Environment(\.appTheme) private var theme
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: adaptive.visual(8)), count: 3), spacing: adaptive.visual(8)) {
             ForEach(choices) { choice in
                 Button { selected = choice.id } label: {
                     LocalArtwork(url: choice.url, maximumPixels: 384)
                         .aspectRatio(4 / 3, contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(selected == choice.id ? theme.palette.accent : .clear, lineWidth: 2) }
+                        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(8)))
+                        .overlay { RoundedRectangle(cornerRadius: adaptive.visual(8)).strokeBorder(selected == choice.id ? theme.palette.accent : .clear, lineWidth: adaptive.stroke(2)) }
                         .overlay(alignment: .topTrailing) {
                             if selected == choice.id {
                                 Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette)
-                                    .foregroundStyle(theme.palette.accent, theme.palette.backgroundBottom).padding(4)
+                                    .foregroundStyle(theme.palette.accent, theme.palette.backgroundBottom).padding(adaptive.visual(4))
                             }
                         }
                 }.buttonStyle(.plain).disabled(disablesMissing && choice.url == nil)

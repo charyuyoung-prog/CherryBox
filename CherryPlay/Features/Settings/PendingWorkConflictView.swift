@@ -3,6 +3,7 @@ import SwiftData
 
 /// 重复作品的例外处理，直接使用扫描找到的来源，不重复选择文件。
 struct PendingWorkConflictView: View {
+    @Environment(\.appLayout) private var adaptive
     let entry: PendingWorkScan.Entry
     var archiveOnly = false
     var recoveryCandidates: Set<UUID>? = nil
@@ -24,25 +25,25 @@ struct PendingWorkConflictView: View {
             ZStack {
                 HomeAtmosphere()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: AppLayout.rowSpacing) {
+                    VStack(alignment: .leading, spacing: adaptive.visual(AppLayout.rowSpacing)) {
                         SettingsSection("待导入作品", symbol: "shippingbox", solid: true) {
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: adaptive.visual(6)) {
                                 Text(entry.title).font(.subheadline.weight(.semibold))
                                 Text(entry.code).font(.caption).foregroundStyle(theme.palette.secondaryText)
-                            }.padding(12)
+                            }.padding(adaptive.visual(12))
                         }
                         if let error { Text(error).font(.subheadline) }
                         if busy { ProgressView("正在接入媒体…") }
                         SettingsSection("沿用已有档案 · \(candidates.count) 份", symbol: "folder", solid: true) {
-                            if candidates.isEmpty { Text("暂无已有档案").font(.subheadline).padding(12) }
+                            if candidates.isEmpty { Text("暂无已有档案").font(.subheadline).padding(adaptive.visual(12)) }
                             ForEach(candidates, id: \.id) { work in
                                 Button { open(work) } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
+                                    VStack(alignment: .leading, spacing: adaptive.visual(6)) {
                                         Text(work.displayTitle).font(.subheadline)
                                         Text(work.importedAt.formatted(date: .abbreviated, time: .shortened)).font(.caption)
                                         Text(actionTitle(for: work)).font(.caption)
                                             .foregroundStyle(theme.palette.secondaryText)
-                                    }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                                    }.frame(maxWidth: .infinity, alignment: .leading).padding(adaptive.visual(12))
                                 }.buttonStyle(.plain).disabled(work.trashedAt != nil || busy || archiveOnly || entry.audioFileCount == 0 || source == nil)
                             }
                         }
@@ -51,7 +52,7 @@ struct PendingWorkConflictView: View {
                                 .buttonStyle(.borderedProminent).frame(minHeight: AppLayout.interactionHeight)
                                 .disabled(source == nil || busy)
                         }
-                    }.padding(AppLayout.pageHorizontalInset).frame(maxWidth: 640).frame(maxWidth: .infinity)
+                    }.padding(adaptive.pageInset).frame(maxWidth: 640).frame(maxWidth: .infinity)
                 }
             }.foregroundStyle(theme.palette.primaryText).tint(theme.palette.accent)
                 .styledNavigationTitle(recoveryCandidates == nil ? "处理重复作品" : "关联到已有档案")

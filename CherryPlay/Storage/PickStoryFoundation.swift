@@ -3,7 +3,8 @@ import SwiftData
 
 /// 人物的存在依托故事档案；这里只处理模型关系，不操作任何源文件或档案图片。
 enum PickStoryFoundation {
-    static func visibleIDs(automatic: [PickEntry], sources: [PickSource], profiles: [PickProfile]) -> Set<String> {
+    static func visibleIDs(automatic: [PickEntry], sources: [PickSource], profiles: [PickProfile],
+                           appearances: [PickEntry], includesSupporting: Bool) -> Set<String> {
         var references: [String: Set<UUID>] = [:]
         for entry in automatic {
             for key in [entry.id] + entry.legacyIDs { references[key, default: []].formUnion(entry.workIDs) }
@@ -22,12 +23,31 @@ enum PickStoryFoundation {
         }
         let lookup = Array(Set(sources.map(\.id)).union(references.values.flatMap { $0 }))
         var active = Set(sources.map(\.id))
+        var casts = sources.reduce(into: [UUID: WorkSupportingCast]()) {
+            $0[$1.id] = WorkSupportingCast.read($1.supportingCast)
+        }
         if let context = profiles.compactMap(\.modelContext).first {
             // 包括旧排除锚点，但只查询已知身份；不扫描文件或按同名匹配故事。
             let records = (try? context.fetch(FetchDescriptor<Work>(predicate: #Predicate { lookup.contains($0.id) }))) ?? []
             active = Set(records.filter { !$0.isDeleted && $0.trashedAt == nil }.map(\.id))
+            for record in records where active.contains(record.id) && casts[record.id] == nil {
+                casts[record.id] = WorkSupportingCast.read(record.supportingCast)
+            }
         }
-        var result = Set(references.filter { !$0.value.isDisjoint(with: active) }.map(\.key))
+        var roles: [String: [UUID: Bool]] = [:]
+        for entry in automatic + appearances {
+            for source in entry.sources {
+                let supporting = casts[source.id]?.includes(entry, workID: source.id) == true
+                for key in [entry.id] + entry.legacyIDs { roles[key, default: [:]][source.id] = supporting }
+            }
+        }
+        var result = Set(references.compactMap { key, works in
+            let hasFoundation = works.contains { workID in
+                guard active.contains(workID) else { return false }
+                return includesSupporting || !(roles[key]?[workID] ?? (casts[workID]?.roles.contains(key) == true))
+            }
+            return hasFoundation ? key : nil
+        })
         // 明确归并的人物按同一人物判断基础；不因删除其中一部故事丢掉其他故事的人物。
         for profile in profiles {
             if let target = profile.mergedIntoCatalogID,
@@ -41,6 +61,7 @@ enum PickStoryFoundation {
     nonisolated struct Story: Sendable {
         let id: UUID
         let archive: Data?
+        let supportingCast: Data?
     }
     nonisolated struct Person: Sendable {
         let id: String
@@ -60,15 +81,24 @@ enum PickStoryFoundation {
         try Task.checkCancellation()
         let known = Set(stories.map(\.id)).subtracting([id])
         var automatic: [String: Set<UUID>] = [:]
+        var supporting: [String: Set<UUID>] = [:]
+        var casts: [UUID: WorkSupportingCast] = [:]
         var unreadableRemaining = false
         for story in stories {
             try Task.checkCancellation()
+            let cast = WorkSupportingCast.read(story.supportingCast)
+            casts[story.id] = cast
             guard let summary = WorkSummaryArchive.read(story.archive) else {
                 if story.id != id && story.archive != nil { unreadableRemaining = true }
                 continue
             }
             for entry in PickCatalog.build([PickSource(id: story.id, overview: summary.overview)]) {
-                for key in [entry.id] + entry.legacyIDs { automatic[key, default: []].insert(story.id) }
+                for key in [entry.id] + entry.legacyIDs {
+                    automatic[key, default: []].insert(story.id)
+                    if cast?.includes(entry, workID: story.id) == true {
+                        supporting[key, default: []].insert(story.id)
+                    }
+                }
             }
         }
         let byID = Dictionary(people.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -84,7 +114,7 @@ enum PickStoryFoundation {
         for person in people { groups[try root(person), default: []].append(person) }
         var plan = Plan()
         for (rootID, group) in groups {
-            var origins = Set<UUID>(), remaining = Set<UUID>()
+            var origins = Set<UUID>(), leading = Set<UUID>()
             for person in group {
                 var personOrigins = person.links.union(person.excluded).union(automatic[person.id] ?? [])
                 if let selected = person.selected { personOrigins.insert(selected) }
@@ -96,21 +126,25 @@ enum PickStoryFoundation {
                 origins.formUnion(personOrigins)
                 var associated = person.links.union(automatic[person.id] ?? []).subtracting(person.excluded)
                 if let selected = person.selected, !person.excluded.contains(selected) { associated.insert(selected) }
-                remaining.formUnion(associated.intersection(known))
+                let surviving = associated.intersection(known)
+                leading.formUnion(surviving.filter { workID in
+                    !(supporting[person.id]?.contains(workID) == true || casts[workID]?.roles.contains(person.id) == true)
+                })
             }
             guard origins.contains(id) else {
                 // 兼容旧版已经丢失最后一部故事引用的记录。
-                if !unreadableRemaining, remaining.isEmpty, origins.isDisjoint(with: known) {
+                if !unreadableRemaining, origins.isDisjoint(with: known) {
                     plan.remove.formUnion(group.map(\.id))
                 }
                 continue
             }
-            if remaining.isEmpty {
+            if leading.isEmpty {
                 // 无法读懂其他故事时，不冒险清掉可能仍有自动关联的人物。
                 if unreadableRemaining && group.contains(where: { !$0.id.hasPrefix("manual:") }) { throw PickProfileError.unavailable }
                 plan.remove.formUnion(group.map(\.id))
             } else {
-                plan.keep[rootID] = remaining
+                // 归并目标只补真正可独立支撑档案的主演关联，历史参演关系由原有来源保留。
+                plan.keep[rootID] = leading
                 for person in group where person.id != rootID { plan.keep[person.id] = person.links.intersection(known).subtracting(person.excluded) }
             }
         }
