@@ -378,8 +378,12 @@ struct RelatedWorkShelf: View {
                                 }
                             }
                             .overlay(alignment: .topLeading) {
-                                CoverBadge(title: isCurrent ? "本作" : "\(index + 1)", leading: isCurrent)
-                                    .accessibilityLabel(isCurrent ? "本作" : "第 \(index + 1) 部")
+                                if isCurrent {
+                                    CoverBadge(title: "本作", leading: true)
+                                } else if information[story.id]?.released != nil {
+                                    CoverBadge(title: "\(index + 1)", leading: false)
+                                        .accessibilityLabel("第 \(index + 1) 部")
+                                }
                             }
                             .accessibilityElement(children: .combine)
                         } else if let onQuickPlay, let person {
