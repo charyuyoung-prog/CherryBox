@@ -7,6 +7,20 @@ struct WorkDetailPeople: View {
     let work: Work
     let overview: WorkOverview
     let preparedPeople: PreparedPeople
+    let seriesRevision: Int
+    let onSeriesSaved: () -> Void
+    @State private var seriesGroups = ObservedPreparation([SeriesGroup]())
+
+    struct SeriesGroup: Equatable {
+        let series: StorySeries
+        let memberIDs: Set<UUID>
+    }
+
+    private struct SeriesInput: Equatable {
+        let workID: UUID
+        let visibleIDs: [UUID]
+        let revision: Int
+    }
     @Environment(\.appTheme) private var theme
     @Environment(LibraryNavigation.self) private var navigation
     @State private var showsActorOptions = false
@@ -23,13 +37,22 @@ struct WorkDetailPeople: View {
         // 保持可见作品顺序，来回切换故事可以复用同一份人物来源索引。
         let visibleWorks = works.contains { $0.id == work.id } ? works : works + [work]
         let request = HomeGreetingCatalog.Snapshot.unique(visibleWorks)
+        // 编辑系列不会改变作品查询的 ID 清单，保存后用版本号重新准备。
         return cardContent
-            .prepareObserved(seriesMembers, input: visibleWorks.map(\.id)) { [work, visibleWorks] in
-                let ids = Set(work.storySeries.map(\.id))
-                guard !ids.isEmpty else { return [] }
-                return Set(visibleWorks.filter { story in
-                    story.id != work.id && story.storySeries.contains { ids.contains($0.id) }
-                }.map(\.id))
+            .prepareObserved(seriesGroups, input: SeriesInput(workID: work.id, visibleIDs: works.map(\.id),
+                                                              revision: seriesRevision)) { [work, works] in
+                let series = work.storySeries
+                guard !series.isEmpty else { return [] }
+                let ids = Set(series.map(\.id))
+                var members: [UUID: Set<UUID>] = [:]
+                for story in works where story.id != work.id && !story.isDeleted {
+                    for membership in story.storySeries where ids.contains(membership.id) {
+                        members[membership.id, default: []].insert(story.id)
+                    }
+                }
+                return series.compactMap { group in
+                    members[group.id].map { SeriesGroup(series: group, memberIDs: $0) }
+                }
             }
             .prepareObserved(leadingActors, input: HomeGreetingCatalog.Snapshot(work)) { [work, overview] in
                 WorkSupportingCast.credits(for: work, overview: overview).filter { !$0.supporting }.map(\.name)
@@ -40,8 +63,6 @@ struct WorkDetailPeople: View {
                            profiles: profiles, workID: work.id)
     }
 
-    @State private var seriesMembers = ObservedPreparation(Set<UUID>())
-
     private var leading: [PickEntry] {
         let cast = WorkSupportingCast.read(work.supportingCast)
         return entries.filter { cast?.includes($0, workID: work.id) != true }
@@ -49,8 +70,9 @@ struct WorkDetailPeople: View {
 
     private var cardContent: some View {
         VStack(alignment: .leading, spacing: adaptive.visual(16)) {
-            WorkSeriesRelatedView(work: work, leading: leading, visibleWorks: works, seriesIDs: seriesMembers.value,
-                                  catalog: catalog, profiles: profiles)
+            WorkSeriesRelatedView(work: work, leading: leading, visibleWorks: works,
+                                  seriesGroups: seriesGroups.value, catalog: catalog, profiles: profiles,
+                                  onSeriesSaved: onSeriesSaved)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: adaptive.visual(6)) { circleButton; actorButton }
                 VStack(spacing: adaptive.visual(6)) { circleButton; actorButton }

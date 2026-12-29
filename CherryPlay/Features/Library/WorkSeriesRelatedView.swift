@@ -5,26 +5,20 @@ struct WorkSeriesRelatedView: View {
     let work: Work
     let leading: [PickEntry]
     let visibleWorks: [Work]
-    let seriesIDs: Set<UUID>
-    private var seriesWorks: [Work] { visibleWorks.filter { seriesIDs.contains($0.id) } }
-    @State private var relatedInfo = ObservedPreparation(RelatedStories())
-    private struct RelatedStories: Equatable {
-        var sharedLeadIDs = Set<UUID>()
-        var groups: [(series: StorySeries, workIDs: [UUID])] = []
-
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.sharedLeadIDs == rhs.sharedLeadIDs && lhs.groups.elementsEqual(rhs.groups) {
-                $0.series == $1.series && $0.workIDs == $1.workIDs
-            }
-        }
+    let seriesGroups: [WorkDetailPeople.SeriesGroup]
+    private var seriesWorks: [Work] {
+        let ids = Set(seriesGroups.flatMap(\.memberIDs))
+        return ids.isEmpty ? [] : visibleWorks.filter { ids.contains($0.id) }
     }
+    @State private var sharedLeadIDs = ObservedPreparation(Set<UUID>())
     private struct RelatedInput: Equatable {
-        let seriesWorks: [UUID]
+        let visibleIDs: [UUID]
         let people: [PickEntry]
         let leadingIDs: Set<String>
     }
     let catalog: HomeGreetingCatalog.Result?
     let profiles: [PickProfile]
+    let onSeriesSaved: () -> Void
     @Environment(\.appLayout) private var adaptive
     @Environment(\.appTheme) private var theme
     @Environment(\.modelContext) private var context
@@ -70,14 +64,17 @@ struct WorkSeriesRelatedView: View {
             content
         }
         .sheet(isPresented: $editingGuests, onDismiss: { draft = nil }) { guestEditor }
+        .sheet(isPresented: $editingSeries) { WorkSeriesEditor(work: work, onSave: onSeriesSaved) }
     }
 
     @ViewBuilder private var content: some View {
         if !leading.isEmpty || !seriesWorks.isEmpty {
             let candidates = candidates
             let guests = candidates.filter { guestIDs.value.contains($0.id) }
-            let shared = visibleWorks.filter { relatedInfo.value.sharedLeadIDs.contains($0.id) }
-            let request = expanded ? HomeGreetingCatalog.Snapshot.unique(seriesWorks + shared) : []
+            let shared = visibleWorks.filter { sharedLeadIDs.value.contains($0.id) }
+            let sharedStories = shared.isEmpty ? [] : [work] + shared
+            let seriesStories = seriesWorks.isEmpty ? [] : seriesWorks + [work]
+            let request = expanded ? HomeGreetingCatalog.Snapshot.unique(seriesStories + sharedStories) : []
             VStack(alignment: .leading, spacing: 0) {
                 moduleHeader(guests: guests)
                 if expanded {
@@ -88,11 +85,20 @@ struct WorkSeriesRelatedView: View {
                                 portraits(guests, supporting: true)
                             }
                         }
-                        RelatedWorkShelf(title: "同主角作品", works: shared, information: seriesInformation)
-                        ForEach(relatedInfo.value.groups, id: \.series.id) { group in
-                            let ids = Set(group.workIDs)
-                            RelatedWorkShelf(title: group.series.name.isEmpty ? "系列作品" : "系列 · " + group.series.name,
-                                             works: seriesWorks.filter { ids.contains($0.id) }, information: seriesInformation)
+                        RelatedWorkShelf(title: "同主角作品", works: sharedStories, information: seriesInformation,
+                                         currentWorkID: work.id)
+                        ForEach(seriesGroups, id: \.series.id) { group in
+                            let members = seriesWorks.filter { group.memberIDs.contains($0.id) }
+                            if !members.isEmpty {
+                                let stories = members + [work]
+                                if stories.allSatisfy({ seriesInformation[$0.id] != nil }) {
+                                    RelatedWorkShelf(title: group.series.name.isEmpty ? "系列作品" : "系列 · " + group.series.name,
+                                                     works: orderedSeriesWorks(stories), information: seriesInformation,
+                                                     currentWorkID: work.id, showsSeriesNumbers: true)
+                                } else {
+                                    ProgressView().accessibilityLabel("正在读取系列作品")
+                                }
+                            }
                         }
                     }
                     .padding(.top, adaptive.visual(6))
@@ -110,7 +116,7 @@ struct WorkSeriesRelatedView: View {
                 guard !Task.isCancelled else { return }
                 seriesInformation = result.information
             }
-            .onChange(of: people.ready && catalog != nil && !seriesIDs.isEmpty, initial: true) { _, ready in
+            .onChange(of: people.ready && catalog != nil && !seriesWorks.isEmpty, initial: true) { _, ready in
                 // 旧版只存角色 ID。资料齐全后补一次署名，保留手动填过的姓名。
                 guard ready, work.seriesGuestCVNames == nil, !work.isDeleted, work.trashedAt == nil,
                       !editingGuests, let catalog, catalog.unreadableSources == 0 else { return }
@@ -125,32 +131,18 @@ struct WorkSeriesRelatedView: View {
                 }
             }
             .prepareObserved(guestIDs, input: work.id) { [work] in work.seriesGuestPersonIDs }
-            .prepareObserved(relatedInfo, input: RelatedInput(seriesWorks: seriesWorks.map(\.id),
-                                                             people: people.entries, leadingIDs: Set(leading.map(\.id)))) {
-                [work, visibleWorks, seriesWorks, entries = people.entries, leading] in
-                var result = RelatedStories()
+            .prepareObserved(sharedLeadIDs, input: RelatedInput(visibleIDs: visibleWorks.map(\.id),
+                                                               people: people.entries, leadingIDs: Set(leading.map(\.id)))) {
+                [work, visibleWorks, entries = people.entries, leading] in
                 let leadingIDs = Set(leading.map(\.id))
                 let leadEntries = entries.filter { leadingIDs.contains($0.id) }
-                let visibleIDs = Set(visibleWorks.map(\.id)).subtracting([work.id])
-                let matches = Set(leadEntries.flatMap(\.workIDs)).intersection(visibleIDs)
-                for story in visibleWorks where matches.contains(story.id) {
+                let matches = Set(leadEntries.flatMap(\.workIDs)).subtracting([work.id])
+                return Set(visibleWorks.filter { story in
+                    guard matches.contains(story.id) else { return false }
                     let cast = WorkSupportingCast.read(story.supportingCast)
-                    if leadEntries.contains(where: { $0.workIDs.contains(story.id)
-                        && cast?.includes($0, workID: story.id) != true }) {
-                        result.sharedLeadIDs.insert(story.id)
-                    }
-                }
-                // 同时属于两组的作品优先展示在「同主角作品」。
-                let remaining = seriesWorks.filter { !result.sharedLeadIDs.contains($0.id) }
-                for series in work.storySeries {
-                    let members = remaining.filter { story in
-                        story.storySeries.contains { $0.id == series.id }
-                    }
-                    if !members.isEmpty {
-                        result.groups.append((series, members.map(\.id)))
-                    }
-                }
-                return result
+                    return leadEntries.contains { $0.workIDs.contains(story.id)
+                        && cast?.includes($0, workID: story.id) != true }
+                }.map(\.id))
             }
             .preparePeople(catalog != nil && (expanded || editingGuests || work.seriesGuestIDs != nil) ? people : nil,
                            automatic: catalog?.automatic ?? [], sources: catalog?.sources ?? [], profiles: profiles)
@@ -162,6 +154,16 @@ struct WorkSeriesRelatedView: View {
             }
             .padding(.horizontal, adaptive.visual(14))
             .foregroundStyle(theme.palette.primaryText)
+        }
+    }
+
+    private func orderedSeriesWorks(_ works: [Work]) -> [Work] {
+        works.sorted { first, second in
+            let firstDate = seriesInformation[first.id]?.released ?? .distantFuture
+            let secondDate = seriesInformation[second.id]?.released ?? .distantFuture
+            if firstDate != secondDate { return firstDate < secondDate }
+            if first.importedAt != second.importedAt { return first.importedAt < second.importedAt }
+            return first.id.uuidString < second.id.uuidString
         }
     }
 
@@ -218,7 +220,6 @@ struct WorkSeriesRelatedView: View {
                 }
             }
         }
-        .sheet(isPresented: $editingSeries) { WorkSeriesEditor(work: work) }
     }
 
     private func selectEditor(_ editor: Editor) {
@@ -230,7 +231,7 @@ struct WorkSeriesRelatedView: View {
         let summary = [
             leading.isEmpty ? nil : "主角 \(leading.count)",
             guests.isEmpty ? nil : "出场 \(guests.count)",
-            seriesWorks.isEmpty ? nil : "系列 \(seriesWorks.count)"
+            seriesWorks.isEmpty ? nil : "系列 \(seriesWorks.count + 1)"
         ].compactMap { $0 }.joined(separator: " · ")
         return HStack(spacing: 0) {
             relatedTitle
@@ -357,6 +358,8 @@ struct RelatedWorkShelf: View {
     var showsMiniPlayer = false
     var person: PickEntry?
     var onQuickPlay: ((UUID) -> Void)?
+    var currentWorkID: UUID?
+    var showsSeriesNumbers = false
     @Environment(\.appLayout) private var adaptive
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -365,8 +368,26 @@ struct RelatedWorkShelf: View {
             VStack(alignment: .leading, spacing: adaptive.visual(8)) {
                 Text(title).font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 HomeHorizontalShelf(metrics: adaptive) {
-                    ForEach(works) { story in
-                        if let onQuickPlay, let person {
+                    ForEach(Array(works.enumerated()), id: \.element.id) { index, story in
+                        if let currentWorkID {
+                            let isCurrent = story.id == currentWorkID
+                            Group {
+                                if isCurrent {
+                                    card(story, info: information[story.id])
+                                } else {
+                                    link(story)
+                                }
+                            }
+                            .overlay(alignment: .topLeading) {
+                                if showsSeriesNumbers {
+                                    CoverBadge(title: isCurrent ? "\(index + 1) · 本作" : "\(index + 1)", leading: isCurrent)
+                                        .accessibilityLabel(isCurrent ? "系列第 \(index + 1) 部，本作" : "系列第 \(index + 1) 部")
+                                } else if isCurrent {
+                                    CoverBadge(title: "本作", leading: true)
+                                }
+                            }
+                            .accessibilityElement(children: .combine)
+                        } else if let onQuickPlay, let person {
                             link(story, actor: person.actor(in: story.id) ?? "")
                                 .highPriorityGesture(LongPressGesture().onEnded { _ in onQuickPlay(story.id) })
                                 .accessibilityAction(named: "快速播放") { onQuickPlay(story.id) }
@@ -383,9 +404,13 @@ struct RelatedWorkShelf: View {
         var info = information[story.id]
         if let actor { info?.actors = actor }
         return NavigationLink(value: LibraryRoute.work(story.id, showsMiniPlayer: showsMiniPlayer)) {
-            WorkLibraryCard(work: story, mode: .grid, info: info, usesSingleLineTitle: true)
-                .frame(width: adaptive.visual(typeSize.isAccessibilitySize ? 190 : 140))
+            card(story, info: info)
         }.buttonStyle(.plain)
+    }
+
+    private func card(_ story: Work, info: LibraryWorkInfo?) -> some View {
+        WorkLibraryCard(work: story, mode: .grid, info: info, usesSingleLineTitle: true)
+            .frame(width: adaptive.visual(typeSize.isAccessibilitySize ? 190 : 140))
     }
 }
 

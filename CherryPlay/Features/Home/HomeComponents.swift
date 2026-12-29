@@ -434,22 +434,32 @@ struct HomeDutyPortraitCard: View {
                height: metrics.visual(typeSize.isAccessibilitySize ? (compactHeight ? 282 : 310) : (compactHeight ? 188 : 218)))
         .overlay(alignment: .topLeading) {
             if let appearance {
-                let leading = appearance == .leading
-                let ink = leading ? PickTagColor.rose.ink(for: theme) : PickTagColor.lavender.ink(for: theme)
-                Text(appearance.rawValue).font(.caption2.weight(leading ? .bold : .medium))
-                    .foregroundStyle(ink)
-                    .padding(.horizontal, metrics.visual(8)).padding(.vertical, metrics.visual(4))
-                    .background(ink.opacity(leading ? 0.22 : 0.10), in: Capsule())
-                    .background(.thinMaterial, in: Capsule())
-                    .overlay {
-                        Capsule().strokeBorder(ink.opacity(leading ? 0.46 : 0.20), lineWidth: metrics.stroke(0.75))
-                    }
-                    .padding(metrics.visual(8))
+                CoverBadge(title: appearance.rawValue, leading: appearance == .leading)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: metrics.visual(18)))
         .padding(metrics.visual(5)).homeGlass(radius: metrics.visual(23), artwork: true, showsFlowers: false)
         .accessibilityElement(children: .combine)
         .accessibilityHint("打开人物名片")
+    }
+}
+
+struct CoverBadge: View {
+    let title: String
+    let leading: Bool
+    @Environment(\.appTheme) private var theme
+    @Environment(\.appLayout) private var metrics
+
+    var body: some View {
+        let ink = leading ? PickTagColor.rose.ink(for: theme) : PickTagColor.lavender.ink(for: theme)
+        Text(title).font(.caption2.weight(leading ? .bold : .medium))
+            .foregroundStyle(ink)
+            .padding(.horizontal, metrics.visual(8)).padding(.vertical, metrics.visual(4))
+            .background(ink.opacity(leading ? 0.22 : 0.10), in: Capsule())
+            .background(.thinMaterial, in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(ink.opacity(leading ? 0.46 : 0.20), lineWidth: metrics.stroke(0.75))
+            }
+            .padding(metrics.visual(8))
     }
 }

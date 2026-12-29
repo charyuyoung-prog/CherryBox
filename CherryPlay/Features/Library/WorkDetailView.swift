@@ -13,6 +13,7 @@ struct WorkDetailView: View {
     @Environment(LibraryNavigation.self) private var navigation
     @State private var createdRole: PickEntry?
     @State private var relatedPeople = PreparedPeople()
+    @State private var seriesRevision = 0
     @State private var castCredits = ObservedPreparation([WorkSupportingCast.Credit]())
     @Environment(PlaybackStore.self) private var player
     @Environment(\.showPlayer) private var showPlayer
@@ -175,7 +176,8 @@ struct WorkDetailView: View {
             case .panel(let panel):
                 if let content {
                     WorkDetailSheet(work: work, panel: panel, overview: content.overview,
-                                    onRoleCreated: { createdRole = $0 }, onTrashAfterMerge: { trashAfterMerge = true })
+                                    onRoleCreated: { createdRole = $0 }, onTrashAfterMerge: { trashAfterMerge = true },
+                                    onSeriesSaved: { seriesRevision += 1 })
                         .presentationDetents(panel == .information ? [.medium, .large] : [.large])
                 }
             case .files:
@@ -248,7 +250,9 @@ struct WorkDetailView: View {
         switch section {
         case .audio: audio(WorkVisibility.presentation(content, for: work, availableOnly: true))
         case .documents: WorkDocumentRows(documents: documents, filter: documentFilter, titleSize: itemTitleSize, sortsByName: sortsDocumentsByName)
-        case .related: WorkDetailPeople(work: work, overview: content.overview, preparedPeople: relatedPeople)
+        case .related:
+            WorkDetailPeople(work: work, overview: content.overview, preparedPeople: relatedPeople,
+                             seriesRevision: seriesRevision, onSeriesSaved: { seriesRevision += 1 })
         }
     }
 

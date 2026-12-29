@@ -1865,12 +1865,14 @@ struct PlayerView: View {
                 .foregroundStyle(theme == .day ? DaytimePlayerColors.coverPrimaryInk : ink.trackTitle)
                 .shadow(color: usesRoseBackdrop ? DaytimePlayerColors.glow.opacity(0.24) : .clear, radius: 4)
             if let workTitle = defaultPlayerWorkTitle(track) {
-                PlayerWorkTitle(text: workTitle,
-                                color: theme == .day ? .white : ink.secondaryText,
-                                pointSize: workTitleFontSize, weight: .regular, scrollSpeed: 20, scrollPause: 10)
+                Text(workTitle)
+                    .font(.system(size: workTitleFontSize * workTitleScale, weight: .regular))
+                    .foregroundStyle(theme == .day ? DaytimePlayerColors.coverSecondaryInk : ink.secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .lineLimit(1)
+        .truncationMode(.tail)
     }
 
     private func defaultPlayerWorkTitle(_ track: PlayingTrack) -> String? {
@@ -4447,13 +4449,17 @@ struct MiniPlayerView: View {
                                         .accessibilityLabel("设备扬声器已静音")
                                 }
                             }
+                        let trackTitle = Text(track.title)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(theme.palette.primaryText)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         if embedded {
-                            ScrollingTrackTitles(title: track.title)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            trackTitle
                         } else {
                             VStack(alignment: .leading, spacing: 5) {
-                                ScrollingTrackTitles(title: track.title)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                trackTitle
                                 HStack(spacing: 8) {
                                     ProgressView(value: progress).progressViewStyle(.linear)
                                         .tint(theme.palette.accent)
@@ -4552,99 +4558,6 @@ extension EnvironmentValues {
     var showPlayer: () -> Void {
         get { self[ShowPlayerKey.self] }
         set { self[ShowPlayerKey.self] = newValue }
-    }
-}
-
-/// 长作品名在自己的单行范围内匀速滚动，不占用字幕翻阅手势。
-private struct PlayerWorkTitle: UIViewRepresentable {
-    let text: String
-    let color: Color
-    var pointSize: CGFloat = 17
-    var weight: UIFont.Weight = .medium
-    var centersShortTitles = false
-    var scrollSpeed: CGFloat = 28
-    var scrollPause: Double = 1.8
-    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeUIView(context: Context) -> PlayerWorkTitleSurface { PlayerWorkTitleSurface() }
-    func updateUIView(_ view: PlayerWorkTitleSurface, context: Context) {
-        view.update(text: text, font: .systemFont(ofSize: pointSize * scale, weight: weight),
-                    color: UIColor(color), reduceMotion: reduceMotion, centersShortTitles: centersShortTitles,
-                    scrollSpeed: scrollSpeed, scrollPause: scrollPause)
-    }
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: PlayerWorkTitleSurface, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? 0, height: ceil(uiView.title.font.lineHeight))
-    }
-}
-
-private final class PlayerWorkTitleSurface: UIView {
-    let title = UILabel()
-    private let repeatedTitle = UILabel()
-    private let strip = UIView()
-    private var reduceMotion = false
-    private var centersShortTitles = false
-    private var scrollSpeed: CGFloat = 28
-    private var scrollPause: Double = 1.8
-    private var lastWidth: CGFloat = -1
-    private var textWidth: CGFloat = 0
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear; isOpaque = false; clipsToBounds = true
-        isUserInteractionEnabled = false
-        strip.isUserInteractionEnabled = false
-        addSubview(strip)
-        for label in [title, repeatedTitle] {
-            label.backgroundColor = .clear; label.isOpaque = false
-            strip.addSubview(label)
-        }
-        isAccessibilityElement = true
-        repeatedTitle.isAccessibilityElement = false
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    func update(text: String, font: UIFont, color: UIColor, reduceMotion: Bool, centersShortTitles: Bool,
-                scrollSpeed: CGFloat, scrollPause: Double) {
-        let changed = title.text != text || title.font != font || self.reduceMotion != reduceMotion
-            || self.centersShortTitles != centersShortTitles || self.scrollSpeed != scrollSpeed || self.scrollPause != scrollPause
-        for label in [title, repeatedTitle] { label.text = text; label.font = font; label.textColor = color }
-        accessibilityLabel = text
-        self.reduceMotion = reduceMotion
-        self.centersShortTitles = centersShortTitles
-        self.scrollSpeed = scrollSpeed
-        self.scrollPause = scrollPause
-        if changed {
-            textWidth = ceil(title.sizeThatFits(CGSize(width: .greatestFiniteMagnitude, height: font.lineHeight)).width)
-            lastWidth = -1
-            invalidateIntrinsicContentSize(); setNeedsLayout()
-        }
-    }
-    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: ceil(title.font.lineHeight)) }
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        guard bounds.width > 0, bounds.width != lastWidth else { return }
-        lastWidth = bounds.width
-        strip.layer.removeAnimation(forKey: "workTitleScroll")
-        strip.transform = .identity
-        let scrolls = textWidth > bounds.width + 1 && !reduceMotion
-        title.textAlignment = centersShortTitles && !scrolls ? .center : .left
-        let distance = textWidth + 36
-        strip.frame = CGRect(x: 0, y: 0, width: scrolls ? distance + textWidth : bounds.width, height: bounds.height)
-        title.frame = CGRect(x: 0, y: 0, width: scrolls ? textWidth : bounds.width, height: bounds.height)
-        repeatedTitle.frame = CGRect(x: distance, y: 0, width: textWidth, height: bounds.height)
-        repeatedTitle.isHidden = !scrolls
-        guard scrolls else { return }
-        let travel = Double(distance / scrollSpeed)
-        let duration = travel + scrollPause
-        let animation = CAKeyframeAnimation(keyPath: "transform.translation.x")
-        animation.values = [0, -distance, -distance]
-        animation.keyTimes = [0, NSNumber(value: travel / duration), 1]
-        animation.beginTime = strip.layer.convertTime(CACurrentMediaTime(), from: nil) + 1.8
-        animation.duration = duration
-        animation.calculationMode = .linear
-        animation.repeatCount = .infinity
-        strip.layer.add(animation, forKey: "workTitleScroll")
     }
 }
 

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct WorkSeriesEditor: View {
     let work: Work
+    var onSave: () -> Void = {}
     @Query(filter: #Predicate<Work> { !$0.isHidden && $0.trashedAt == nil },
            sort: \Work.importedAt, order: .reverse) private var works: [Work]
     @Environment(\.dismiss) private var dismiss
@@ -97,7 +98,7 @@ struct WorkSeriesEditor: View {
                 }
             }
             .sheet(item: $editor) { editor in
-                WorkSeriesMembershipEditor(work: work, series: editor.series)
+                WorkSeriesMembershipEditor(work: work, series: editor.series, onSave: onSave)
             }
         }
     }
@@ -115,6 +116,7 @@ private struct WorkSeriesMembershipEditor: View {
     @Environment(\.appLayout) private var adaptive
     @Environment(\.appTheme) private var theme
     let series: StorySeries?
+    let onSave: () -> Void
     private var seriesID: UUID? { series?.id }
     @State private var name = ""
     @State private var selected: Set<UUID> = []
@@ -272,6 +274,7 @@ private struct WorkSeriesMembershipEditor: View {
                 candidate.otherSeriesData = memberships.count > 1 ? try JSONEncoder().encode(Array(memberships.dropFirst())) : nil
             }
             try context.save()
+            onSave()
             dismiss()
         } catch {
             for (candidate, membership) in previous {

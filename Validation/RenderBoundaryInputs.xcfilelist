@@ -165,7 +165,6 @@ $(SRCROOT)/CherryPlay/Features/Shared/PageActionSymbol.swift
 $(SRCROOT)/CherryPlay/Features/Shared/PreparePeople.swift
 $(SRCROOT)/CherryPlay/Features/Shared/RelatedItemsSummaryCard.swift
 $(SRCROOT)/CherryPlay/Features/Shared/RosterDatePicker.swift
-$(SRCROOT)/CherryPlay/Features/Shared/ScrollingTrackTitles.swift
 $(SRCROOT)/CherryPlay/Features/Shared/SingleLineNumber.swift
 $(SRCROOT)/CherryPlay/Features/Shared/StyledNavigationTitle.swift
 $(SRCROOT)/CherryPlay/Features/Shared/TabReselection.swift

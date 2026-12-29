@@ -104,6 +104,7 @@ struct WorkDetailSheet: View {
     var onRoleCreated: ((PickEntry) -> Void)? = nil
     @State private var sheetNavigation = LibraryNavigation()
     var onTrashAfterMerge: () -> Void = {}
+    var onSeriesSaved: () -> Void = {}
     @State private var mergingMetadata = false
     @State private var trashAfterMerge = false
     @State private var selectedName: String?
@@ -217,7 +218,7 @@ struct WorkDetailSheet: View {
             .sheet(isPresented: $managesCharacters, onDismiss: showCreatedRole) {
                 WorkCharacterManager(work: work, overview: overview) { createdRole = $0 }
             }
-            .sheet(isPresented: $editsSeries) { WorkSeriesEditor(work: work) }
+            .sheet(isPresented: $editsSeries) { WorkSeriesEditor(work: work, onSave: onSeriesSaved) }
             .sheet(isPresented: $managesCircles) { WorkCircleEditor(work: work, overview: overview) { dismiss() } }
             .sheet(isPresented: $updatesArtwork) { WorkArtworkUpdateSheet(work: work, overview: overview) }
             .sheet(isPresented: $editsTitle) { WorkTitleEditor(work: work, overview: overview) }
