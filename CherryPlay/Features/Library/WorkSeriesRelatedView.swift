@@ -85,19 +85,12 @@ struct WorkSeriesRelatedView: View {
                                 portraits(guests, supporting: true)
                             }
                         }
-                        RelatedWorkShelf(title: "同主角作品", works: sharedStories, information: seriesInformation,
-                                         currentWorkID: work.id)
+                        numberedShelf(title: "同主角作品", works: sharedStories)
                         ForEach(seriesGroups, id: \.series.id) { group in
                             let members = seriesWorks.filter { group.memberIDs.contains($0.id) }
                             if !members.isEmpty {
-                                let stories = members + [work]
-                                if stories.allSatisfy({ seriesInformation[$0.id] != nil }) {
-                                    RelatedWorkShelf(title: group.series.name.isEmpty ? "系列作品" : "系列 · " + group.series.name,
-                                                     works: orderedSeriesWorks(stories), information: seriesInformation,
-                                                     currentWorkID: work.id, showsSeriesNumbers: true)
-                                } else {
-                                    ProgressView().accessibilityLabel("正在读取系列作品")
-                                }
+                                numberedShelf(title: group.series.name.isEmpty ? "系列作品" : "系列 · " + group.series.name,
+                                              works: members + [work])
                             }
                         }
                     }
@@ -157,13 +150,20 @@ struct WorkSeriesRelatedView: View {
         }
     }
 
-    private func orderedSeriesWorks(_ works: [Work]) -> [Work] {
-        works.sorted { first, second in
-            let firstDate = seriesInformation[first.id]?.released ?? .distantFuture
-            let secondDate = seriesInformation[second.id]?.released ?? .distantFuture
-            if firstDate != secondDate { return firstDate < secondDate }
-            if first.importedAt != second.importedAt { return first.importedAt < second.importedAt }
-            return first.id.uuidString < second.id.uuidString
+    @ViewBuilder private func numberedShelf(title: String, works: [Work]) -> some View {
+        if !works.isEmpty {
+            if works.allSatisfy({ seriesInformation[$0.id] != nil }) {
+                let ordered = works.sorted { first, second in
+                    let firstDate = seriesInformation[first.id]?.released ?? .distantFuture
+                    let secondDate = seriesInformation[second.id]?.released ?? .distantFuture
+                    if firstDate != secondDate { return firstDate < secondDate }
+                    if first.importedAt != second.importedAt { return first.importedAt < second.importedAt }
+                    return first.id.uuidString < second.id.uuidString
+                }
+                RelatedWorkShelf(title: title, works: ordered, information: seriesInformation, currentWorkID: work.id)
+            } else {
+                ProgressView().accessibilityLabel("正在读取作品发售日")
+            }
         }
     }
 
@@ -359,7 +359,6 @@ struct RelatedWorkShelf: View {
     var person: PickEntry?
     var onQuickPlay: ((UUID) -> Void)?
     var currentWorkID: UUID?
-    var showsSeriesNumbers = false
     @Environment(\.appLayout) private var adaptive
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -379,12 +378,8 @@ struct RelatedWorkShelf: View {
                                 }
                             }
                             .overlay(alignment: .topLeading) {
-                                if showsSeriesNumbers {
-                                    CoverBadge(title: isCurrent ? "\(index + 1) · 本作" : "\(index + 1)", leading: isCurrent)
-                                        .accessibilityLabel(isCurrent ? "系列第 \(index + 1) 部，本作" : "系列第 \(index + 1) 部")
-                                } else if isCurrent {
-                                    CoverBadge(title: "本作", leading: true)
-                                }
+                                CoverBadge(title: isCurrent ? "本作" : "\(index + 1)", leading: isCurrent)
+                                    .accessibilityLabel(isCurrent ? "本作" : "第 \(index + 1) 部")
                             }
                             .accessibilityElement(children: .combine)
                         } else if let onQuickPlay, let person {
