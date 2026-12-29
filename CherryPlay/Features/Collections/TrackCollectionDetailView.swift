@@ -32,7 +32,7 @@ struct TrackCollectionDetailView: View {
     @State private var confirmsRemove = false
     @State private var confirmsDelete = false
     @State private var message: String?
-    @State private var laterFeedback: String?
+    @State private var expandedTracks: Set<UUID> = []
     @State private var working = false
     @State private var operation: Task<Void, Never>?
     @Environment(PlaybackStore.self) private var player
@@ -127,6 +127,12 @@ struct TrackCollectionDetailView: View {
             if let item = editingItem, let track = item.track {
                 RosterPlaybackPanel(title: "音轨选项", maxWidth: 240, dismiss: { editingItem = nil }) {
                     VStack(spacing: adaptive.visual(4)) {
+                        if let workID = track.work?.id {
+                            CompactOptionRow(title: "前往作品", symbol: "square.stack") {
+                                editingItem = nil
+                                navigation.path.append(.work(workID))
+                            }
+                        }
                         CompactOptionRow(title: "编辑曲目要素", symbol: "pencil") {
                             editingItem = nil
                             editingTrack = track
@@ -135,17 +141,12 @@ struct TrackCollectionDetailView: View {
                             editingItem = nil
                             destinationTrack = track
                         }
-                        if let workID = track.work?.id {
-                            CompactOptionRow(title: "前往作品", symbol: "square.stack") {
-                                editingItem = nil
-                                navigation.path.append(.work(workID))
-                            }
-                        }
-                        CompactOptionRow(title: "移出当前音轨收藏夹", symbol: "trash") {
+                        CompactOptionRow(title: "移出", symbol: "minus.circle") {
                             editingItem = nil
                             removesItem = item
                             confirmsRemove = true
                         }
+                        .foregroundStyle(.red)
                     }
                 }
             }
@@ -158,13 +159,13 @@ struct TrackCollectionDetailView: View {
             }
         }
         .sheet(item: $destinationTrack) { track in
-            TrackDestinationPicker(track: track, addToLater: { enqueueLater(track) })
+            TrackDestinationPicker(track: track, addToLater: { performTrackAction(track, playNow: false) })
         }
         .sheet(item: $editingTrack) { track in
             TrackCollectionMetadataSheet(track: track)
         }
         .confirmationDialog("从当前音轨收藏夹移出这条音轨？", isPresented: $confirmsRemove, titleVisibility: .visible) {
-            Button("移出音轨", role: .destructive) {
+            Button("移出", role: .destructive) {
                 guard let item = removesItem else { return }
                 do { try CollectionStore.editTrackMembers(list, ids: list.orderedItems.filter { $0.id != item.id }.map(\.id), context: context) }
                 catch { message = "未能移出音轨。\n\(error.localizedDescription)" }
@@ -193,13 +194,7 @@ struct TrackCollectionDetailView: View {
             if trackTitles != titles { trackTitles = titles }
         }
         .onDisappear { operation?.cancel() }
-        .task(id: laterFeedback) {
-            guard laterFeedback != nil else { return }
-            do {
-                try await Task.sleep(for: .seconds(2))
-                laterFeedback = nil
-            } catch { }
-        }
+        .onChange(of: showContentElements) { expandedTracks.removeAll() }
     }
 
     private var memberContent: some View {
@@ -217,16 +212,14 @@ struct TrackCollectionDetailView: View {
                                        cover: list.coverWork.flatMap { covers[$0.id] })
                 CollectionPlaybackActions(play: { startPlayback(shuffled: false) },
                                           shuffle: { startPlayback(shuffled: true) })
-                    .disabled(working || page.items.isEmpty).padding(.top, adaptive.visual(AppLayout.rowSpacing))
+                    .disabled(page.items.isEmpty).allowsHitTesting(!working).padding(.top, adaptive.visual(AppLayout.rowSpacing))
                 CollectionMemberControls(count: "\(visibleItems.count) 轨", options: [.random, .duration, .workTitle, .title, .listened, .listOrder],
                                          sort: $memberSort, descending: $memberDescending,
                                          reshuffle: { randomSeed = .random(in: 0...UInt64.max) },
                                          adjustOrder: { panel = .members },
-                                         manageMembers: { panel = .members }, canManageMembers: !visibleItems.isEmpty, showContentElements: $showContentElements)
+                                         manageMembers: { panel = .members }, canManageMembers: !visibleItems.isEmpty,
+                                         moreSortOptions: [.imported, .released, .purchased], showContentElements: $showContentElements)
                     .padding(.top, AppLayout.controlsRowSpacing)
-                if let laterFeedback {
-                    Text(laterFeedback).font(.caption).foregroundStyle(theme.palette.accent)
-                }
                 if visibleItems.isEmpty {
                     ContentUnavailableView("音轨收藏夹还没有音轨", systemImage: "music.note.list",
                         description: Text("从右上角菜单添加音轨。"))
@@ -243,10 +236,13 @@ struct TrackCollectionDetailView: View {
                     trackRow(item, track: track, information: information[work.id])
                 }
             }
-            BrowsePager(page: $currentPage, count: page.count)
-                .padding(.bottom, adaptive.visual(24)).playbackContentPadding()
-                .listRowInsets(EdgeInsets(top: 0, leading: adaptive.pageInset, bottom: 0, trailing: adaptive.pageInset))
-                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+            // 单页时分页控件会隐藏，底部仍需为导航栏和迷你播放器留出空间。
+            VStack(spacing: 0) {
+                BrowsePager(page: $currentPage, count: page.count)
+            }
+            .padding(.bottom, adaptive.visual(24)).playbackContentPadding()
+            .listRowInsets(EdgeInsets(top: 0, leading: adaptive.pageInset, bottom: 0, trailing: adaptive.pageInset))
+            .listRowBackground(Color.clear).listRowSeparator(.hidden)
         }
         .listStyle(.plain).listRowSpacing(0).environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
@@ -255,25 +251,92 @@ struct TrackCollectionDetailView: View {
 
     private func trackRow(_ item: TrackCollectionItem, track: Track, information: LibraryWorkInfo?) -> some View {
         let elements = showContentElements ? contentElements[track.id] : nil
-        return CollectionMediaCard(cover: information?.cover, trackID: track.id, play: {
-            startPlayback(shuffled: false, startID: track.id)
-        }, growsWithContent: elements != nil || information?.actors.isEmpty == false) {
-            CollectionTrackLabel(track: track, showsArtwork: false, contentElements: elements, actors: information?.actors,
-                                 title: title(for: track), usesLargerTitle: true)
+        let queued = track.laterPosition != nil
+        let side = adaptive.visual(76)
+        let name = title(for: track)
+        return VStack(alignment: .leading, spacing: adaptive.visual(8)) {
+            HStack(spacing: adaptive.visual(12)) {
+                CollectionPlayButton(trackID: track.id, play: {
+                    performTrackAction(track, playNow: true)
+                }, expandsHitArea: true)
+                .frame(width: side, height: side)
+                .background {
+                    LocalArtwork(url: information?.cover)
+                        .frame(width: side, height: side)
+                        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12)))
+                        .accessibilityHidden(true)
+                }
+                .accessibilityValue(name)
+
+                CollectionTrackLabel(track: track, showsArtwork: false, actors: information?.actors,
+                                     title: name, usesLargerTitle: true)
+
+                VStack(spacing: 0) {
+                    Button {
+                        if !queued { performTrackAction(track, playNow: false) }
+                    } label: {
+                        trackActionIcon(queued ? "checkmark" : "text.badge.plus", active: queued)
+                    }
+                    .allowsHitTesting(!queued)
+                    .accessibilityAddTraits(queued ? .isSelected : [])
+                    .accessibilityLabel(queued ? "已加入播放队列" : "加入播放队列")
+                    .accessibilityValue(name)
+
+                    Button { editingItem = item } label: {
+                        trackActionIcon("ellipsis")
+                    }
+                    .accessibilityLabel("音轨选项")
+                    .accessibilityValue(name)
+                }
+                .buttonStyle(.plain)
+            }
+            if let elements {
+                let expanded = expandedTracks.contains(track.id)
+                Button {
+                    if expanded { expandedTracks.remove(track.id) }
+                    else { expandedTracks.insert(track.id) }
+                } label: {
+                    HStack(spacing: adaptive.visual(8)) {
+                        Text(elements)
+                            .font(.caption)
+                            .lineLimit(expanded ? nil : 1)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(theme.palette.secondaryText)
+                    .padding(.horizontal, adaptive.visual(12))
+                    .padding(.vertical, adaptive.visual(8))
+                    .frame(minHeight: AppLayout.interactionHeight)
+                    .background(theme.palette.accent.opacity(theme == .day ? 0.07 : 0.14),
+                                in: RoundedRectangle(cornerRadius: adaptive.visual(8)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(expanded ? "收起内容要素" : "展开内容要素")
+                .accessibilityValue(elements)
+            }
         }
-        .disabled(working)
-        .frame(maxWidth: 760).frame(maxWidth: .infinity)
-        .listRowInsets(EdgeInsets(top: adaptive.visual(AppLayout.listSpacing) / 2, leading: adaptive.pageInset,
-                                  bottom: adaptive.visual(AppLayout.listSpacing) / 2, trailing: adaptive.pageInset))
+        .allowsHitTesting(!working)
+        .padding(.horizontal, adaptive.visual(12))
+        .padding(.vertical, adaptive.visual(8))
+        .frame(maxWidth: 760)
+        .homeGlass(radius: adaptive.visual(22), showsFlowers: false)
+        .frame(maxWidth: .infinity)
+        .listRowInsets(EdgeInsets(top: adaptive.visual(6), leading: adaptive.pageInset,
+                                  bottom: adaptive.visual(6), trailing: adaptive.pageInset))
         .listRowBackground(Color.clear).listRowSeparator(.hidden)
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button { removesItem = item; confirmsRemove = true } label: {
-                Image(systemName: "trash").imageScale(.small).accessibilityLabel("移出当前列表")
-            }.tint(.red).disabled(working)
-            Button { editingItem = item } label: {
-                Image(systemName: "pencil").imageScale(.small).accessibilityLabel("编辑")
-            }.tint(theme.palette.accent).disabled(working)
-        }
+    }
+
+    private func trackActionIcon(_ symbol: String, active: Bool = false) -> some View {
+        Image(systemName: symbol)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(active ? theme.palette.accent : theme.palette.primaryText)
+            .frame(width: adaptive.visual(34), height: adaptive.visual(32))
+            .background(theme.palette.accent.opacity(active ? 0.2 : 0.1),
+                        in: RoundedRectangle(cornerRadius: adaptive.visual(10)))
+            .frame(width: AppLayout.interactionHeight, height: AppLayout.interactionHeight)
+            .contentShape(Rectangle())
     }
 
     private func loadContentElements(for tracks: [Track]) async {
@@ -310,6 +373,8 @@ struct TrackCollectionDetailView: View {
         case .random: return CollectionMemberSort.randomized(visibleItems, seed: randomSeed)
         case .listened:
             return CollectionMemberSort.orderedByLastListened(visibleItems, descending: memberDescending) { $0.track?.lastListenedAt }
+        case .imported, .released, .purchased:
+            return itemsOrderedByWorkDate
         case .workTitle, .title:
             let byWork = memberSort == .workTitle
             return visibleItems.map { item in
@@ -326,12 +391,34 @@ struct TrackCollectionDetailView: View {
                 let right = $1.track?.duration ?? 0
                 return left == right ? $0.position < $1.position : left > right
             }
-        case .listOrder, .imported, .added, .released, .purchased, .totalListening, .totalSpending: ranked = visibleItems
+        case .listOrder, .added, .totalListening, .totalSpending: ranked = visibleItems
         }
         return memberSort == .listOrder || memberDescending ? ranked : Array(ranked.reversed())
     }
 
-    private func startPlayback(shuffled: Bool, startID: UUID? = nil) {
+    private var itemsOrderedByWorkDate: [TrackCollectionItem] {
+        let groups = Dictionary(grouping: visibleItems) { $0.track?.work?.id }
+        let inListOrder = groups.values.sorted {
+            ($0.first?.position ?? 0) < ($1.first?.position ?? 0)
+        }
+        let ordered = CollectionMemberSort.orderedByLastListened(inListOrder, descending: memberDescending) { group in
+            guard let work = group.first?.track?.work else { return nil }
+            switch memberSort {
+            case .imported: return work.importedAt
+            case .released: return information[work.id]?.released
+            case .purchased: return information[work.id]?.purchased
+            default: return nil
+            }
+        }
+        return ordered.flatMap { group in
+            group.map { (item: $0, name: $0.track.map(title(for:)) ?? "") }.sorted {
+                let order = $0.name.localizedStandardCompare($1.name)
+                return order == .orderedSame ? $0.item.position < $1.item.position : order == .orderedAscending
+            }.map(\.item)
+        }
+    }
+
+    private func startPlayback(shuffled: Bool) {
         guard !working else { return }
         let tracks = orderedItems.compactMap(\.track)
         working = true
@@ -341,29 +428,31 @@ struct TrackCollectionDetailView: View {
                 var items = try await PlaybackQueueItem.items(for: tracks, context: context)
                 if shuffled { items.shuffle() }
                 guard !Task.isCancelled, !list.isDeleted else { return }
-                if !player.playCollection(list, items: items, startID: startID) { message = player.error }
+                if !player.playCollection(list, items: items) { message = player.error }
             } catch is CancellationError { }
             catch { message = "未能读取音轨收藏夹。\n\(error.localizedDescription)" }
         }
     }
 
-    private func enqueueLater(_ track: Track) {
+    private func performTrackAction(_ track: Track, playNow: Bool) {
+        guard !working else { return }
         working = true
         operation = Task { @MainActor in
             defer { working = false }
             do {
-                guard let item = try await PlaybackQueueItem.items(for: [track], context: context).first else { return }
-                if player.enqueueLater(item) {
-                    laterFeedback = "已加入待听 · 共 \(player.laterItems.count) 轨"
-                } else if player.laterItems.contains(where: { $0.id == item.id }) {
-                    laterFeedback = "已在稍后再听中"
-                } else if let error = player.error {
-                    message = error
-                } else {
-                    message = "这条音轨已隐藏，暂时不能加入稍后再听。"
+                let items = try await PlaybackQueueItem.items(for: [track], context: context)
+                try Task.checkCancellation()
+                guard !list.isDeleted, !track.isDeleted, let item = items.first else {
+                    message = "这条音轨暂时不可用。"
+                    return
+                }
+                if playNow {
+                    if !player.playSingleTrack(item) { message = player.error }
+                } else if track.laterPosition == nil, !player.enqueueLater(item) {
+                    message = player.error ?? "这条音轨暂时不能加入播放队列。"
                 }
             } catch is CancellationError { }
-            catch { message = "未能添加到稍后再听。\n\(error.localizedDescription)" }
+            catch { message = "未能读取音轨。\n\(error.localizedDescription)" }
         }
     }
 }
@@ -374,7 +463,6 @@ struct CollectionTrackLabel: View {
     let track: Track
     var cover: URL? = nil
     var showsArtwork = true
-    var contentElements: String? = nil
     var actors: String? = nil
     var title: String? = nil
     var usesLargerTitle = false
@@ -385,7 +473,7 @@ struct CollectionTrackLabel: View {
                 LocalArtwork(url: cover).frame(width: adaptive.visual(56), height: adaptive.visual(56))
                     .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12))).accessibilityLabel("音轨所属作品封面")
             }
-            VStack(alignment: .leading, spacing: adaptive.visual(6)) {
+            VStack(alignment: .leading, spacing: adaptive.visual(usesLargerTitle ? 8 : 6)) {
                 Text(title ?? track.displayTitle)
                     .font(.system(usesLargerTitle ? .subheadline : .caption, design: .serif).weight(.semibold))
                     .foregroundStyle(theme.palette.primaryText)
@@ -401,7 +489,6 @@ struct CollectionTrackLabel: View {
                         .font(.caption2).monospacedDigit().foregroundStyle(theme.palette.secondaryText)
                     ListeningProgressView(tracks: [track])
                 }
-                if let contentElements { TrackContentElementsLabel(text: contentElements) }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
     }

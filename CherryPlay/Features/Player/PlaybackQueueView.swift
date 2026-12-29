@@ -27,6 +27,10 @@ struct PlaybackQueueView: View {
     }
     @State private var showingHistory = false
     @State private var rowFrames: [UUID: CGRect] = [:]
+    @State private var currentHeaderFrame = CGRect.zero
+    @State private var pendingHeaderFrame = CGRect.zero
+    @State private var emptyQueueFrame = CGRect.zero
+    @State private var insertionIndex: Int?
     @State private var dragLocation: CGPoint?
     @State private var draggedRow: UUID?
     @State private var dragPreview: (content: AnyView, frame: CGRect, start: CGPoint)?
@@ -40,6 +44,10 @@ struct PlaybackQueueView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var currentCollapsed = false
     @State private var stagesClear = false
+    @ScaledMetric(relativeTo: .headline) private var sectionTitleSize: CGFloat = 18
+    @ScaledMetric(relativeTo: .subheadline) private var queueCapsuleHeight: CGFloat = 24
+
+    private var queueHeaderHeight: CGFloat { max(AppLayout.interactionHeight, queueCapsuleHeight) }
 
     private var ink: PlayerColors {
         PlayerColors(theme: theme, inPlayer: closePage != nil, coverColors: coverColors, usesCoverColors: usesCoverColors)
@@ -51,6 +59,7 @@ struct PlaybackQueueView: View {
 
     var body: some View {
         let request = workRequest
+        let current = stagesClear ? [] : player.currentQueueItems
         let waiting = stagesClear ? [] : player.pendingItems
         let covers = player.pendingArtwork
         LibraryNavigationStack {
@@ -58,32 +67,59 @@ struct PlaybackQueueView: View {
                 Section {
                     if !currentCollapsed {
                         if let request, !stagesClear { workCard(request) }
-                        if !stagesClear { queueRows(player.currentQueueItems) }
-                        if stagesClear || player.currentQueueItems.isEmpty {
+                        if !stagesClear { queueRows(current, pendingIDs: waiting.map(\.id)) }
+                        if current.isEmpty {
                             Text(stagesClear ? "离开队列后清空，可先撤回" : "当前没有排队音轨")
                                 .font(.subheadline).foregroundStyle(ink.secondaryText)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { emptyQueueFrame = $0 }
+                                .onDisappear { emptyQueueFrame = .zero }
+                                .background {
+                                    if insertionIndex == 0, let dragLocation, emptyQueueFrame.contains(dragLocation) {
+                                        dropHighlight
+                                    }
+                                }
                                 .listRowBackground(Color.clear).listRowSeparator(.hidden)
                         }
                     }
                 } header: {
                     ViewThatFits(in: .horizontal) {
-                        HStack {
+                        HStack(spacing: layout.visual(8)) {
                             currentSectionButton
-                            Spacer(minLength: layout.visual(8))
-                            queueOptions
+                            if !currentCollapsed {
+                                Spacer(minLength: 0)
+                                queueOptions(current)
+                            }
                         }
                         VStack(alignment: .leading, spacing: layout.visual(4)) {
                             currentSectionButton
-                            queueOptions.frame(maxWidth: .infinity, alignment: .trailing)
+                            if !currentCollapsed {
+                                queueOptions(current).frame(maxWidth: .infinity, alignment: .trailing)
+                            }
                         }
                     }
+                    .frame(maxWidth: .infinity, minHeight: queueHeaderHeight, alignment: .leading)
                     .foregroundStyle(ink.secondaryText)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { currentHeaderFrame = $0 }
+                    .background {
+                        if insertionIndex == current.count, let dragLocation, currentHeaderFrame.contains(dragLocation) {
+                            dropHighlight
+                        }
+                    }
                 }
-                if !waiting.isEmpty {
+                if !waiting.isEmpty || current.contains(where: { $0.id == draggedRow && $0.id != player.currentTrack?.id }) {
                     Section {
-                        pendingRows(waiting, covers: covers)
+                        pendingRows(waiting, covers: covers, currentIDs: current.map(\.id))
                     } header: {
                         sectionTitle("接下来播放")
+                            .frame(maxWidth: .infinity, minHeight: queueHeaderHeight, alignment: .leading)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pendingHeaderFrame = $0 }
+                            .onDisappear { pendingHeaderFrame = .zero }
+                            .background {
+                                if insertionIndex != nil, let dragLocation, pendingHeaderFrame.contains(dragLocation) {
+                                    dropHighlight
+                                }
+                            }
                     }
                 }
             }
@@ -196,7 +232,7 @@ struct PlaybackQueueView: View {
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
-            .font(.headline)
+            .font(.system(size: sectionTitleSize, weight: .semibold))
             .foregroundStyle(ink.nightCover ? Color.white : (ink.coverToolbarInk ?? ink.secondaryText))
             .textCase(nil)
     }
@@ -213,7 +249,7 @@ struct PlaybackQueueView: View {
         .accessibilityValue(currentCollapsed ? "已折叠" : "已展开")
     }
 
-    private func queueRows(_ rows: [PlaybackQueueItem]) -> some View {
+    private func queueRows(_ rows: [PlaybackQueueItem], pendingIDs: [UUID]) -> some View {
         let ids = rows.map(\.id)
         return ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
             let current = item.id == player.currentTrack?.id
@@ -223,7 +259,13 @@ struct PlaybackQueueView: View {
                 if player.currentTrack?.id == item.id { player.togglePlayback() }
                 else { _ = player.playQueueItem(id: item.id) }
             }
-            draggableRow(id: item.id, ids: ids, divider: item.id != ids.last, current: current, move: { reordered in
+            draggableRow(id: item.id, ids: ids, divider: item.id != ids.last, current: current,
+                         insertion: current ? nil : { point in
+                pendingHeaderFrame.contains(point) ? pendingIDs.count : rowInsertion(at: point, ids: pendingIDs)
+            }, transfer: { index in
+                guard player.currentQueueItems.map(\.id) == ids else { return }
+                player.moveCurrentTrackToPending(id: item.id, at: index, expectedIDs: pendingIDs)
+            }, move: { reordered in
                 guard player.currentQueueItems.map(\.id) == ids else { return }
                 updateCurrentQueue(reordered)
             }) {
@@ -233,14 +275,23 @@ struct PlaybackQueueView: View {
         }
     }
 
-    private func pendingRows(_ rows: [PendingPlaybackItem], covers: [UUID: URL]) -> some View {
+    private func pendingRows(_ rows: [PendingPlaybackItem], covers: [UUID: URL], currentIDs: [UUID]) -> some View {
         let ids = rows.map(\.id)
         let tags = showsTrackContentElements ? Dictionary(player.laterItems.map { ($0.id, $0.tags) },
                                                            uniquingKeysWith: { first, _ in first }) : [:]
         return ForEach(rows) { item in
             let remove = { player.removePending(item) }
             let play = { player.playPending(item) }
-            draggableRow(id: item.id, ids: ids, divider: item.id != ids.last, move: { reordered in
+            draggableRow(id: item.id, ids: ids, divider: item.id != ids.last,
+                         insertion: item.kind == .track && item.id != player.currentTrack?.id ? { point in
+                currentInsertion(at: point, ids: currentIDs)
+            } : nil, transfer: { index in
+                guard player.pendingItems.map(\.id) == ids else { return }
+                if player.movePendingTrack(id: item.id, intoCurrentAt: index, expectedIDs: currentIDs) {
+                    currentCollapsed = false
+                }
+            },
+                         move: { reordered in
                 player.reorderPending(expectedIDs: ids, orderedIDs: reordered)
             }) {
                 queueRow(title: item.title, subtitle: item.kind == .work ? "整部作品" : "单条音轨",
@@ -268,7 +319,28 @@ struct PlaybackQueueView: View {
         .accessibilityHidden(true)
     }
 
+    private var dropHighlight: some View {
+        RoundedRectangle(cornerRadius: 8).fill(ink.accent.opacity(0.17)).allowsHitTesting(false)
+    }
+
+    private func currentInsertion(at point: CGPoint, ids: [UUID]) -> Int? {
+        if currentHeaderFrame.contains(point) { return ids.count }
+        guard !currentCollapsed else { return nil }
+        if ids.isEmpty { return emptyQueueFrame.contains(point) ? 0 : nil }
+        return rowInsertion(at: point, ids: ids)
+    }
+
+    private func rowInsertion(at point: CGPoint, ids: [UUID]) -> Int? {
+        for (index, id) in ids.enumerated() {
+            guard let frame = rowFrames[id], frame.contains(point) else { continue }
+            return point.y < frame.midY ? index : index + 1
+        }
+        return nil
+    }
+
     private func draggableRow<Row: View>(id: UUID, ids: [UUID], divider: Bool, current: Bool = false,
+                                           insertion: ((CGPoint) -> Int?)? = nil,
+                                           transfer: ((Int) -> Void)? = nil,
                                            move: @escaping ([UUID]) -> Void,
                                            content: () -> Row) -> some View {
         let row = content()
@@ -280,6 +352,11 @@ struct PlaybackQueueView: View {
                         dragLocation = nil
                         draggedRow = nil
                         dragPreview = nil
+                        insertionIndex = nil
+                        if let location, let index = insertion?(location) {
+                            transfer?(index)
+                            return
+                        }
                         guard let location, let target = targetRow(at: location, among: ids),
                               let from = ids.firstIndex(of: id), let to = ids.firstIndex(of: target),
                               from != to else { return }
@@ -293,6 +370,7 @@ struct PlaybackQueueView: View {
                             dragPreview = (AnyView(row), frame, location)
                         }
                         dragLocation = location
+                        insertionIndex = insertion?(location)
                     }
                 }, allowsRightSwipe: false, allowsLeftSwipe: false)
                 .padding(.trailing, playButtonWidth)
@@ -306,9 +384,10 @@ struct PlaybackQueueView: View {
             }
             .onDisappear { rowFrames[id] = nil }
             .background {
-                if let dragLocation, let draggedRow, ids.contains(draggedRow),
-                   draggedRow != id, targetRow(at: dragLocation, among: ids) == id {
-                    RoundedRectangle(cornerRadius: 8).fill(ink.accent.opacity(0.17))
+                if let dragLocation, let draggedRow, draggedRow != id,
+                   (ids.contains(draggedRow) && targetRow(at: dragLocation, among: ids) == id)
+                    || (insertionIndex != nil && rowFrames[id]?.contains(dragLocation) == true) {
+                    dropHighlight
                 }
             }
             .opacity(draggedRow == id ? 0.2 : 1)
@@ -339,7 +418,7 @@ struct PlaybackQueueView: View {
         .accessibilityIdentifier("playback.queue.work")
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 4, leading: inset, bottom: 8, trailing: inset))
+        .listRowInsets(EdgeInsets(top: 2, leading: inset, bottom: 10, trailing: inset))
     }
 
     private var workCardColors: [Color] {
@@ -380,8 +459,17 @@ struct PlaybackQueueView: View {
         return ("顺序播放", "arrow.down")
     }
 
-    private var queueOptions: some View {
-        HStack(spacing: layout.visual(10)) {
+    private func queueOptions(_ items: [PlaybackQueueItem]) -> some View {
+        let durations = items.compactMap(\.track.duration).filter { $0.isFinite && $0 >= 0 }
+        let duration = durations.count == items.count ? WorkPresentation.timeLabel(durations.reduce(0, +)) : "—"
+        return HStack(spacing: layout.visual(10)) {
+            queueOptionLabel {
+                Text("\(items.count) 轨 · \(duration)")
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
             Button { showsTrackContentElements.toggle() } label: {
                 queueOptionLabel(selected: showsTrackContentElements) {
                     Image(systemName: showsTrackContentElements ? "text.bubble.fill" : "text.bubble")
@@ -400,10 +488,11 @@ struct PlaybackQueueView: View {
             .font(.subheadline)
             .foregroundStyle(ink.accent)
             .frame(minWidth: layout.visual(22))
+            .frame(height: queueCapsuleHeight)
             .padding(.horizontal, layout.visual(10))
-            .padding(.vertical, 8)
             .background(surface.opacity(selected ? 0.18 : 0.08), in: Capsule())
-            .contentShape(Capsule())
+            .frame(minHeight: queueHeaderHeight)
+            .contentShape(Rectangle())
     }
 
     private var playbackModeButton: some View {
@@ -438,7 +527,7 @@ struct PlaybackQueueView: View {
                 queueDragHandle
                     .frame(width: dragHandleWidth)
                 HStack(spacing: columnSpacing) {
-                    LocalArtwork(url: cover)
+                    LocalArtwork(url: cover, reusesCachedFirstFrame: true)
                         .frame(width: coverSize, height: coverSize)
                         .clipShape(RoundedRectangle(cornerRadius: layout.visual(8)))
                         .accessibilityHidden(true)

@@ -230,7 +230,7 @@ nonisolated enum CollectionMemberSort: String, Identifiable {
         case .listOrder: "自定义顺序"
         case .title: "音轨名称"
         case .workTitle: "作品名称"
-        case .imported: "导入时间"
+        case .imported: "最近导入"
         case .added: "最近添加"
         case .duration: "时长"
         case .listened: "最近收听"
@@ -245,7 +245,6 @@ nonisolated enum CollectionMemberSort: String, Identifiable {
     var rosterTitle: String {
         switch self {
         case .title: "作品名"
-        case .imported: "最近导入"
         default: title
         }
     }

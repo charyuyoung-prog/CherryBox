@@ -94,6 +94,14 @@ nonisolated final class DecodedArtworkThumbnail: @unchecked Sendable {
         return cache.object(forKey: request.cacheKey)
     }
 
+    /// 同尺寸的列表行重建时，首帧复用已经解码的封面。
+    static func cachedOriginal(url: URL, pixels: Int, version: ArtworkContentVersion) -> DecodedArtworkThumbnail? {
+        let file = url.standardizedFileURL
+        return recentRequests.last {
+            $0.url == file && $0.version == version && $0.maximumPixels == pixels && $0.crop == nil
+        }.flatMap(cached)
+    }
+
     /// 尺寸变化时首帧可显示同一文件版本／同一裁剪的已有图，后台仍加载目标清晰度。
     static func displayed(_ request: ArtworkThumbnailRequest) -> DecodedArtworkThumbnail? {
         if let hit = cached(request) { return hit }

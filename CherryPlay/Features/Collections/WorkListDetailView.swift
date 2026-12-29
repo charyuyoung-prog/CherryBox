@@ -6,21 +6,6 @@ private enum WorkListPanel: String, Identifiable {
     var id: Self { self }
 }
 
-private struct WorkPlaylistSelection: Identifiable {
-    let id: UUID
-    let tracks: [Track]
-
-    init(work: Work) {
-        id = work.id
-        let online = work.usesOpenList
-        let excluded = WorkAudioManagementStore.excludedPaths(for: work, online: online)
-        tracks = WorkVisibility.visibleTracks(work.sourceTracks).filter { !excluded.contains($0.relativePath) }
-            .sorted {
-                ($0.defaultOrder, $0.relativePath, $0.id.uuidString) < ($1.defaultOrder, $1.relativePath, $1.id.uuidString)
-            }
-    }
-}
-
 struct WorkListDetailView: View {
     @Environment(\.appLayout) private var adaptive
     let list: WorkList
@@ -42,7 +27,6 @@ struct WorkListDetailView: View {
     @State private var editingItem: WorkListItem?
     @State private var reviewing: WorkListItem?
     @State private var addingWorkToList: Work?
-    @State private var addingWorkTracks: WorkPlaylistSelection?
     @State private var removesItem: WorkListItem?
     @State private var confirmsRemove = false
     @Environment(PlaybackStore.self) private var player
@@ -79,10 +63,6 @@ struct WorkListDetailView: View {
                         CompactOptionRow(title: "添加到收藏夹", symbol: "folder.badge.plus") {
                             editingItem = nil
                             addingWorkToList = work
-                        }
-                        CompactOptionRow(title: "添加到音轨收藏夹", symbol: "music.note.list") {
-                            editingItem = nil
-                            addingWorkTracks = WorkPlaylistSelection(work: work)
                         }
                     }
                 }
@@ -133,9 +113,6 @@ struct WorkListDetailView: View {
         .sheet(item: $reviewing) { item in
             WorkListReviewEditor(item: item)
                 .presentationDetents([.medium, .large])
-        }
-        .sheet(item: $addingWorkTracks) { selection in
-            TrackDestinationPicker(tracks: selection.tracks)
         }
         .sheet(item: $addingWorkToList) { work in
             WorkAddToListSheet(work: work, excludingListID: list.id)

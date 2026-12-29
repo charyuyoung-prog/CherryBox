@@ -9,6 +9,7 @@ struct LocalArtwork: View {
     var hidesPlaceholderWhileLoading = false
     var fallbackURLs: [URL] = []
     var onArtworkResolved: (() -> Void)? = nil
+    var reusesCachedFirstFrame = false
     @Environment(\.displayScale) private var displayScale
     @Environment(\.appTheme) private var theme
     @State private var thumbnail: DecodedArtworkThumbnail?
@@ -28,9 +29,13 @@ struct LocalArtwork: View {
                               fallbackVersions: fallbackURLs.map { MediaContentChanges.shared.artworkVersion(for: $0) }, pixels: ArtworkThumbnailRequest.pixels(for: geometry.size, scale: displayScale, maximum: maximumPixels),
                               version: url.map { MediaContentChanges.shared.artworkVersion(for: $0) } ?? ArtworkContentVersion())
             // 请求会解析符号链接；显示身份必须比较原始输入，不能拿规范路径与原始URL比较。
-            let displayed = loadedInput.flatMap { previous in
+            let loaded = loadedInput.flatMap { previous in
                 previous.url == input.url && previous.version == input.version
                     && previous.fallbackURLs == input.fallbackURLs && previous.fallbackVersions == input.fallbackVersions ? thumbnail : nil
+            }
+            let displayed = loaded ?? input.url.flatMap { url in
+                guard reusesCachedFirstFrame, let pixels = input.pixels else { return nil }
+                return ArtworkThumbnailCache.cachedOriginal(url: url, pixels: pixels, version: input.version)
             }
             ZStack {
                 if placement == nil { theme.palette.surface }

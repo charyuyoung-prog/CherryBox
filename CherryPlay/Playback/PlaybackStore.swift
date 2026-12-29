@@ -680,9 +680,15 @@ final class PlaybackStore: NSObject {
             try Task.checkCancellation()
             let existing = Dictionary(laterQueue.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             var placeholders: [UUID: PlaybackQueueItem] = [:]
+            var archivedCovers: [UUID: URL?] = [:]
             laterQueue = try LaterListeningStore.tracks(in: context).compactMap { track in
                 guard !track.isDeleted, let work = track.work, !work.isDeleted else { return nil }
-                let fallback = laterFallback(for: track)
+                // 同一作品只解码一次小引用，不在启动时扫描媒体目录。
+                if archivedCovers[work.id] == nil {
+                    let reference = WorkSummaryArchive.read(work.overviewArchive)?.coverImage
+                    archivedCovers.updateValue(reference.flatMap { try? $0.url() }, forKey: work.id)
+                }
+                let fallback = laterFallback(for: track, cover: archivedCovers[work.id] ?? nil)
                 if let item = existing[track.id] {
                     // 上次恢复可能中途取消；仍为文件名占位的项目继续补齐资料。
                     if sameDetails(item, fallback) { placeholders[track.id] = item }
@@ -702,11 +708,11 @@ final class PlaybackStore: NSObject {
         }
     }
 
-    private func laterFallback(for track: Track) -> PlaybackQueueItem {
+    private func laterFallback(for track: Track, cover: URL?) -> PlaybackQueueItem {
         let path = track.relativePath as NSString
         let folder = path.deletingLastPathComponent
         return PlaybackQueueItem(track: track, title: (path.lastPathComponent as NSString).deletingPathExtension,
-            groupTitle: folder.isEmpty ? "音轨" : folder, cover: nil, subtitle: nil)
+            groupTitle: folder.isEmpty ? "音轨" : folder, cover: cover, subtitle: nil)
     }
 
     private func sameDetails(_ first: PlaybackQueueItem, _ second: PlaybackQueueItem) -> Bool {
@@ -745,7 +751,7 @@ final class PlaybackStore: NSObject {
             laterQueue = try LaterListeningStore.tracks(in: context).compactMap { track in
                 guard !track.isDeleted, let work = track.work, !work.isDeleted else { return nil }
                 if let item = details[track.id] { return item }
-                return laterFallback(for: track)
+                return placeholders[track.id] ?? laterFallback(for: track, cover: nil)
             }
             // 原位补齐占位项的展示，不重排用户刚编辑的队列，也不恢复已取消的待听。
             queue = queue.compactMap { item in
@@ -799,21 +805,69 @@ final class PlaybackStore: NSObject {
         return true
     }
 
-    /// 手动取消待听；保存成功后才更新界面，不删除原音轨，也不打断当前播放。
-    @discardableResult func removeLater(id: UUID) -> Bool {
-        guard let item = laterQueue.first(where: { $0.id == id }) else { return false }
+    private func clearLaterMarker(_ item: PlaybackQueueItem) -> Bool {
         do { try LaterListeningStore.remove(item.track) }
         catch {
             self.error = "未能移出稍后再听，请重试。\n\(error.localizedDescription)"
             return false
         }
-        laterQueue.removeAll { $0.id == id }
+        laterQueue.removeAll { $0.id == item.id }
         savePending(orderedPending)
+        return true
+    }
+
+    func moveCurrentTrackToPending(id: UUID, at index: Int, expectedIDs: [UUID]) {
+        var pending = pendingItems.map(\.id)
+        guard id != currentTrack?.id, pending == expectedIDs, !pending.contains(id),
+              (0...pending.count).contains(index),
+              let item = currentQueueItems.first(where: { $0.id == id }) else { return }
+        let next = currentQueueItems.drop(while: { $0.id != id }).dropFirst().first?.id
+        guard enqueueLater(item) else { return }
+        if detachedNextID == id { detachedNextID = next }
+        pending.insert(id, at: index)
+        reorderPending(expectedIDs: expectedIDs + [id], orderedIDs: pending)
+        updateNowPlaying()
+    }
+
+    /// 从待播区移入当前快照，保留当前播放进度和其他待播项的顺序。
+    @discardableResult func movePendingTrack(id: UUID, intoCurrentAt index: Int, expectedIDs: [UUID]) -> Bool {
+        var current = currentQueueItems
+        guard id != currentTrack?.id, !expectedIDs.contains(id),
+              current.map(\.id) == expectedIDs, (0...current.count).contains(index),
+              let item = laterItems.first(where: { $0.id == id }) else { return false }
+        current.insert(item, at: index)
+        let visible = Set(current.map(\.id))
+        let trailing = queue.filter { !visible.contains($0.id) }
+        guard clearLaterMarker(item) else { return false }
+        sourceQueueIDs.insert(id)
+        excludedQueueIDs.remove(id)
+        queue = current + trailing
+        updateNowPlaying()
+        return true
+    }
+
+    /// 手动取消待听；保存成功后才更新界面，不删除原音轨，也不打断当前播放。
+    @discardableResult func removeLater(id: UUID) -> Bool {
+        guard let item = laterQueue.first(where: { $0.id == id }), clearLaterMarker(item) else { return false }
         if !sourceQueueIDs.contains(id), currentTrack?.id != id {
             queue.removeAll { $0.id == id }
         }
         updateNowPlaying()
         return true
+    }
+
+    /// 单点音轨立即播放，插在原播放位置之后，保留其余音轨的顺序。
+    func playSingleTrack(_ item: PlaybackQueueItem) -> Bool {
+        if item.id == currentTrack?.id, queue.contains(where: { $0.id == item.id }) {
+            return playQueueItem(id: item.id)
+        }
+        var items = currentQueueItems.filter { $0.id != item.id }
+        let index = items.firstIndex { $0.id == currentTrack?.id }.map { $0 + 1 }
+            ?? items.firstIndex { $0.id == detachedNextID }
+            ?? 0
+        items.insert(item, at: index)
+        return play(track: item.track, cover: item.cover, subtitle: item.subtitle,
+                    queue: items, queueName: items.count > 1 ? queueTitle : nil)
     }
 
     @discardableResult func playCollection(_ list: TrackCollection, items: [PlaybackQueueItem], startID: UUID? = nil) -> Bool {
