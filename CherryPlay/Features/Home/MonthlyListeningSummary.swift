@@ -15,7 +15,6 @@ struct MonthlyListeningSummary: View {
     private var kind: Kind? { initialKind ?? selectedKind }
     @State private var purchase: PurchaseReport?
     @AppStorage(ReviewExclusions.purchaseKey) private var purchaseExclusions = ""
-    @AppStorage(ReviewExclusions.firstPurchaseDateKey) private var firstPurchaseDate = ""
     @AppStorage(PurchaseUnit.storageKey) private var purchaseUnitCode = "pt"
 
     var isAnnual = false
@@ -28,9 +27,10 @@ struct MonthlyListeningSummary: View {
     @AppStorage(ReviewExclusions.listeningKey) private var exclusions = ""
     @AppStorage(ListeningThresholds.workMinutesKey) private var workListeningMinutes = ListeningThresholds.defaultWorkMinutes
     @Environment(\.modelContext) private var modelContext
-    @State private var posterWidth: CGFloat = 390
-    @State private var posterHeight: CGFloat = 740
-    @Environment(\.dynamicTypeSize) private var typeSize
+    // 消费和收听的月报、年报都以 iPhone 16 Pro Max 标准竖屏为基准，长页只增加高度。
+    private static let reportCanvas = CGSize(width: 440, height: 956)
+    private static let reportScale: CGFloat = 3
+
     @AppStorage(WorkSalesIdentityStore.titlePreferenceKey) private var showWorkCodes = false
     @AppStorage(WorkNamePrivacy.key) private var hideWorkNames = false
     @AppStorage(ArtworkPrivacy.key) private var hideArtwork = false
@@ -99,9 +99,6 @@ struct MonthlyListeningSummary: View {
     private struct AnnualPurchaseHighlights {
         let dayCount: Int
         let daily: [String: PurchaseDaySummary]
-        let firstPurchase: Date?
-        let daysSinceFirstPurchase: Int?
-        let lifetimePurchaseDays: Int
         let voiceCount: Int
         let firstVoice: String?
         let circleCount: Int
@@ -110,6 +107,7 @@ struct MonthlyListeningSummary: View {
         let voiceCovers: [RankedItem]
         let monthlyVoices: [String: RankedItem]
         let peakMonth: (month: Int, amount: Decimal)?
+        let peakSpendingDay: (date: Date, amount: Decimal)?
         let peakDay: (date: Date, count: Int)?
         let lowestPrice: (price: Decimal, count: Int)?
         let highestPrice: (price: Decimal, count: Int)?
@@ -305,10 +303,9 @@ struct MonthlyListeningSummary: View {
                 if let month = selectedMonth, isReady {
                     GeometryReader { viewport in
                         let width = min(viewport.size.width, 540)
-                        let height = viewport.size.height
                         TabView(selection: $page) {
                             ForEach(pages, id: \.self) { item in
-                                reportPage(item, date: month, exporting: false, height: height)
+                                reportPreview(item, date: month, width: width)
                                     .frame(width: width)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                                     .clipped()
@@ -323,12 +320,6 @@ struct MonthlyListeningSummary: View {
                                 .frame(width: width)
                                 .padding(.top, 17)
                                 .allowsHitTesting(false)
-                        }
-                        .onChange(of: CGSize(width: width, height: height), initial: true) { _, size in
-                            if size.width > 0 && size.height > 0 {
-                                posterWidth = size.width
-                                posterHeight = size.height
-                            }
                         }
                     }
                     .ignoresSafeArea(.container, edges: .bottom)
@@ -444,7 +435,7 @@ struct MonthlyListeningSummary: View {
         }
     }
 
-    private func poster(_ date: Date, exporting: Bool, minimumHeight: CGFloat = 0) -> some View {
+    private func poster(_ date: Date, exporting: Bool) -> some View {
         let summary = prepared?.date == date ? prepared : nil
         let selectedSummary = summary?.month
         let month = selectedSummary.flatMap { $0.daily.isEmpty ? nil : $0 }
@@ -510,7 +501,7 @@ struct MonthlyListeningSummary: View {
             }
         }
         .foregroundStyle(theme.palette.primaryText)
-        .padding(.horizontal, exporting ? 20 : adaptive.pageInset).padding(.top, exporting ? 24 : adaptive.visual(24))
+        .padding(.horizontal, 20).padding(.top, 24)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .fixedSize(horizontal: false, vertical: true)
         return modules.frame(maxHeight: .infinity, alignment: .topLeading)
@@ -580,21 +571,46 @@ struct MonthlyListeningSummary: View {
         .accessibilityHidden(true)
     }
 
-    @ViewBuilder private func reportPage(_ item: Page, date: Date, exporting: Bool, height: CGFloat) -> some View {
+    /// 缩放后按实际可见高度滚动，避免窄屏底部留下未缩放的空白。
+    private struct ReportPreviewLayout: Layout {
+        let ratio: CGFloat
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            guard let page = subviews.first else { return .zero }
+            let size = page.sizeThatFits(.unspecified)
+            return CGSize(width: size.width * ratio, height: size.height * ratio)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: .unspecified)
+        }
+    }
+
+    private func reportPreview(_ item: Page, date: Date, width: CGFloat) -> some View {
+        ScrollView {
+            scaledReport(reportContent(item, date: date, exporting: false), width: width)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func scaledReport(_ content: some View, width: CGFloat) -> some View {
+        let ratio = width / Self.reportCanvas.width
+        return ReportPreviewLayout(ratio: ratio) {
+            content
+                .padding(.bottom, 28)
+                .frame(width: Self.reportCanvas.width)
+                .fixedSize(horizontal: false, vertical: true)
+                .scaleEffect(ratio, anchor: .topLeading)
+        }
+        .environment(\.appLayout, .reference)
+        .dynamicTypeSize(.large)
+    }
+
+    @ViewBuilder private func reportContent(_ item: Page, date: Date, exporting: Bool) -> some View {
         if isAnnual {
-            if exporting {
-                annualReportPage(item, date: date, exporting: true)
-            } else {
-                ScrollView {
-                    annualReportPage(item, date: date, exporting: false)
-                        .padding(.bottom, 28)
-                }
-                .scrollIndicators(.hidden)
-            }
+            annualReportPage(item, date: date, exporting: exporting)
         } else {
-            monthlyPage(item, date: date, exporting: exporting, height: height)
-                .frame(height: height, alignment: .topLeading)
-                .clipped()
+            monthlyPage(item, date: date, exporting: exporting)
         }
     }
 
@@ -611,7 +627,7 @@ struct MonthlyListeningSummary: View {
             } else if let purchase, item == .purchaseListening {
                 annualPurchaseListeningPoster(purchase, exporting: exporting)
             } else {
-                monthlyPage(item, date: date, exporting: exporting, height: 0)
+                monthlyPage(item, date: date, exporting: exporting)
             }
         } else if item == .yearCalendar, let prepared {
             annualListeningCalendar(prepared, exporting: exporting)
@@ -620,29 +636,21 @@ struct MonthlyListeningSummary: View {
         }
     }
 
-    private func monthlyPage(_ item: Page, date: Date, exporting: Bool, height: CGFloat) -> some View {
+    private func monthlyPage(_ item: Page, date: Date, exporting: Bool) -> some View {
         Group {
             switch item {
             case .overview:
                 if let purchase, kind == .purchase {
-                    purchasePoster(purchase, exporting: exporting, height: height)
+                    purchasePoster(purchase, exporting: exporting)
                 } else {
-                    if exporting {
-                        poster(date, exporting: true, minimumHeight: height)
-                    } else {
-                        ScrollView {
-                            poster(date, exporting: false, minimumHeight: height)
-                                .padding(.bottom, 12)
-                        }
-                        .scrollIndicators(.hidden)
-                    }
+                    poster(date, exporting: exporting)
                 }
             case .works, .voices, .circles, .characters:
-                rankingPoster(item, date: date, exporting: exporting, height: height)
+                rankingPoster(item, date: date, exporting: exporting)
             case .yearCalendar, .purchaseVoiceSeasons, .workSeasons, .voiceSeasons, .premium:
                 EmptyView()
             case .deals, .purchaseListening:
-                if let purchase { purchaseWorksPoster(item, report: purchase, exporting: exporting, height: height) }
+                if let purchase { purchaseWorksPoster(item, report: purchase, exporting: exporting) }
             case .budget:
                 if let purchase {
                     coverGalleryPoster("\(periodPrefix)鸡蛋", subtitle: "\(purchase.budgetCount) 部 · <500 \(purchase.unit.code)",
@@ -650,13 +658,7 @@ struct MonthlyListeningSummary: View {
                                        emptyText: "\(periodPrefix)没有符合条件的作品", exporting: exporting)
                 }
             case .unheard:
-                if exporting {
-                    listeningPicksPoster(date: date, exporting: true)
-                } else {
-                    ScrollView {
-                        listeningPicksPoster(date: date, exporting: false)
-                    }
-                }
+                listeningPicksPoster(date: date, exporting: exporting)
             }
         }
     }
@@ -671,7 +673,7 @@ struct MonthlyListeningSummary: View {
         .accessibilityLabel("第 \((pages.firstIndex(of: item) ?? 0) + 1) 页，共 \(pages.count) 页")
     }
 
-    private func rankingPoster(_ item: Page, date: Date, exporting: Bool, height: CGFloat) -> some View {
+    private func rankingPoster(_ item: Page, date: Date, exporting: Bool) -> some View {
         let entries: [RankedItem]
         let title: String
         let missing: String
@@ -773,7 +775,7 @@ struct MonthlyListeningSummary: View {
         }
         .foregroundStyle(theme.palette.primaryText)
         .padding(.horizontal, 20).padding(.vertical, 24)
-        .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private func rankingDateTitle(_ date: Date, item: Page) -> String {
@@ -1476,7 +1478,7 @@ struct MonthlyListeningSummary: View {
             .padding(.top, 8)
         }
         .foregroundStyle(theme == .day ? palette.primaryText : purchaseSecondaryText)
-        .padding(.horizontal, exporting ? 20 : adaptive.pageInset).padding(.top, exporting ? 24 : adaptive.visual(24))
+        .padding(.horizontal, 20).padding(.top, 24)
     }
 
     private func annualPurchaseSectionHeading(_ title: String) -> some View {
@@ -1490,21 +1492,19 @@ struct MonthlyListeningSummary: View {
     private func annualCollectionCalendar(
         _ report: PurchaseReport, highlights: AnnualPurchaseHighlights, exporting: Bool
     ) -> some View {
-        let override = ListeningHistory.date(firstPurchaseDate)
-        let date = override ?? highlights.firstPurchase
-        let elapsed = override.map { max(0, calendar.dateComponents([.day], from: $0, to: calendar.startOfDay(for: Date())).day ?? 0) }
-            ?? highlights.daysSinceFirstPurchase
-        let firstDate = date.map {
-            let parts = calendar.dateComponents([.year, .month, .day], from: $0)
-            return "\(parts.year ?? 0)年\(parts.month ?? 0)月\(parts.day ?? 0)日"
-        }
+        let peak = highlights.peakSpendingDay
+        let label = (peak?.date ?? highlights.peakDay?.date).map { date in
+            let month = calendar.component(.month, from: date)
+            let day = calendar.component(.day, from: date)
+            return "\(month)月\(day)日最为心动"
+        } ?? "暂无购入记录"
+        let value = peak.map { purchaseNumber($0.amount) } ?? highlights.peakDay?.count.formatted() ?? "0"
         return annualActivityCalendar(report.date, activeDays: Set(highlights.daily.keys),
-                                      activity: "收藏", title: "消费日历", exporting: exporting) {
-            annualSummaryMetric(firstDate.map { "\($0)入坑" } ?? "暂无购买日期",
-                                 value: elapsed?.formatted(),
-                                 unit: "天", icon: "camera.macro", color: .rose, labelScale: 0.62)
-            annualSummaryMetric("累计购买天数", value: highlights.lifetimePurchaseDays.formatted(),
-                                 unit: "天", icon: "music.note", color: theme == .day ? .leaf : .lilac)
+                                      activity: "购买", title: "消费日历", exporting: exporting) {
+            annualSummaryMetric("都在买买买", value: highlights.dayCount.formatted(),
+                                 unit: "天", icon: "camera.macro", color: .rose)
+            annualSummaryMetric(label, value: value, unit: peak == nil ? "部" : report.unit.code,
+                                 icon: "music.note", color: theme == .day ? .leaf : .lilac, labelScale: 0.62)
         }
     }
 
@@ -1523,7 +1523,7 @@ struct MonthlyListeningSummary: View {
 
         return annualActivityCalendar(report.date, activeDays: Set(daily.keys),
                                       activity: "收听", title: "收听日历", exporting: exporting) {
-            annualSummaryMetric("今年你收听了", value: daily.count.formatted(),
+            annualSummaryMetric("今年收听了", value: daily.count.formatted(),
                                  unit: "天", icon: "camera.macro", color: .rose)
             annualSummaryMetric(label, value: minutes, unit: "分钟",
                                  icon: "music.note", color: theme == .day ? .leaf : .lilac, labelScale: 0.62)
@@ -2119,7 +2119,7 @@ struct MonthlyListeningSummary: View {
         .background(summaryTint, in: RoundedRectangle(cornerRadius: 20))
     }
 
-    private func purchasePoster(_ report: PurchaseReport, exporting: Bool, height: CGFloat) -> some View {
+    private func purchasePoster(_ report: PurchaseReport, exporting: Bool) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             summaryExportMark(exporting: exporting)
             purchaseSummaryHeading(summaryDateTitle(report.date)) {
@@ -2149,11 +2149,11 @@ struct MonthlyListeningSummary: View {
             }
         }
         .foregroundStyle(theme.palette.primaryText)
-        .padding(.horizontal, exporting ? 20 : adaptive.pageInset).padding(.top, exporting ? 24 : adaptive.visual(24))
-        .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
+        .padding(.horizontal, 20).padding(.top, 24)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    private func purchaseWorksPoster(_ page: Page, report: PurchaseReport, exporting: Bool, height: CGFloat) -> some View {
+    private func purchaseWorksPoster(_ page: Page, report: PurchaseReport, exporting: Bool) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             summaryExportMark(exporting: exporting)
             VStack(alignment: .leading, spacing: 3) {
@@ -2185,7 +2185,7 @@ struct MonthlyListeningSummary: View {
         }
         .foregroundStyle(theme.palette.primaryText)
         .padding(.horizontal, 20).padding(.vertical, 24)
-        .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private func annualPurchaseListeningPoster(_ report: PurchaseReport, exporting: Bool) -> some View {
@@ -2514,7 +2514,7 @@ struct MonthlyListeningSummary: View {
                                     note: "\(limit)\(report.unit.code)")
                 annualSummaryMetrics {
                     annualSummaryMetric(isBudget ? "攒下鸡蛋" : "迫不及待入手",
-                                        value: count.formatted(), unit: isBudget ? "个" : "部",
+                                        value: count.formatted(), unit: "部",
                                         icon: isBudget ? "oval.fill" : "heart.fill", color: .rose)
                     annualSummaryMetric(isBudget ? "合计花费" : "最贵的一部",
                                         value: amount.map(purchaseNumber) ?? "—", unit: report.unit.code,
@@ -2565,7 +2565,7 @@ struct MonthlyListeningSummary: View {
             }
         }
         .foregroundStyle(theme.palette.primaryText)
-        .padding(.horizontal, exporting ? 20 : adaptive.pageInset).padding(.top, exporting ? 24 : adaptive.visual(24))
+        .padding(.horizontal, 20).padding(.top, 24)
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
@@ -2671,8 +2671,6 @@ struct MonthlyListeningSummary: View {
         priced: [PricedWork], savings: Decimal?, records: [PurchaseRecord], period: DateInterval
     ) -> AnnualPurchaseHighlights {
         let today = calendar.startOfDay(for: Date())
-        let purchaseDays = Set(records.compactMap { $0.date }.map { calendar.startOfDay(for: $0) }.filter { $0 <= today })
-        let firstPurchase = purchaseDays.min()
         var firstPurchaseByVoice: [String: Date] = [:]
         var worksByCircle: [String: Set<UUID>] = [:]
         for record in records {
@@ -2692,6 +2690,9 @@ struct MonthlyListeningSummary: View {
         let peakMonth = monthly.filter { $0.value.pricedCount > 0 }.min {
             $0.value.spending == $1.value.spending ? $0.key < $1.key : $0.value.spending > $1.value.spending
         }
+        let peakSpendingDay = daily.filter { $0.value.pricedCount > 0 }.min {
+            $0.value.spending == $1.value.spending ? $0.key < $1.key : $0.value.spending > $1.value.spending
+        }
         let peakDay = daily.min {
             $0.value.count == $1.value.count ? $0.key < $1.key : $0.value.count > $1.value.count
         }
@@ -2701,9 +2702,6 @@ struct MonthlyListeningSummary: View {
         return AnnualPurchaseHighlights(
             dayCount: daily.count,
             daily: daily,
-            firstPurchase: firstPurchase,
-            daysSinceFirstPurchase: firstPurchase.flatMap { calendar.dateComponents([.day], from: $0, to: today).day },
-            lifetimePurchaseDays: purchaseDays.count,
             voiceCount: firstPurchaseByVoice.count,
             firstVoice: firstVoice,
             circleCount: worksByCircle.count,
@@ -2712,6 +2710,9 @@ struct MonthlyListeningSummary: View {
             voiceCovers: voiceCovers,
             monthlyVoices: monthlyVoices,
             peakMonth: peakMonth.flatMap { entry in Int(entry.key.suffix(2)).map { ($0, entry.value.spending) } },
+            peakSpendingDay: peakSpendingDay.flatMap { entry in
+                ListeningHistory.date(entry.key).map { ($0, entry.value.spending) }
+            },
             peakDay: peakDay.flatMap { entry in ListeningHistory.date(entry.key).map { ($0, entry.value.count) } },
             lowestPrice: priceCount(priced.first),
             highestPrice: priceCount(priced.last),
@@ -3423,47 +3424,24 @@ struct MonthlyListeningSummary: View {
         savingPhoto = true
         Task {
             defer { savingPhoto = false }
-            let screenPixels = UIScreen.main.nativeBounds.size
-            let pixelWidth = min(screenPixels.width, screenPixels.height)
-            let pixelHeight = max(screenPixels.width, screenPixels.height)
-            let scale = pixelWidth / posterWidth
-            let size = CGSize(width: posterWidth, height: pixelHeight / scale)
-            let contentHeight = min(posterHeight, size.height)
             var images: [UIImage] = []
             @MainActor func renderPicks(_ section: ListeningPicksSection) -> UIImage? {
                 let renderer = ImageRenderer(content: listeningPicksPoster(date: month, exporting: true, section: section)
-                    .frame(width: size.width)
+                    .frame(width: Self.reportCanvas.width)
                     .fixedSize(horizontal: false, vertical: true)
                     .environment(\.appTheme, theme)
                     .environment(\.monthlyExportOptions, options)
                     .environment(\.monthlyCoverPrivacyMode, exportPrivacyMode)
                     .environment(\.monthlyStickerSeed, exportStickerSeed)
-                    .environment(\.dynamicTypeSize, typeSize))
-                renderer.scale = scale
+                    .environment(\.dynamicTypeSize, .large))
+                renderer.scale = Self.reportScale
                 return renderer.uiImage
             }
             for item in pages {
-                if isAnnual || (item == .overview && kind == .listening) {
-                    let content = Group {
-                        if isAnnual {
-                            annualReportPage(item, date: month, exporting: true)
-                        } else {
-                            poster(month, exporting: true)
-                        }
-                    }
-                    guard let image = listeningPosterImage(content, size: size, scale: scale, options: options,
-                                                           privacyMode: exportPrivacyMode, seed: exportStickerSeed) else {
-                        exportFailed = true
-                        return
-                    }
-                    images.append(image)
-                    await Task.yield()
-                    continue
-                }
                 let pageContents: [UIImage?]
                 if item == .unheard {
                     guard let combined = renderPicks(.combined) else { exportFailed = true; return }
-                    if combined.size.height <= size.height {
+                    if combined.size.height <= Self.reportCanvas.height {
                         pageContents = [combined]
                     } else {
                         guard let tracks = renderPicks(.tracks), let unheard = renderPicks(.unheard) else {
@@ -3476,26 +3454,19 @@ struct MonthlyListeningSummary: View {
                     pageContents = [nil]
                 }
                 for picksImage in pageContents {
-                    let renderer = ImageRenderer(content: Group {
+                    let content = Group {
                         if let picksImage {
                             Image(uiImage: picksImage).resizable()
-                                .frame(width: size.width, height: picksImage.size.height)
+                                .frame(width: Self.reportCanvas.width, height: picksImage.size.height)
                         } else {
-                            reportPage(item, date: month, exporting: true, height: contentHeight)
+                            reportContent(item, date: month, exporting: true)
                         }
                     }
-                        .frame(width: size.width, height: max(contentHeight, picksImage?.size.height ?? 0), alignment: .top)
-                        .frame(width: size.width, height: size.height)
-                        .background { recordBackdrop(exporting: true) }
-                        .background { MonthlySummaryAtmosphere(exporting: true) }
-                        .environment(\.appTheme, theme)
-                        .environment(\.monthlyExportOptions, options)
-                        .environment(\.monthlyCoverPrivacyMode, exportPrivacyMode)
-                        .environment(\.monthlyStickerSeed, exportStickerSeed)
-                        .environment(\.dynamicTypeSize, typeSize))
-                    renderer.proposedSize = ProposedViewSize(size)
-                    renderer.scale = scale
-                    guard let image = renderer.uiImage else { exportFailed = true; return }
+                    guard let image = reportImage(content, options: options, privacyMode: exportPrivacyMode,
+                                                  seed: exportStickerSeed) else {
+                        exportFailed = true
+                        return
+                    }
                     images.append(image)
                 }
                 await Task.yield()
@@ -3556,7 +3527,7 @@ private extension MonthlyListeningSummary {
     @ViewBuilder private func annualPage(_ page: Page, date: Date, exporting: Bool) -> some View {
         switch page {
         case .works, .voices, .circles, .characters:
-            rankingPoster(page, date: date, exporting: exporting, height: 0)
+            rankingPoster(page, date: date, exporting: exporting)
         case .workSeasons:
             VStack(alignment: .leading, spacing: 14) {
                 summaryExportMark(exporting: exporting)
@@ -3833,22 +3804,22 @@ private extension MonthlyListeningSummary {
         .accessibilityElement(children: .combine)
     }
 
-    private func listeningPosterImage(
-        _ content: some View, size: CGSize, scale: CGFloat, options: MonthlyExportOptions?,
+    private func reportImage(
+        _ content: some View, options: MonthlyExportOptions?,
         privacyMode: ArtworkPrivacyMode?, seed: UUID
     ) -> UIImage? {
         let renderer = ImageRenderer(content: content
-            .frame(width: size.width)
+            .frame(width: Self.reportCanvas.width)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(minHeight: size.height, alignment: isAnnual ? .center : .top)
+            .frame(minHeight: Self.reportCanvas.height, alignment: isAnnual ? .center : .top)
             .background { recordBackdrop(exporting: true) }
             .background { MonthlySummaryAtmosphere(exporting: true) }
             .environment(\.appTheme, theme)
             .environment(\.monthlyExportOptions, options)
             .environment(\.monthlyCoverPrivacyMode, privacyMode)
             .environment(\.monthlyStickerSeed, seed)
-            .environment(\.dynamicTypeSize, typeSize))
-        renderer.scale = scale
+            .environment(\.dynamicTypeSize, .large))
+        renderer.scale = Self.reportScale
         return renderer.uiImage
     }
 }

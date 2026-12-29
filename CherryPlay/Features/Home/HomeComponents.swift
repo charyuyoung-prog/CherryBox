@@ -447,6 +447,7 @@ struct HomeDutyPortraitCard: View {
 struct CoverBadge: View {
     let title: String
     let leading: Bool
+    var backgroundOpacity: Double = 1
     @Environment(\.appTheme) private var theme
     @Environment(\.appLayout) private var metrics
 
@@ -455,8 +456,11 @@ struct CoverBadge: View {
         Text(title).font(.caption2.weight(leading ? .bold : .medium))
             .foregroundStyle(ink)
             .padding(.horizontal, metrics.visual(8)).padding(.vertical, metrics.visual(4))
-            .background(ink.opacity(leading ? 0.22 : 0.10), in: Capsule())
-            .background(.thinMaterial, in: Capsule())
+            .background {
+                Capsule().fill(ink.opacity(leading ? 0.22 : 0.10))
+                    .background(.thinMaterial, in: Capsule())
+                    .opacity(backgroundOpacity)
+            }
             .overlay {
                 Capsule().strokeBorder(ink.opacity(leading ? 0.46 : 0.20), lineWidth: metrics.stroke(0.75))
             }
