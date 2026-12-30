@@ -98,35 +98,50 @@ struct CollectionWorkRow: View {
     var sortDetail: String? = nil
     var onOpen: (() -> Void)? = nil
     var onPlaybackOptions: (() -> Void)? = nil
+    var onOptions: (() -> Void)? = nil
     let play: () -> Void
     @Environment(\.appTheme) private var theme
     @State private var reviewExpanded = false
     @State private var reviewOverflows = false
 
     var body: some View {
-        CollectionMediaCard(cover: information?.cover, trackID: trackID, play: play,
-                            showsPlayButton: showsPlayButton, growsWithContent: !review.isEmpty || sortDetail != nil) {
-            if let onOpen, let onPlaybackOptions {
-                VStack(alignment: .leading, spacing: adaptive.visual(6)) {
-                    workHeading
-                        .collectionWorkPress(open: onOpen, options: onPlaybackOptions)
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction { onOpen() }
-                        .accessibilityAction(named: "作品播放选项", onPlaybackOptions)
-                    if !review.isEmpty {
-                        let tapReview = {
-                            if reviewOverflows { reviewExpanded.toggle() }
-                            else { onOpen() }
+        if let onOpen, let onPlaybackOptions {
+            VStack(alignment: .leading, spacing: adaptive.visual(8)) {
+                HStack(spacing: adaptive.visual(12)) {
+                    HStack(spacing: adaptive.visual(12)) {
+                        CollectionListArtwork(cover: information?.cover)
+                        workHeading
+                    }
+                    .collectionWorkPress(open: onOpen, options: onPlaybackOptions)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { onOpen() }
+                    .accessibilityAction(named: "作品播放选项", onPlaybackOptions)
+
+                    if let onOptions {
+                        Button(action: onOptions) {
+                            CollectionListActionIcon(symbol: "ellipsis")
                         }
-                        CollectionReviewText(text: review, expanded: $reviewExpanded, overflows: $reviewOverflows)
-                            .collectionWorkPress(open: tapReview, options: onPlaybackOptions)
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityAction { tapReview() }
-                            .accessibilityAction(named: "作品播放选项", onPlaybackOptions)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("作品选项")
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
+
+                if !review.isEmpty {
+                    let tapReview = {
+                        if reviewOverflows { reviewExpanded.toggle() }
+                        else { onOpen() }
+                    }
+                    CollectionReviewText(text: review, expanded: $reviewExpanded, overflows: $reviewOverflows)
+                        .collectionWorkPress(open: tapReview, options: onPlaybackOptions)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { tapReview() }
+                        .accessibilityAction(named: "作品播放选项", onPlaybackOptions)
+                }
+            }
+            .collectionListCard()
+        } else {
+            CollectionMediaCard(cover: information?.cover, trackID: trackID, play: play,
+                                showsPlayButton: showsPlayButton, growsWithContent: !review.isEmpty || sortDetail != nil) {
                 NavigationLink(value: LibraryRoute.work(work.id)) {
                     VStack(alignment: .leading, spacing: adaptive.visual(6)) {
                         workHeading
@@ -135,16 +150,9 @@ struct CollectionWorkRow: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
-            }
-            if review.isEmpty && onPlaybackOptions == nil {
-                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(theme.palette.secondaryText)
-            }
-        }
-        .overlay(alignment: .leading) {
-            if let onOpen, let onPlaybackOptions {
-                Color.clear.frame(width: adaptive.visual(88)).frame(maxHeight: .infinity)
-                    .collectionWorkPress(open: onOpen, options: onPlaybackOptions)
-                    .accessibilityHidden(true)
+                if review.isEmpty {
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(theme.palette.secondaryText)
+                }
             }
         }
     }
@@ -152,7 +160,7 @@ struct CollectionWorkRow: View {
     private var workHeading: some View {
         VStack(alignment: .leading, spacing: adaptive.visual(6)) {
             Text(work.presentedTitle(showCode: showWorkCodes)).workNamePrivacy()
-                .font(.system(.caption, design: .serif).weight(.semibold))
+                .font(.system(onOpen == nil ? .caption : .subheadline, design: .serif).weight(.semibold))
                 .foregroundStyle(theme.palette.primaryText).lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -165,7 +173,57 @@ struct CollectionWorkRow: View {
     }
 }
 
+struct CollectionListArtwork: View {
+    @Environment(\.appLayout) private var adaptive
+    let cover: URL?
+
+    var body: some View {
+        LocalArtwork(url: cover)
+            .frame(width: adaptive.visual(76), height: adaptive.visual(76))
+            .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12)))
+            .accessibilityHidden(true)
+    }
+}
+
+struct CollectionListActionIcon: View {
+    @Environment(\.appLayout) private var adaptive
+    @Environment(\.appTheme) private var theme
+    let symbol: String
+    var active = false
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(active ? theme.palette.accent : theme.palette.primaryText)
+            .frame(width: adaptive.visual(34), height: adaptive.visual(32))
+            .background(theme.palette.accent.opacity(active ? 0.2 : 0.1),
+                        in: RoundedRectangle(cornerRadius: adaptive.visual(10)))
+            .frame(width: AppLayout.interactionHeight, height: AppLayout.interactionHeight)
+            .contentShape(Rectangle())
+    }
+}
+
+private struct CollectionListCardStyle: ViewModifier {
+    @Environment(\.appLayout) private var adaptive
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, adaptive.visual(12))
+            .padding(.vertical, adaptive.visual(8))
+            .frame(maxWidth: 760)
+            .homeGlass(radius: adaptive.visual(22), showsFlowers: false)
+            .frame(maxWidth: .infinity)
+            .listRowInsets(EdgeInsets(top: adaptive.visual(6), leading: adaptive.pageInset,
+                                      bottom: adaptive.visual(6), trailing: adaptive.pageInset))
+            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+    }
+}
+
 extension View {
+    func collectionListCard() -> some View {
+        modifier(CollectionListCardStyle())
+    }
+
     func collectionWorkPress(open: @escaping () -> Void, options: @escaping () -> Void) -> some View {
         contentShape(Rectangle())
             .gesture(

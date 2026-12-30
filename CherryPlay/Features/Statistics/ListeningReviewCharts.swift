@@ -9,12 +9,12 @@ enum ReviewSection: String, CaseIterable, Identifiable {
 
 struct ReviewScrollView<Content: View>: View {
     let section: ReviewSection
-    @ViewBuilder let content: () -> Content
+    @ViewBuilder let content: (ScrollViewProxy) -> Content
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                content().id("reviewTop")
+                content(proxy).id("reviewTop")
             }
             .onChange(of: section) { previous, _ in
                 guard previous == .purchaseListening else { return }

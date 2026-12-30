@@ -77,12 +77,13 @@ struct ListeningStatisticsView: View {
             .padding(.top, adaptive.visual(HomeSectionMetrics.spacing))
             .frame(maxWidth: 760).frame(maxWidth: .infinity)
             GeometryReader { viewport in
-                ReviewScrollView(section: section) {
+                ReviewScrollView(section: section) { proxy in
                     VStack(alignment: .leading, spacing: adaptive.visual(HomeSectionMetrics.spacing)) {
                         ZStack(alignment: .topLeading) {
                             VStack(alignment: .leading, spacing: adaptive.visual(HomeSectionMetrics.spacing)) {
                                 if section == .purchaseListening {
-                                    PurchaseListeningView(works: visibleWorks, isEditingGoals: editingPurchaseListeningGoals, showsSearch: showsLedgerSearch, sort: $ledgerSort, collapsed: $ledgerCollapsed, showsSettings: $showsLedgerSettings)
+                                    PurchaseListeningView(works: visibleWorks, isEditingGoals: editingPurchaseListeningGoals, showsSearch: showsLedgerSearch, sort: $ledgerSort, collapsed: $ledgerCollapsed, showsSettings: $showsLedgerSettings,
+                                                          scrollToCards: { proxy.scrollTo(PurchaseListeningView.cardsTop, anchor: .top) })
                                 } else if section == .calendar {
                                     ListeningReviewCalendar(selection: calendarSelection, review: reviewData,
                                                             calendarRanks: displayedReview?.exclusions == hiddenListening ? displayedReview?.calendarRanks : nil,

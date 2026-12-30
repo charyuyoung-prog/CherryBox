@@ -3,6 +3,7 @@ import SwiftData
 
 /// 两个回顾入口共用的作品账本，按稳定作品身份合并本地记录。
 struct PurchaseListeningView: View {
+    static let cardsTop = "purchaseListening.cardsTop"
     static let visibilityKey = "purchaseListening.showsPage"
 
     let works: [Work]
@@ -11,6 +12,7 @@ struct PurchaseListeningView: View {
     @Binding var sort: PurchaseListeningSort
     @Binding var collapsed: Bool
     @Binding var showsSettings: Bool
+    let scrollToCards: () -> Void
     var receivesPreparedPurchases = false
     var preparedPurchases: PreparedPurchaseRecords?
     @Environment(\.appTheme) private var theme
@@ -30,6 +32,8 @@ struct PurchaseListeningView: View {
     @State private var showsGoalFilter = false
     @AppStorage("purchaseListening.showsCompletion") private var showsCompletion = true
     @AppStorage("purchaseListening.showsAverage") private var showsAverage = true
+    @AppStorage(BrowsePageSettings.key) private var itemsPerPage = 12
+    @State private var currentPage = 1
     @State private var showsSort = false
     @State private var query = ""
     @FocusState private var searchFocused: Bool
@@ -90,6 +94,8 @@ struct PurchaseListeningView: View {
             searchFocused = active
             if !active { query = "" }
         }
+        .onChange(of: query) { currentPage = 1 }
+        .onChange(of: itemsPerPage) { currentPage = 1 }
         .prepareObserved(searchIndex, input: showsSearch ? purchasedWorkIDs : []) { [purchasedWorks, showsSearch] in
             guard showsSearch else { return [:] }
             var index = CollectionSearch.index(works: purchasedWorks)
@@ -121,43 +127,63 @@ struct PurchaseListeningView: View {
                 || entry.purchase.info.searchableFields.contains(needle)
                 || searchIndex.value[entry.id]?.contains(needle) == true
         }
+        let page = BrowsePage(sort.ordered(visible), page: currentPage, size: itemsPerPage)
         summary(entries)
         DLsiteMonthlyBudgetRow(showingSettings: $showsSettings, showsAverage: $showsAverage, showsCompletion: $showsCompletion, combinesMetrics: true)
         if showsSearch {
             RosterSearchField(prompt: "搜索作品资料、角色", query: $query, focus: $searchFocused)
         }
         filterRow(selectedCount: visible.count)
+            .id(Self.cardsTop)
+            .onChange(of: page.count) { currentPage = min(currentPage, page.count) }
         if visible.isEmpty && !needle.isEmpty {
             ContentUnavailableView.search(text: query)
         } else if visible.isEmpty {
             ContentUnavailableView(entries.isEmpty ? "暂无购入记录" : "没有符合筛选的作品",
                                    systemImage: entries.isEmpty ? "bag" : "line.3.horizontal.decrease")
         } else {
-            let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: layout.visual(12), alignment: .top),
-                                count: typeSize.isAccessibilitySize ? 1 : 2)
-            LazyVGrid(columns: columns, alignment: .leading, spacing: layout.visual(12)) {
-                ForEach(sort.ordered(visible)) { entry in
-                    if isEditingGoals {
-                        Button {
-                            goalEdit = PurchaseListeningGoalEdit(entry: entry, category: status.rawValue,
-                                                                 visibleIDs: Set(visible.map(\.id)),
-                                                                 categoryIDs: Set(category.map(\.id)), allIDs: Set(entries.map(\.id)))
-                        } label: {
-                            PurchaseListeningCard(entry: entry, isEditing: isEditingGoals, collapsed: collapsed, showsAverage: showsAverage)
+            let items = page.items
+            let columns = typeSize.isAccessibilitySize ? 1 : 2
+            // Measure expanded cards in full so the scroll view includes the final row.
+            VStack(spacing: layout.visual(12)) {
+                ForEach(Array(stride(from: 0, to: items.count, by: columns)), id: \.self) { start in
+                    let end = min(start + columns, items.count)
+                    HStack(alignment: .top, spacing: layout.visual(12)) {
+                        ForEach(items[start..<end]) { entry in
+                            Group {
+                                if isEditingGoals {
+                                    Button {
+                                        goalEdit = PurchaseListeningGoalEdit(entry: entry, category: status.rawValue,
+                                                                             visibleIDs: Set(visible.map(\.id)),
+                                                                             categoryIDs: Set(category.map(\.id)), allIDs: Set(entries.map(\.id)))
+                                    } label: {
+                                        PurchaseListeningCard(entry: entry, isEditing: true, collapsed: collapsed, showsAverage: showsAverage)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityHint("编辑这部作品的收听目标")
+                                } else {
+                                    PurchaseListeningCard(entry: entry, isEditing: false, collapsed: collapsed, showsAverage: showsAverage,
+                                                         play: { play(entry.id) },
+                                                         enqueue: {
+                                                             if let work = works.first(where: { $0.id == entry.id }) {
+                                                                 queueError = player.enqueueWork(work)
+                                                             }
+                                                         })
+                                }
+                            }
+                            .frame(minWidth: 0, maxWidth: .infinity)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("编辑这部作品的收听目标")
-                    } else {
-                        PurchaseListeningCard(entry: entry, isEditing: false, collapsed: collapsed, showsAverage: showsAverage,
-                                             play: { play(entry.id) },
-                                             enqueue: {
-                                                 if let work = works.first(where: { $0.id == entry.id }) {
-                                                     queueError = player.enqueueWork(work)
-                                                 }
-                                             })
+                        if end - start < columns {
+                            Color.clear.frame(minWidth: 0, maxWidth: .infinity).frame(height: 0)
+                                .accessibilityHidden(true)
+                        }
                     }
                 }
             }
+            BrowsePager(page: Binding(get: { page.number }, set: {
+                currentPage = $0
+                scrollToCards()
+            }), count: page.count)
         }
     }
 
@@ -271,6 +297,7 @@ struct PurchaseListeningView: View {
                         ForEach(PurchaseListeningGoalFilter.allCases) { option in
                             CompactOptionRow(title: option.rawValue, selected: goal == option) {
                                 goal = option
+                                currentPage = 1
                                 showsGoalFilter = false
                             }
                         }
@@ -294,6 +321,7 @@ struct PurchaseListeningView: View {
                     CompactOptionRow(title: metric.rawValue, selected: sort.metric == metric) {
                         if sort.metric != metric { sort.ascending = metric == .title }
                         sort.metric = metric
+                        currentPage = 1
                         showsSort = false
                     }
                 }
@@ -301,6 +329,7 @@ struct PurchaseListeningView: View {
                 ForEach([true, false], id: \.self) { ascending in
                     CompactOptionRow(title: ascending ? "升序" : "降序", selected: sort.ascending == ascending) {
                         sort.ascending = ascending
+                        currentPage = 1
                         showsSort = false
                     }
                 }
@@ -312,7 +341,10 @@ struct PurchaseListeningView: View {
     private func statusButton(_ option: PurchaseListeningStatus, count: Int) -> some View {
         let selected = status == option
         let ink = selected ? theme.palette.accent : theme.palette.secondaryText
-        return Button { status = option } label: {
+        return Button {
+            status = option
+            currentPage = 1
+        } label: {
             HStack(spacing: layout.visual(4)) {
                 Text(option.rawValue).font(.caption.weight(selected ? .semibold : .medium))
                 if selected {
@@ -410,7 +442,7 @@ private struct PurchaseListeningGoalEditor: View {
         } supplement: {
             VStack(alignment: .leading, spacing: layout.visual(10)) {
                 VStack(spacing: 0) {
-                    scopeRow(.visible, title: "应用当前显示范围", detail: "\(edit.visibleIDs.count) 部")
+                    scopeRow(.visible, title: "应用当前筛选结果", detail: "\(edit.visibleIDs.count) 部")
                     Divider()
                     scopeRow(.category, title: "应用当前类别", detail: "\(edit.category) · \(edit.categoryIDs.count) 部")
                     Divider()

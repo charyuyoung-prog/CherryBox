@@ -261,10 +261,7 @@ struct TrackCollectionDetailView: View {
                 }, expandsHitArea: true)
                 .frame(width: side, height: side)
                 .background {
-                    LocalArtwork(url: information?.cover)
-                        .frame(width: side, height: side)
-                        .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12)))
-                        .accessibilityHidden(true)
+                    CollectionListArtwork(cover: information?.cover)
                 }
                 .accessibilityValue(name)
 
@@ -275,7 +272,7 @@ struct TrackCollectionDetailView: View {
                     Button {
                         if !queued { performTrackAction(track, playNow: false) }
                     } label: {
-                        trackActionIcon(queued ? "checkmark" : "text.badge.plus", active: queued)
+                        CollectionListActionIcon(symbol: queued ? "checkmark" : "text.badge.plus", active: queued)
                     }
                     .allowsHitTesting(!queued)
                     .accessibilityAddTraits(queued ? .isSelected : [])
@@ -283,7 +280,7 @@ struct TrackCollectionDetailView: View {
                     .accessibilityValue(name)
 
                     Button { editingItem = item } label: {
-                        trackActionIcon("ellipsis")
+                        CollectionListActionIcon(symbol: "ellipsis")
                     }
                     .accessibilityLabel("音轨选项")
                     .accessibilityValue(name)
@@ -318,25 +315,7 @@ struct TrackCollectionDetailView: View {
             }
         }
         .allowsHitTesting(!working)
-        .padding(.horizontal, adaptive.visual(12))
-        .padding(.vertical, adaptive.visual(8))
-        .frame(maxWidth: 760)
-        .homeGlass(radius: adaptive.visual(22), showsFlowers: false)
-        .frame(maxWidth: .infinity)
-        .listRowInsets(EdgeInsets(top: adaptive.visual(6), leading: adaptive.pageInset,
-                                  bottom: adaptive.visual(6), trailing: adaptive.pageInset))
-        .listRowBackground(Color.clear).listRowSeparator(.hidden)
-    }
-
-    private func trackActionIcon(_ symbol: String, active: Bool = false) -> some View {
-        Image(systemName: symbol)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(active ? theme.palette.accent : theme.palette.primaryText)
-            .frame(width: adaptive.visual(34), height: adaptive.visual(32))
-            .background(theme.palette.accent.opacity(active ? 0.2 : 0.1),
-                        in: RoundedRectangle(cornerRadius: adaptive.visual(10)))
-            .frame(width: AppLayout.interactionHeight, height: AppLayout.interactionHeight)
-            .contentShape(Rectangle())
+        .collectionListCard()
     }
 
     private func loadContentElements(for tracks: [Track]) async {

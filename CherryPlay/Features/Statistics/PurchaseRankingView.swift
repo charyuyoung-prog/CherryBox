@@ -87,12 +87,13 @@ struct PurchaseRankingView: View {
             .padding(.horizontal, adaptive.visual(20)).padding(.top, adaptive.visual(HomeSectionMetrics.spacing))
             .frame(maxWidth: 760).frame(maxWidth: .infinity)
             GeometryReader { viewport in
-                ReviewScrollView(section: section) {
+                ReviewScrollView(section: section) { proxy in
                     VStack(alignment: .leading, spacing: adaptive.visual(HomeSectionMetrics.spacing)) {
                         ZStack(alignment: .topLeading) {
                             VStack(alignment: .leading, spacing: adaptive.visual(HomeSectionMetrics.spacing)) {
                                 if section == .purchaseListening {
-                                    PurchaseListeningView(works: works, isEditingGoals: editingPurchaseListeningGoals, showsSearch: showsLedgerSearch, sort: $ledgerSort, collapsed: $ledgerCollapsed, showsSettings: $showsLedgerSettings, receivesPreparedPurchases: true,
+                                    PurchaseListeningView(works: works, isEditingGoals: editingPurchaseListeningGoals, showsSearch: showsLedgerSearch, sort: $ledgerSort, collapsed: $ledgerCollapsed, showsSettings: $showsLedgerSettings,
+                                                          scrollToCards: { proxy.scrollTo(PurchaseListeningView.cardsTop, anchor: .top) }, receivesPreparedPurchases: true,
                                                           preparedPurchases: prepared)
                                 } else if prepared == nil {
                                     ProgressView("读取购买资料…").frame(maxWidth: .infinity)

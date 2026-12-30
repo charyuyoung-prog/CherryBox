@@ -626,7 +626,7 @@ struct PlayerView: View {
             }
             .environment(\.subtitleHighlightColor, view.subtitleHighlightColor)
             .environment(\.subtitleLineSpacing, view.resolvedSubtitleLineSpacing)
-            .environment(\.hidesPlayerArtwork, page != .call && hidesPlayerArtwork)
+            .environment(\.hidesPlayerArtwork, hidesPlayerArtwork)
     }
 
     private var ink: PlayerColors {

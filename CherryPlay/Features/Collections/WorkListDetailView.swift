@@ -54,8 +54,16 @@ struct WorkListDetailView: View {
         .accessibilityHidden(workActionsID != nil || editingItem != nil || showingDateFilter)
         .overlay {
             if let entry = editingItem, let work = entry.work {
-                RosterPlaybackPanel(title: "编辑作品", maxWidth: 240, dismiss: { editingItem = nil }) {
+                RosterPlaybackPanel(title: "作品选项", maxWidth: 240, dismiss: { editingItem = nil }) {
                     VStack(spacing: adaptive.visual(4)) {
+                        CompactOptionRow(title: "快速播放", symbol: "play.fill") {
+                            editingItem = nil
+                            play(work)
+                        }
+                        CompactOptionRow(title: "加入播放队列", symbol: "text.badge.plus") {
+                            editingItem = nil
+                            playbackError = player.enqueueWork(work)
+                        }
                         CompactOptionRow(title: "编辑短评", symbol: "pencil") {
                             editingItem = nil
                             reviewing = entry
@@ -64,6 +72,12 @@ struct WorkListDetailView: View {
                             editingItem = nil
                             addingWorkToList = work
                         }
+                        CompactOptionRow(title: "移出", symbol: "minus.circle") {
+                            editingItem = nil
+                            removesItem = entry
+                            confirmsRemove = true
+                        }
+                        .foregroundStyle(.red)
                     }
                 }
             } else if let id = workActionsID, let work = entries.first(where: { $0.id == id })?.work {
@@ -154,23 +168,14 @@ struct WorkListDetailView: View {
                     memberHeader(ordered)
                     memberStatus(ordered)
                 }
-                .padding(.top, adaptive.visual(16)).padding(.bottom, AppLayout.controlsRowSpacing - adaptive.visual(AppLayout.listSpacing) / 2)
+                .padding(.top, adaptive.visual(16)).padding(.bottom, AppLayout.controlsRowSpacing)
                 .modifier(WorkListMemberRowStyle())
                 Color.clear.frame(height: 0).id("membersTop")
                     .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
                 ForEach(page.items) { entry in
                     if let work = entry.work {
                         memberRow(entry, work: work)
-                            .padding(.vertical, adaptive.visual(AppLayout.listSpacing) / 2)
-                            .modifier(WorkListMemberRowStyle())
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button { removesItem = entry; confirmsRemove = true } label: {
-                                    Image(systemName: "trash").imageScale(.small).accessibilityLabel("移出当前列表")
-                                }.tint(.red).disabled(working)
-                                Button { editingItem = entry } label: {
-                                    Image(systemName: "pencil").imageScale(.small).accessibilityLabel("编辑")
-                                }.tint(theme.palette.accent).disabled(working)
-                            }
+
                     }
                 }
                 // 分页控件隐藏时，仍保留列表底部的播放器避让空间。
@@ -219,7 +224,8 @@ struct WorkListDetailView: View {
                                  review: showsReviews ? entry.review : "", showsPlayButton: false,
                                  sortDetail: sortDetail(entry),
                                  onOpen: { [navigation] in navigation.path.append(.work(id)) },
-                                 onPlaybackOptions: { workActionsID = entry.id }, play: {})
+                                 onPlaybackOptions: { workActionsID = entry.id },
+                                 onOptions: { editingItem = entry }, play: {})
             .disabled(working)
     }
 
