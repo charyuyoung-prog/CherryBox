@@ -315,6 +315,12 @@ struct ContentView: View {
             await player.restoreLastTrack(context: modelContext)
         }
         .task(id: player.mediaRefreshRequest) { await player.refreshCurrentMediaIfNeeded() }
+        .onChange(of: scenePhase == .active && player.isPlaying, initial: true) { _, playingInForeground in
+            UIApplication.shared.isIdleTimerDisabled = playingInForeground
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
         .onChange(of: visibilitySignature) { player.applyVisibility() }
         .onChange(of: muteDeviceSpeaker) { player.applyOutputProtection() }
         .onChange(of: lockScreenArtworkPrivacy) { player.updateNowPlaying() }
