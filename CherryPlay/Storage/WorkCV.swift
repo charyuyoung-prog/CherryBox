@@ -58,8 +58,11 @@ nonisolated enum WorkCV {
         let effective = names(overview: overview, customCV: customCV, customCVAliases: customCVAliases)
         let mapping = aliases(customCVAliases)
         let rows = originals.map { original in
-            Draft(original: original, name: aliasTarget(original, in: mapping)
-                  ?? (effective.contains(original) ? original : (originals.count == 1 && effective.count == 1 ? effective[0] : "")))
+            if let target = aliasTarget(original, in: mapping) {
+                return Draft(original: original, name: effective.contains(target) ? target : "")
+            }
+            return Draft(original: original,
+                         name: effective.contains(original) ? original : (originals.count == 1 && effective.count == 1 ? effective[0] : ""))
         }
         let represented = Set(rows.map(\.name))
         return EditingDraft(rows: rows, additions: effective.filter { !represented.contains($0) }.joined(separator: "、"))
@@ -79,7 +82,7 @@ nonisolated enum WorkCV {
         }
         // 仅保留作品名单里有明确对应的单个 CV；单角色且唯一 CV 可确定，无需猜配对。
         if explicit.count == 1, actors.contains(explicit[0]) { return explicit[0] }
-        if singleRole, actors.count == 1 { return actors[0] }
+        if explicit.isEmpty, singleRole, actors.count == 1 { return actors[0] }
         return ""
     }
 }

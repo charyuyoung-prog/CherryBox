@@ -54,7 +54,7 @@ private struct WorkContributorEditor: View {
         let initial = kind == .cv ? WorkCV.editingDraft(overview: overview, customCV: work.customCV, customCVAliases: work.customCVAliases)
             : WorkCV.EditingDraft(rows: WorkCV.split(overview.effectiveFields["社团"] ?? "").map { .init(original: $0, name: $0) }, additions: "")
         self.initial = initial
-        guestKeys = kind == .cv ? Set(WorkSupportingCast.storyCredits(for: work, overview: overview)
+        guestKeys = kind == .cv ? Set(WorkSupportingCast.credits(for: work, overview: overview)
             .filter(\.supporting).map { PickCatalog.normalized($0.name) }) : []
         _contributors = State(initialValue: initial.rows.map { .init(source: $0.original, isOriginal: true, name: $0.name) }
             + WorkCV.split(initial.additions).map { .init(source: $0, isOriginal: false, name: $0) })
@@ -144,7 +144,8 @@ private struct WorkContributorEditor: View {
             }
             .sheet(item: $operation) { operation in
                 let name = contributors.first { $0.id == operation.id }?.name ?? ""
-                ContributorNamePicker(kind: kind, label: label, name: name, choosesExisting: operation.choosesExisting) {
+                ContributorNamePicker(kind: kind, label: label, name: name, choosesExisting: operation.choosesExisting,
+                                      additionalNames: contributors.compactMap { $0.isOriginal && $0.name.isEmpty ? $0.source : nil }) {
                     change(operation.id, to: $0)
                 }
             }
@@ -162,6 +163,7 @@ private struct WorkContributorEditor: View {
     }
 
     private func change(_ id: UUID, to name: String) {
+        error = nil
         guard !guestKeys.contains(PickCatalog.normalized(name)) else {
             error = "这位 CV 已登记为本作助演。"
             return
@@ -169,7 +171,11 @@ private struct WorkContributorEditor: View {
         if let index = contributors.firstIndex(where: { $0.id == id }) {
             contributors[index].name = name
         } else if !contributors.contains(where: { $0.name == name }) {
-            contributors.append(.init(source: nil, isOriginal: false, name: name))
+            if let index = contributors.firstIndex(where: { $0.isOriginal && $0.source == name && $0.name.isEmpty }) {
+                contributors[index].name = name
+            } else {
+                contributors.append(.init(source: nil, isOriginal: false, name: name))
+            }
         }
         if !canSync { allWorks = false }
     }
@@ -212,6 +218,7 @@ struct ContributorNamePicker: View {
     let name: String
     let choosesExisting: Bool
     var includesGuestCVs = false
+    var additionalNames: [String] = []
     let onSelect: (String) -> Void
     @State private var input = ""
     @State private var names: [String] = []
@@ -264,7 +271,7 @@ struct ContributorNamePicker: View {
                     let values = result.information.values.flatMap { $0.names(for: kind == .cv ? .actors : .circles) }
                     let guests = includesGuestCVs ? works.flatMap { WorkSupportingCast.guestNames(manual: $0.guestCVNames, automatic: $0.seriesGuestCVNames, excluding: []) }
                         + result.information.values.flatMap { $0.supportingActors } : []
-                    names = Set(values + guests).subtracting([name]).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+                    names = Set(values + guests + additionalNames).subtracting([name]).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
                 } catch { loadError = error.localizedDescription }
                 loading = false
             }

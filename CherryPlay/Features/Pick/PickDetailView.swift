@@ -138,7 +138,7 @@ struct PickDetailView: View {
         .sheet(isPresented: $editingPhoto) {
             let sourceID = person.portraitSource?.id
             PickPhotoEditor(entry: person.profileSources.usingSource(sourceID),
-                            work: leading.first { $0.id == sourceID }, profile: profile)
+                            works: leading, profile: profile)
         }
         .sheet(isPresented: $editingTags) { PickTagEditor(entry: person, suggestions: tagSuggestions) }
         .task(id: HomeGreetingCatalog.Snapshot.unique(selected)) {

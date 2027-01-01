@@ -178,12 +178,13 @@ enum PickProfileStore {
             let sourceName = DetachedPickArchive.read(profile.archivedEntryData)?.name ?? name
             let details = related.map { source -> PickCharacterSource in
                 // 只带入明确同名人物的摘录，不把另一角色的介绍附到实录名片上。
-                let match = characters(in: source).first { PickCatalog.matchesSourceName($0, anchor: profile.automaticIdentityName ?? sourceName, overview: source.overview) }
+                let anchor = profile.automaticIdentityName ?? sourceName
+                let match = characters(in: source).first { PickCatalog.matchesSourceName($0, anchor: anchor, overview: source.overview) }
                 let assignment = assignments(in: source)[profile.catalogID]
                 return PickCharacterSource(id: source.id, name: match?.name ?? sourceName,
                     actor: assignment.map { WorkRoleCV.actor($0, overview: source.overview, customCV: source.customCV, aliases: source.customCVAliases) }
                         ?? match?.actor ?? WorkCV.roleActor("", overview: source.overview, customCV: source.customCV, singleRole: true, customCVAliases: source.customCVAliases),
-                    cover: match != nil ? match?.cover : source.overview.cover, fields: match?.fields ?? [],
+                    cover: match != nil ? match?.cover : PickCatalog.portrait(for: anchor, overview: source.overview), fields: match?.fields ?? [],
                     introduction: match?.introduction ?? "", appearanceRoleID: profile.catalogID)
             }
             return PickEntry(id: profile.catalogID, name: name, actor: "", circle: "",
@@ -310,8 +311,10 @@ enum PickProfileStore {
         let existing = try context.fetch(FetchDescriptor<PickProfile>(predicate: #Predicate { $0.catalogID == key })).first
         guard existing != nil || !key.hasPrefix("manual:") else { throw PickProfileError.unavailable }
         let ids = Set(entry.workIDs).union(existing?.linkedWorks.map(\.id) ?? []).union([work.id])
+        // 新作品可以有自己的配音，但名片继续使用关联前选中的资料来源。
+        let sourceID = existing?.sourceWorkID ?? (linked ? entry.sourceWorkID : nil)
         let pending = try await PickProfileArchiveWrite.prepare(id: key, manualName: existing?.customName ?? entry.name,
-            anchor: existing?.automaticIdentityName, workIDs: ids, selected: existing?.sourceWorkID, existing: existing, in: context)
+            anchor: existing?.automaticIdentityName, workIDs: ids, selected: sourceID, existing: existing, in: context)
         var saved = false
         defer { if !saved { pending.prepared.discard() } }
         try pending.validate(id: key, in: context)
@@ -332,25 +335,21 @@ enum PickProfileStore {
         let previous = (profile.linkedWorks, profile.excludedWorkIDs, profile.automaticIdentityName, profile.archivedEntryData, profile.sourceWorkID)
         do {
             if existing == nil { context.insert(profile) }
-            if !profile.isManual {
-                let ids = Set(entry.workIDs).subtracting(excludedIDs(profile))
-                let lookup = Array(ids)
-                let related = try context.fetch(FetchDescriptor<Work>(predicate: #Predicate { lookup.contains($0.id) }))
-                let existingIDs = Set(profile.linkedWorks.map(\.id))
-                profile.linkedWorks += related.filter { !existingIDs.contains($0.id) }
-            }
             var excluded = excludedIDs(profile)
+            var relatedIDs = Set(profile.linkedWorks.map(\.id))
+            if !profile.isManual { relatedIDs.formUnion(Set(entry.workIDs).subtracting(excluded)) }
             if linked {
-                if !profile.linkedWorks.contains(where: { $0.id == work.id }) { profile.linkedWorks.append(work) }
+                relatedIDs.insert(work.id)
                 excluded.remove(work.id)
             } else {
-                profile.linkedWorks.removeAll { $0.id == work.id }
+                relatedIDs.remove(work.id)
                 excluded.insert(work.id)
             }
+            profile.linkedWorks = pending.works.filter { relatedIDs.contains($0.id) }
             if !profile.isManual && profile.automaticIdentityName == nil { profile.automaticIdentityName = PickCatalog.normalized(entry.usingSource(nil).name) }
             profile.excludedWorkIDs = excluded.isEmpty ? nil : try JSONEncoder().encode(excluded.sorted { $0.uuidString < $1.uuidString })
             profile.archivedEntryData = pending.prepared.data
-            if !linked, profile.sourceWorkID == work.id { profile.sourceWorkID = nil }
+            profile.sourceWorkID = !linked && sourceID == work.id ? nil : sourceID
             work.customRoleCVs = nextRoles
             try context.save(); saved = true
         } catch {

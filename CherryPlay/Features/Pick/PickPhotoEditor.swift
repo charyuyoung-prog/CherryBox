@@ -1,11 +1,11 @@
 import SwiftUI
 import SwiftData
 
-/// 一次只扫描名片当前的照片来源，其他出演作品只用于相关作品列表。
+/// 名片默认照片与可选的各部主演作品图片分别读取。
 struct PickPhotoEditor: View {
     @Environment(\.appLayout) private var adaptive
     let entry: PickEntry
-    let work: Work?
+    let works: [Work]
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
@@ -28,8 +28,16 @@ struct PickPhotoEditor: View {
         let path: String
         let url: URL
     }
-    init(entry: PickEntry, work: Work?, profile: PickProfile?) {
-        self.entry = entry; self.work = work
+    private struct PhotoSource: Sendable {
+        let id: UUID
+        let title: String
+        let directory: String
+        let archive: Data?
+        let cover: URL?
+    }
+
+    init(entry: PickEntry, works: [Work], profile: PickProfile?) {
+        self.entry = entry; self.works = works
         _photo = State(initialValue: PickPhoto.read(profile?.customPhoto))
         _silhouette = State(initialValue: profile?.silhouette ?? (PickPhoto.read(profile?.customPhoto) == nil && entry.cover == nil ? PickSilhouette.short.rawValue : nil))
         _builtinAdjustment = State(initialValue: PickBuiltinPhoto.read(profile?.customPhoto)?.adjustment)
@@ -89,6 +97,9 @@ struct PickPhotoEditor: View {
                                                 .clipShape(RoundedRectangle(cornerRadius: adaptive.visual(12)))
                                                 .overlay { RoundedRectangle(cornerRadius: adaptive.visual(12)).strokeBorder(photo?.workID == image.workID && photo?.path == image.path ? theme.palette.accent : .clear, lineWidth: 3) }
                                             Text(URL(fileURLWithPath: image.path).lastPathComponent).font(.caption2).lineLimit(2)
+                                            if works.count > 1 {
+                                                Text(image.title).font(.caption2).lineLimit(1)
+                                            }
                                         }
                                     }.buttonStyle(.plain).accessibilityLabel("选择图片：\(image.path)")
                                 }
@@ -131,44 +142,70 @@ struct PickPhotoEditor: View {
                 }
             }
             .interactiveDismissDisabled(saving)
-            .task {
-                guard let work, !work.mediaDirectory.isEmpty else { loading = false; return }
-                let id = work.id, title = work.displayTitle, directory = work.mediaDirectory
-                let archive = work.overviewArchive
-                let sourceCover = entry.cover
-                do {
-                    let images = try await Task.detached(priority: .userInitiated) {
-                        var found: [Candidate] = []
-                        try Task.checkCancellation()
-                        let root = try WorkFiles.url(for: directory).resolvingSymlinksInPath()
-                        let overview = try WorkPresentation.overview(relativePath: directory, archivedData: archive)
-                        let archivedRoot = ArchiveAssets.root().appendingPathComponent(directory)
-                        var images: [String: URL] = [:]
-                        for url in overview.artwork + [overview.cover, sourceCover].compactMap({ $0 }) {
-                            let file = url.standardizedFileURL
-                            let prefix = ArchiveAssets.isPrivateImage(file) ? archivedRoot.path + "/" : root.path + "/"
-                            guard file.path.hasPrefix(prefix) else { continue }
-                            images[String(file.path.dropFirst(prefix.count))] = file
-                        }
-                        let sourceFiles = try WorkMediaUsage.scan(root: root)
-                        for image in sourceFiles.files(of: .images) { images[image.path] = root.appendingPathComponent(image.path) }
-                        for (path, file) in images.sorted(by: { $0.key.localizedStandardCompare($1.key) == .orderedAscending }) {
-                            guard PickPhoto(workID: id, path: path).valid else { continue }
-                            found.append(Candidate(workID: id, title: title, path: path, url: file))
-                        }
-                        return found
-                    }.value
-                    guard !Task.isCancelled else { return }
-                    candidates = images
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    failures = 1
-                }
-                loading = false
-                if photo == nil && silhouette == nil { selectSourceCover() }
-            }
+            .task { await loadCandidates() }
         }
     }
+
+    private func loadCandidates() async {
+        let covers = Dictionary(entry.sources.map { ($0.id, $0.cover) }, uniquingKeysWith: { first, _ in first })
+        let sources = works.map { work in
+            PhotoSource(id: work.id, title: work.displayTitle, directory: work.mediaDirectory,
+                        archive: work.overviewArchive,
+                        cover: (covers[work.id] ?? nil) ?? (entry.sourceWorkID == work.id ? entry.cover : nil))
+        }
+        let worker = Task.detached(priority: .userInitiated) {
+            var images: [Candidate] = []
+            var unreadable = 0
+            for source in sources {
+                try Task.checkCancellation()
+                let (found, failed) = Self.images(in: source)
+                images += found
+                if failed { unreadable += 1 }
+            }
+            return (images, unreadable)
+        }
+        guard let (images, unreadable) = try? await withTaskCancellationHandler(
+            operation: { try await worker.value }, onCancel: { worker.cancel() }
+        ), !Task.isCancelled else { return }
+        candidates = images
+        failures = unreadable
+        loading = false
+        if photo == nil && silhouette == nil { selectSourceCover() }
+    }
+
+    nonisolated private static func images(in source: PhotoSource) -> ([Candidate], Bool) {
+        let root = source.directory.isEmpty ? nil : (try? WorkFiles.url(for: source.directory))?.resolvingSymlinksInPath()
+        let archive = WorkMetadataArchive.read(source.archive)
+        let overview = (try? WorkPresentation.overview(relativePath: source.directory, archivedData: source.archive))
+            ?? archive?.applying(to: WorkOverview()) ?? WorkOverview()
+        let archiveRoot = ArchiveAssets.root().standardizedFileURL
+        let legacyDirectory = archive?.legacyImageDirectory ?? source.directory
+        let legacyRoot = legacyDirectory.isEmpty ? nil : archiveRoot.appendingPathComponent(legacyDirectory)
+        var images: [String: URL] = [:]
+        for url in overview.artwork + Array(overview.roleArtwork.values) + [overview.cover, source.cover].compactMap({ $0 }) {
+            let file = url.standardizedFileURL
+            guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+                  let base = [root, legacyRoot, archiveRoot].compactMap({ $0 }).first(where: { file.path.hasPrefix($0.path + "/") })
+            else { continue }
+            images[String(file.path.dropFirst(base.path.count + 1))] = file
+        }
+        var failed = !source.directory.isEmpty && root == nil
+        if let root {
+            if let files = try? WorkMediaUsage.scan(root: root) {
+                for image in files.files(of: .images) where images[image.path] == nil {
+                    images[image.path] = root.appendingPathComponent(image.path)
+                }
+            } else {
+                failed = true
+            }
+        }
+        let candidates = images.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }.compactMap { path, url -> Candidate? in
+            guard PickPhoto(workID: source.id, path: path).valid else { return nil }
+            return Candidate(workID: source.id, title: source.title, path: path, url: url)
+        }
+        return (candidates, failed)
+    }
+
     private func defaultPhoto(_ title: String, choice: String?) -> some View {
         let isSelected = choice == nil
             ? silhouette == nil && (photo == nil || PickPhoto.sameFile(selectedURL, entry.cover))
