@@ -28,8 +28,6 @@ CherryBox 是一款面向 iPhone 的 ASMR 和同人音声播放器，支持按�
 - **播放与字幕** · 新增字幕样式、封面动效和本地日语音轨翻译（翻译需 iOS 26 及以上）。
 - **消费与收听** · 新增预算管理，支持按收听时长或每小时花费设定目标。
 
-[查看 1.2 发布说明](https://github.com/charyuyoung-prog/CherryBox/releases/tag/v1.2)
-
 更新预告：有查到bug了但是准备攒一攒一起更新。新年快乐！
 
 ## Downloads
